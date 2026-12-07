@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-session-result-v1"
+    },
+    "session": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "started_utc": {
+      "type": "string"
+    },
+    "ended_utc": {
+      "type": "string"
+    },
+    "session_elapsed_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outcome": {
+      "enum": [
+        "win",
+        "lose",
+        "user_ended"
+      ]
+    },
+    "presentation_complete": {
+      "type": "boolean"
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "input": {
+      "$ref": "battle-input.schema.json"
+    }
+  },
+  "required": [
+    "schema",
+    "session",
+    "pid",
+    "started_utc",
+    "ended_utc",
+    "session_elapsed_ms",
+    "outcome",
+    "presentation_complete",
+    "snapshot_sha256",
+    "input"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,104 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 client-free checks
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: src/arkrogue/release/requirements.lock
+      - name: Install locked runtime dependencies
+        run: python -m pip install --disable-pip-version-check --no-deps -r src/arkrogue/release/requirements.lock
+      - name: Install pinned Ruff
+        run: python -m pip install --disable-pip-version-check ruff==0.15.7
+      - name: Check source boundaries, contracts, lint and tests
+        shell: pwsh
+        env:
+          PLAYER_BASELINE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ($env:PLAYER_BASELINE -and $env:PLAYER_BASELINE -notmatch '^0+$') {
+            $null = git rev-parse --verify --quiet "$($env:PLAYER_BASELINE)^{commit}"
+            if ($LASTEXITCODE -eq 0) {
+              $env:ARKROGUE_CONTRACT_BASELINE_REF = $env:PLAYER_BASELINE
+            }
+          }
+          python tools/check_opensource_hygiene.py
+
+  native-build:
+    name: Windows x64 native build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: src/arkrogue/release/requirements.lock
+      - name: Install locked runtime dependencies
+        run: python -m pip install --disable-pip-version-check --no-deps -r src/arkrogue/release/requirements.lock
+      - name: Install pinned Ruff
+        run: python -m pip install --disable-pip-version-check ruff==0.15.7
+      - name: Build and load LZ4AK native DLL
+        shell: pwsh
+        run: |
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Rust MSVC toolchain was not found' }
+          powershell.exe -NoProfile -File ./src/arkrogue/materials/formats/build_lz4ak.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'LZ4AK build failed' }
+          python -c "import ctypes; ctypes.CDLL(r'.local/installation/lz4ak-native/lz4ak_native.dll')"
+      - name: Read MinHook archive lock
+        id: minhook
+        shell: pwsh
+        run: |
+          $spec = (Get-Content -Raw -LiteralPath 'src/arkrogue/release/profile.json' | ConvertFrom-Json).minhook
+          "sha256=$($spec.source_archive_sha256)" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/arkrogue-minhook.zip
+          key: minhook-${{ steps.minhook.outputs.sha256 }}
+      - name: Fetch and verify MinHook source
+        shell: pwsh
+        run: |
+          $spec = (Get-Content -Raw -LiteralPath 'src/arkrogue/release/profile.json' | ConvertFrom-Json).minhook
+          $archive = Join-Path $env:RUNNER_TEMP 'arkrogue-minhook.zip'
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            Invoke-WebRequest -Uri $spec.source_archive_url -OutFile $archive
+          }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $spec.source_archive_sha256) {
+            throw 'MinHook source archive SHA-256 mismatch'
+          }
+          $sourceParent = Join-Path $env:RUNNER_TEMP 'arkrogue-minhook'
+          Expand-Archive -LiteralPath $archive -DestinationPath $sourceParent -Force
+          $source = Join-Path $sourceParent "minhook-$($spec.version)"
+          "MINHOOK_DIR=$source" >> $env:GITHUB_ENV
+      - name: Build ArkRoguePlayer and check the C++ contract
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1 -Python (Get-Command python).Source -MinHookDir $env:MINHOOK_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'ArkRoguePlayer build or contract check failed' }
+          if (-not (Test-Path -LiteralPath '.local/installation/player/ArkRoguePlayer.exe' -PathType Leaf)) {
+            throw 'ArkRoguePlayer.exe was not produced'
+          }
