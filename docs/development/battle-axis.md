@@ -93,4 +93,4 @@ arkrogue --state "$testState" run --frozen "$fixture" --enable-control
 `runtime/player/arkrogue-startup.log` 中的 `axis_timing_reference`。它只记录原版回调前后帧和队列，
 不执行外部轴，也不能用来代替正式 Player 的验证。测试完成后恢复临时环境变量。
 
-云端合成检查不覆盖 Unity 的帧边界、代理中断、暂停拖拽和原版结算，不能代替这组验收。本阶段不提供无头、加速、多 Player、seek 或自动搜轴。
+云端合成检查不覆盖 Unity 的帧边界、代理中断、暂停拖拽和原版结算，不能代替这组验收。试验性无头筛选、有头 1× 终验及限制见 [P0 本地验收](p0-local-validation.md)。不提供多 Player、seek 或自动搜轴。

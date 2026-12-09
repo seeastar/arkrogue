@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace ark::il2cpp {
 class Runtime;
@@ -41,7 +42,12 @@ public:
               const BattleDiagnostics& diagnostics, HANDLE log);
 
     // 在 BattleController::FixedUpdate 原版逻辑返回后调用：若达到 step 目标则立即重暂停。
-    void OnBattleFixedUpdate(il2cpp::Runtime& runtime, il2cpp::Object* controller);
+    bool BeforeFixedUpdate(BattleStartup&, il2cpp::Runtime&, il2cpp::Object* controller);
+    void OnBattleFixedUpdate(BattleStartup&, il2cpp::Runtime&, il2cpp::Object* controller);
+    void EnemyBorn(std::uint64_t session, std::string_view enemy, std::uint32_t uid, std::uint32_t frame) noexcept;
+    bool WatchingDeployment() const noexcept;
+    void SpawnCompleted(BattleStartup&, il2cpp::Runtime&, il2cpp::Object* controller, std::uint32_t uid,
+                        int direction, bool spawned, std::uint32_t consumed) noexcept;
 
 private:
     struct Impl;

@@ -12,7 +12,9 @@ class BattleSessionClient:
     def __init__(self, pid):
         self.control = PlayerClient(pid)
         self.observer = ObserverClient(pid)
-        self.battle = BattleDevClient(pid)
+        self.battle = BattleDevClient(
+            pid, current_session=lambda: self.battle.session_identity()
+        )
         self._lock = Lock()
 
     def status(self):
@@ -52,6 +54,15 @@ class BattleSessionClient:
     def units(self, kind, offset=0):
         return self.observer.units(kind, offset=offset)
 
+    def unit(self, kind, uid):
+        return self.observer.unit(kind, uid)
+
+    def track(self, kind, uid):
+        return self.observer.track(kind, uid)
+
+    def evidence(self, kind, uid):
+        return self.observer.evidence(kind, uid)
+
     def waves(self):
         return self.observer.waves()
 
@@ -76,14 +87,17 @@ class BattleSessionClient:
     def step(self, **options):
         return self.battle.step(**options)
 
-    def deploy(self, target, row, col, direction):
-        return self.battle.deploy(target, row, col, direction)
+    def deploy(self, target, row, col, direction, **options):
+        return self.battle.deploy(target, row, col, direction, **options)
 
-    def skill(self, target):
-        return self.battle.skill(target)
+    def skill(self, target, **options):
+        return self.battle.skill(target, **options)
 
-    def withdraw(self, target):
-        return self.battle.withdraw(target)
+    def withdraw(self, target, **options):
+        return self.battle.withdraw(target, **options)
+
+    def receipt(self, request_id):
+        return self.battle.receipt(request_id)
 
     def wait_until(self, expr, **options):
         return self.battle.wait_until(expr, **options)

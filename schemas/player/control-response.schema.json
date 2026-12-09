@@ -97,6 +97,44 @@
     },
     "operation_record": {
       "type": "string"
+    },
+    "first_frame_gate": {
+      "enum": [
+        "not_requested",
+        "armed",
+        "failed",
+        "ready",
+        "released"
+      ]
+    },
+    "control_frame": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "control_error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "paused": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ready_for_control": {
+      "type": "boolean"
+    },
+    "control_enabled": {
+      "type": "boolean"
+    },
+    "diagnostics_enabled": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -159,6 +197,43 @@
               "saved",
               "discarded"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "ready_for_control"
+        ],
+        "properties": {
+          "ready_for_control": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "first_frame_gate",
+          "control_frame",
+          "paused",
+          "control_enabled"
+        ],
+        "properties": {
+          "first_frame_gate": {
+            "const": "ready"
+          },
+          "control_frame": {
+            "const": 0
+          },
+          "paused": {
+            "const": true
+          },
+          "control_enabled": {
+            "const": true
+          },
+          "state_name": {
+            "const": "Running"
           }
         }
       }

@@ -31,7 +31,8 @@
         "units",
         "waves",
         "events",
-        "error"
+        "error",
+        "target_evidence"
       ]
     },
     "session": {
@@ -131,6 +132,71 @@
           },
           "effects_available": {
             "type": "boolean"
+          },
+          "grid_pos": {
+            "$ref": "#/$defs/grid"
+          },
+          "map_pos": {
+            "$ref": "#/$defs/mapPos"
+          },
+          "direction": {
+            "enum": [
+              "up",
+              "right",
+              "down",
+              "left",
+              null
+            ]
+          },
+          "skill": {
+            "$ref": "#/$defs/skill"
+          },
+          "route": {
+            "$ref": "#/$defs/route"
+          },
+          "blocker_uid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "mode_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "alive": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_token": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_hidden": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_disappeared": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_blocked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -261,8 +327,122 @@
         "invalid_cursor",
         "battle_unavailable",
         "observation_unavailable",
-        "response_too_large"
+        "response_too_large",
+        "target_limit",
+        "target_not_present",
+        "target_not_tracked",
+        "snapshot_changed",
+        "snapshot_expired",
+        "snapshot_too_large"
       ]
+    },
+    "lookup_uid": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "instance_uid": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "evidence_coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "start_frame": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "last_sampled_frame": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "coverage_gap": {
+      "type": "boolean"
+    },
+    "history_evicted": {
+      "type": "boolean"
+    },
+    "life_interval_sample_available": {
+      "type": "boolean"
+    },
+    "history": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/targetRecord"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "session": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "event": {
+            "type": "string"
+          },
+          "evidence": {
+            "enum": [
+              "direct",
+              "interval",
+              "unknown"
+            ]
+          },
+          "phase": {
+            "type": "string"
+          },
+          "elapsed_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sequence",
+          "session",
+          "frame",
+          "event"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "oldest_sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "latest_sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "next_cursor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gap": {
+      "type": "boolean"
+    },
+    "snapshot_id": {
+      "type": "integer",
+      "minimum": 1
     }
   },
   "required": [
@@ -272,5 +452,222 @@
     "stream_id",
     "kind"
   ],
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "grid": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {"row": {"type": "integer"}, "col": {"type": "integer"}},
+          "required": ["row", "col"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "mapPos": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {"x": {"type": ["number", "null"]}, "y": {"type": ["number", "null"]}},
+          "required": ["x", "y"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "skill": {
+      "type": "object",
+      "properties": {
+        "id": {"type": ["string", "null"]},
+        "sp": {"type": ["number", "null"]},
+        "max_sp": {"type": ["integer", "null"]},
+        "can_manual_trigger": {"type": ["boolean", "null"]},
+        "in_skill_state": {"type": ["boolean", "null"]},
+        "effect_active": {"type": ["boolean", "null"]},
+        "remaining_seconds": {"type": ["number", "null"]},
+        "target_uid": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295}
+      },
+      "required": [
+        "id",
+        "sp",
+        "max_sp",
+        "can_manual_trigger",
+        "in_skill_state",
+        "effect_active",
+        "remaining_seconds",
+        "target_uid"
+      ],
+      "additionalProperties": false
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "checkpoint_index": {"type": ["integer", "null"]},
+        "checkpoint_count": {"type": ["integer", "null"]},
+        "spawn_wave": {"type": ["integer", "null"]},
+        "spawn_group": {"type": ["integer", "null"]},
+        "route_id": {"type": ["string", "null"]},
+        "eta_seconds": {"type": ["number", "null"]}
+      },
+      "required": [
+        "checkpoint_index",
+        "checkpoint_count",
+        "spawn_wave",
+        "spawn_group",
+        "route_id",
+        "eta_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "settled_hits": {"type": "boolean"},
+        "death_causes": {"type": "boolean"},
+        "confirmed_leaks": {"type": "boolean"},
+        "effect_lifetimes": {"type": "boolean"}
+      },
+      "required": ["settled_hits", "death_causes", "confirmed_leaks", "effect_lifetimes"],
+      "additionalProperties": false
+    },
+    "targetRecord": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "hp_changed"},
+            "evidence": {"const": "interval"},
+            "from_frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "before_hp": {"type": "number"},
+            "after_hp": {"type": "number"}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "from_frame", "before_hp", "after_hp"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "skill_state_changed"},
+            "evidence": {"const": "interval"},
+            "from_frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "in_skill_state": {"type": "boolean"}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "from_frame", "in_skill_state"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "enemy_mode_changed"},
+            "evidence": {"const": "interval"},
+            "from_frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "mode_index": {"type": "integer"}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "from_frame", "mode_index"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "unit_left_collection"},
+            "evidence": {"const": "interval"},
+            "from_frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "cause": {"const": "unknown"}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "from_frame", "cause"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "unit_entered_collection"},
+            "evidence": {"const": "interval"},
+            "from_frame": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "from_frame"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "damage_settled"},
+            "evidence": {"const": "direct"},
+            "target_uid": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "source_uid": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295},
+            "damage_type": {"type": ["string", "null"]},
+            "hp_loss": {"type": "number", "minimum": 0},
+            "shield_absorbed": {"type": ["number", "null"], "minimum": 0},
+            "remaining_hp": {"type": "number", "minimum": 0}
+          },
+          "required": [
+            "sequence",
+            "frame",
+            "event",
+            "evidence",
+            "target_uid",
+            "source_uid",
+            "damage_type",
+            "hp_loss",
+            "shield_absorbed",
+            "remaining_hp"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "event": {"const": "unit_died"},
+            "evidence": {"const": "direct"},
+            "target_uid": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "cause": {"enum": ["damage", "mechanic", "unknown"]},
+            "damage_sequence": {"type": ["integer", "null"], "minimum": 1}
+          },
+          "required": ["sequence", "frame", "event", "evidence", "target_uid", "cause", "damage_sequence"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "units"}}},
+      "then": {"required": ["session", "frame", "collection", "offset", "total", "next_offset", "units"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "events"}}},
+      "then": {"required": ["oldest_sequence", "latest_sequence", "next_cursor", "gap", "events"]}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "target_evidence"}}},
+      "then": {
+        "required": [
+          "session",
+          "collection",
+          "instance_uid",
+          "start_frame",
+          "last_sampled_frame",
+          "coverage_gap",
+          "history_evicted",
+          "evidence_coverage",
+          "history"
+        ]
+      }
+    },
+    {"if": {"properties": {"kind": {"const": "error"}}}, "then": {"required": ["code"]}}
+  ]
 }

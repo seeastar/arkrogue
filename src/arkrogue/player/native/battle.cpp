@@ -1,5 +1,7 @@
 #include "battle.h"
 #include "axis_auto_contract.h"
+#include "axis_execution.h"
+#include "control_receipt.h"
 #include "battle_deployment.h"
 #include "battle_inspection.h"
 
@@ -101,6 +103,7 @@ struct BattleStartup::Impl {
     }
 
     void OpenAxisReceipts() {
+        ResetAxisExecution();
         CloseAxisReceipts();
         manual_axis.reset();
         manual_paused_actions.clear();
@@ -193,6 +196,12 @@ struct BattleStartup::Impl {
     bool presentation_services_ready = false;
     bool presentation_complete = false;
     bool failure_confirmation_ready = false;
+    bool control_available = false;
+    bool diagnostics_available = false;
+    enum class Gate { None, Armed, Held, Failed, Released };
+    Gate gate = Gate::None;
+    std::optional<std::uint32_t> gate_frame;
+    std::string gate_error;
     bool restart_after_cleanup = false;
     std::uint64_t session_number = 0;
     std::uint64_t update_number = 0;
@@ -1604,6 +1613,9 @@ end)
     }
 
     void StartSession() {
+        gate = configuration.pause_on_start ? Gate::Armed : Gate::None;
+        gate_frame.reset();
+        gate_error.clear();
         manual_axis.reset();
         if (configuration.axis) {
             axis_receipt_session = session_number;
@@ -1672,6 +1684,7 @@ end)
             ",\n\"session_elapsed_ms\":" + std::to_string(GetTickCount64() - session_started_ms) +
             ",\n\"outcome\":" + QuoteJson(outcome) + ",\n\"presentation_complete\":" +
             (presentation_complete ? "true" : "false") + ",\n\"snapshot_sha256\":" + QuoteJson(configuration.snapshot_sha256) +
+            (configuration.axis ? ",\n\"axis_execution\":" + AxisExecutionJson() : "") +
             ",\n\"input\":" + configuration.source_json + "\n}\n";
         std::filesystem::create_directories(records_directory);
         const auto path = records_directory / ("player-" + record_identity + "-" + std::to_string(session_number) + ".json");
@@ -1761,8 +1774,11 @@ end)
         if (restart && configuration.axis) return false;
         if (!environment_ready || controller == nullptr) return false;
         if (state == BattleStartupState::Finished) {
-            if (!presentation_complete) return false;
-            if (record_decision == "pending" || record_decision == "playing") return false;
+            if (AxisHeadlessCandidate()) {
+                if (restart || last_recorded_session != session_number) return false;
+            } else if (!presentation_complete || record_decision == "pending" || record_decision == "playing") {
+                return false;
+            }
         } else if (restart || (state != BattleStartupState::Ready &&
                                state != BattleStartupState::Running)) {
             return false;
@@ -2026,10 +2042,11 @@ end)
             state = BattleStartupState::Finished;
             step = presentation_complete ? "original_battle_presentation_complete"
                                          : "original_battle_finished_local";
-            PollPresentationComplete();
+            if (!AxisHeadlessCandidate()) PollPresentationComplete();
             if (configuration.axis && configuration.axis->executor == AxisExecutor::NativeAuto) {
                 FinishAxisAuto();
             }
+            if (AxisHeadlessCandidate()) { ArchiveSession(true); return; }
             failure_confirmation_ready = ConfirmableFailurePanel().panel != nullptr;
             if (failure_confirmation_ready) step = "await_failure_confirmation";
             PollRecordDecision();
@@ -2122,6 +2139,7 @@ bool BattleStartup::ObserveAxisTick(Object* controller, bool before_tick) noexce
         return false;
     }
     try {
+        impl_->ObserveAxisExecution(controller, before_tick);
         if (impl_->configuration.axis->executor == AxisExecutor::NativeAuto) {
             return impl_->PollAxisAuto(controller, before_tick);
         }
@@ -2156,6 +2174,89 @@ void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, 
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&
         impl_->state != BattleStartupState::EnvironmentReady && impl_->state != BattleStartupState::Idle;
+}
+
+void BattleStartup::ControlChannelAvailable(bool control, bool diagnostics) noexcept {
+    impl_->control_available = control;
+    impl_->diagnostics_available = diagnostics;
+}
+
+bool BattleStartup::BeforeControlTick(Object* current) noexcept {
+    using Gate = Impl::Gate;
+    auto& s = *impl_;
+    if (s.gate == Gate::None || s.gate == Gate::Released || !current ||
+            s.state == BattleStartupState::EnvironmentReady || s.state == BattleStartupState::Cleaning ||
+            s.state == BattleStartupState::Finished || s.state == BattleStartupState::Failed) return true;
+    try {
+        // PollBattle can first see the singleton later than FixedUpdate. Check the
+        // actual current singleton, not the previous scene's cached controller.
+        if (s.runtime->GetStaticField<Object*>(s.Type("Torappu.Battle", "BattleController"), "s_instance") != current) return true;
+        if (!ReadBox<bool>(*s.runtime, s.Call(current, "get_isPlaying"))) return true;
+        if (s.gate == Gate::Failed) return false;
+        const auto frame = BattleInspection::FrameNumber(*s.runtime);
+        s.gate_frame = frame;
+        if (s.gate == Gate::Held) {
+            if (frame != 0 || !ReadBox<bool>(*s.runtime, s.Call(current, "get_isPaused"))) {
+                s.gate = Gate::Failed;
+                s.gate_error = "first_frame_hold_lost";
+            }
+            return false;
+        }
+        auto key = s.runtime->GetStaticField<std::int32_t>(s.Type("Torappu.Battle", "Consts+BattlePauseKey"), "UI_CONTROLLER");
+        bool paused = true;
+        s.Call(current, "SetPaused", {&paused, &key});
+        s.gate_frame = BattleInspection::FrameNumber(*s.runtime);
+        if (!control_receipt::VerifiedOpening(frame, s.gate_frame,
+                ReadBox<bool>(*s.runtime, s.Call(current, "get_isPaused")))) {
+            s.gate = Gate::Failed;
+            s.gate_error = "first_frame_not_confirmed";
+        } else {
+            s.gate = Gate::Held;
+        }
+    } catch (...) {
+        s.gate = Gate::Failed;
+        s.gate_error = "first_frame_evidence_unavailable";
+    }
+    // While armed/held/failed, never run even one playable fixed update.
+    return false;
+}
+
+bool BattleStartup::ControlGateFailed() const noexcept { return impl_->gate == Impl::Gate::Failed; }
+
+void BattleStartup::ReleaseControlGate() {
+    if (impl_->gate == Impl::Gate::Held) impl_->gate = Impl::Gate::Released;
+}
+
+std::string BattleStartup::ControlStatusFields() const {
+    using Gate = Impl::Gate;
+    const auto& s = *impl_;
+    auto* controller = ObservedController();
+    std::optional<bool> paused;
+    std::optional<std::uint32_t> frame;
+    if (controller) {
+        try {
+            paused = ReadBox<bool>(*s.runtime, s.runtime->Call(controller, "get_isPaused"));
+            frame = BattleInspection::FrameNumber(*s.runtime);
+        } catch (...) {}
+    }
+    const bool active = s.state != BattleStartupState::EnvironmentReady && s.state != BattleStartupState::Cleaning &&
+        s.state != BattleStartupState::Finished && s.state != BattleStartupState::Failed;
+    const auto gate = active ? s.gate : Gate::None;
+    const bool ready = gate == Gate::Held && s.control_available && s.state == BattleStartupState::Running &&
+        paused.value_or(false) && frame && *frame == 0 && s.gate_frame && *s.gate_frame == 0;
+    const auto measured = frame ? frame : (active ? s.gate_frame : std::nullopt);
+    return std::string(",\"control_enabled\":") + (s.control_available ? "true" : "false") +
+        ",\"diagnostics_enabled\":" + (s.diagnostics_available ? "true" : "false") +
+        ",\"paused\":" + (paused ? (*paused ? "true" : "false") : "null") +
+        ",\"control_frame\":" + (measured ? std::to_string(*measured) : "null") +
+        ",\"first_frame_gate\":" + QuoteJson(gate == Gate::None ? "not_requested" : gate == Gate::Armed ? "armed" :
+            gate == Gate::Failed ? "failed" : gate == Gate::Held ? "ready" : "released") +
+        ",\"ready_for_control\":" + (ready ? "true" : "false") +
+        ",\"control_error\":" + (gate == Gate::Failed ? QuoteJson(s.gate_error) : "null");
+}
+
+bool BattleStartup::DeploymentObserved(std::uint32_t uid, int row, int col, int direction) {
+    return impl_->controller && impl_->ManualAxisUnitAt(uid, row, col, direction);
 }
 
 void BattleStartup::Tick() {
@@ -2210,6 +2311,9 @@ bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
     try {
         if (!prepared_battle.empty()) {
             auto next = ReadPreparedBattle(*impl_->runtime, prepared_battle, impl_->prepared_resources);
+            if (next.pause_on_start && !impl_->control_available) {
+                throw std::runtime_error("control_channel_unavailable");
+            }
             impl_->configuration = std::move(next);
         }
         if (impl_->configuration.axis) {

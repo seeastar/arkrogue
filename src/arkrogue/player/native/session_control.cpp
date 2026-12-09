@@ -64,6 +64,7 @@ struct SessionControl::Impl {
                ",\"record_decision\":" + QuoteJson(battle.RecordDecision()) +
                ",\"record_error\":" + QuoteJson(battle.RecordError()) +
                ",\"operation_record\":" + QuoteJson(battle.OperationRecordPath()) +
+               battle.ControlStatusFields() +
                ",\"failure_confirmation_ready\":" + (battle.FailureConfirmationReady() ? "true" : "false") + "}\n";
     }
 

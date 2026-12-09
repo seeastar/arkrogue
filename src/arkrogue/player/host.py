@@ -73,9 +73,16 @@ class PlayerHost:
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
+        execution_profile=None,
     ):
         self.state = Path(state)
         self._review_result = review_result
+        self.control_enabled = enable_battle_commands
+        self.diagnostics_enabled = enable_diagnostics
+        self._axis_headless = (
+            execution_profile is not None
+            and execution_profile.get("render_mode") == "headless"
+        )
         self.resources = resources
         self.resource_context = resource_context
         self.layout = ResourceLayout(self.state)
@@ -92,6 +99,11 @@ class PlayerHost:
                 enable_battle_commands=enable_battle_commands,
                 enable_diagnostics=enable_diagnostics,
                 authenticate_host=authenticate_host,
+                **(
+                    {"execution_profile": execution_profile}
+                    if execution_profile is not None
+                    else {}
+                ),
             )
         )
         self._client = client
@@ -140,6 +152,8 @@ class PlayerHost:
         return copy.deepcopy(
             {
                 **self._last,
+                "control_enabled": self.control_enabled,
+                "diagnostics_enabled": self.diagnostics_enabled,
                 "launch_id": self._generation or self._last.get("launch_id"),
                 "host_operation": self._operation,
                 "active_session": self._last.get("session")
@@ -540,9 +554,20 @@ class PlayerHost:
             }
 
     def start(
-        self, record, *, run=None, use_record=False, axis=None, checkpoint=lambda: None
+        self,
+        record,
+        *,
+        run=None,
+        use_record=False,
+        axis=None,
+        pause_on_start=False,
+        checkpoint=lambda: None,
     ):
         with self._lock:
+            if type(pause_on_start) is not bool:
+                raise ValueError("首帧暂停参数必须为布尔值")
+            if pause_on_start and (not self.control_enabled or axis is not None):
+                raise ValueError("首帧接管需要已启用控制的非作战轴会话")
             self.require_idle()
             record = Path(record).resolve(strict=True)
             receipt = self._connections.get(record)
@@ -552,7 +577,19 @@ class PlayerHost:
             if data.get("schema") != "arkrogue-prepared-battle-v1":
                 raise ValueError("开战必须提供完整单场准备记录")
             path = record
-            if axis is not None:
+            if pause_on_start:
+                from uuid import uuid4
+
+                path = self.state / "cache/session-starts" / (uuid4().hex + ".json")
+                options = {
+                    "schema": "arkrogue-session-start-v3",
+                    "prepared": str(record),
+                    "pause_on_start": True,
+                }
+                if run is not None:
+                    options.update(run=copy.deepcopy(run), use_record=use_record)
+                atomic_json(path, options)
+            elif axis is not None:
                 from .axis import ATTEMPT_ID
 
                 if (
@@ -754,7 +791,18 @@ class PlayerHost:
                     if self._last.get("failure_confirmation_ready"):
                         self._confirm_failure_if_ready()
                     elif (
-                        state == PlayerState.Finished
+                        self._axis_headless
+                        and state == PlayerState.Finished
+                        and self._last.get("session")
+                        == self._last.get("last_record_session")
+                        and self._last.get("last_record")
+                        and self._operation != "end"
+                    ):
+                        self._operation = "end"
+                        self._send("end")
+                    elif (
+                        not self._axis_headless
+                        and state == PlayerState.Finished
                         and self._last.get("record_decision") == "pending"
                     ):
                         self._send("discard_record")

@@ -3,6 +3,7 @@
 #include "battle.h"
 #include "battle_deployment.h"
 #include "battle_dev_channel.h"
+#include "axis_execution.h"
 #include "battle_diagnostics.h"
 #include "battle_inspection.h"
 #include "observation.h"
@@ -242,6 +243,7 @@ struct PlayerSession::Impl {
             RequestQuit(2);
             return;
         }
+        if (axis_execution::RequestedMode().headless) return;
         if (window_shown && battle.State() == BattleStartupState::EnvironmentReady) {
             ShowWindow(battle_window, SW_HIDE);
             window_shown = false;
@@ -738,6 +740,9 @@ struct PlayerSession::Impl {
     static void OnEnemyDisappear(Object* enemy, bool disappeared, const Method* method) {
         auto* self = active;
         self->original_enemy_disappear(enemy, disappeared, method);
+        if (self->InspectionActive()) {
+            self->observation.EnemyVisibilityChanged(self->battle.SessionNumber(), self->runtime, enemy, disappeared);
+        }
         if (!disappeared || !self->InspectionActive() || self->sample_error_logged) return;
         try {
             self->inspection.EnemyDisappeared(self->runtime, enemy);
@@ -749,6 +754,9 @@ struct PlayerSession::Impl {
 
     static void OnEnemyExit(Object* enemy, const Method* method) {
         auto* self = active;
+        if (self->InspectionActive()) {
+            self->observation.EnemyReachedExit(self->battle.SessionNumber(), self->runtime, enemy);
+        }
         if (self->InspectionActive() && self->unit_inspection_error.empty()) {
             try {
                 self->inspection.EnemyReachedExit(self->runtime, enemy);
@@ -763,7 +771,9 @@ struct PlayerSession::Impl {
         auto* self = active;
         self->original_enemy_born(enemy, method);
         if (!self->InspectionActive()) return;
-        self->observation.EnemyBorn(self->battle.SessionNumber(), self->runtime, enemy);
+        if (const auto birth = self->observation.EnemyBorn(self->battle.SessionNumber(), self->runtime, enemy)) {
+            self->dev_channel.EnemyBorn(self->battle.SessionNumber(), birth->id, birth->uid, birth->frame);
+        }
         if (self->sample_error_logged) return;
         try {
             self->inspection.EnemyBorn(self->runtime, enemy);
@@ -1092,12 +1102,15 @@ struct PlayerSession::Impl {
                                 Object* tile, bool strict, bool manually, std::int32_t side, const Method* method) {
         auto* self = active;
         std::optional<std::uint32_t> consumed;
-        if (self->battle.AxisOwnsBattleInputs()) {
+        if (self->battle.AxisOwnsBattleInputs() || self->dev_channel.WatchingDeployment()) {
             try { consumed = BattleInspection::FrameNumber(self->runtime); }
             catch (...) {}
         }
         const bool spawned = self->original_spawn_internal(controller, uid, direction, tile, strict, manually, side, method);
-        if (consumed) self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+        if (consumed) {
+            self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+            self->dev_channel.SpawnCompleted(self->battle, self->runtime, controller, uid, direction, spawned, *consumed);
+        }
         return spawned;
     }
 
@@ -1107,12 +1120,15 @@ struct PlayerSession::Impl {
         auto* self = active;
         std::optional<std::uint32_t> consumed;
         const auto uid = signature->unique_id;
-        if (self->battle.AxisOwnsBattleInputs()) {
+        if (self->battle.AxisOwnsBattleInputs() || self->dev_channel.WatchingDeployment()) {
             try { consumed = BattleInspection::FrameNumber(self->runtime); }
             catch (...) {}
         }
         const bool spawned = self->original_spawn_from_signature(controller, signature, direction, tile, strict, manually, method);
-        if (consumed) self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+        if (consumed) {
+            self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+            self->dev_channel.SpawnCompleted(self->battle, self->runtime, controller, uid, direction, spawned, *consumed);
+        }
         return spawned;
     }
 
@@ -1120,6 +1136,8 @@ struct PlayerSession::Impl {
         auto* self = active;
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
         if (self->PausedDragActive()) return;
+        if (!self->battle.BeforeControlTick(controller)) return;
+        if (!self->dev_channel.BeforeFixedUpdate(self->battle, self->runtime, controller)) return;
         if (!self->battle.ObserveAxisTick(controller, true)) return;
         const auto issue = self->battle.ReplayDuelSelection(controller);
         if (!issue.empty()) PlayerLog(self->log, "duel_replay_error=" + std::string(issue));
@@ -1130,9 +1148,12 @@ struct PlayerSession::Impl {
 #if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
         self->LogAxisTiming("fixed_update", before, self->ReadAxisTiming(controller));
 #endif
+        if (self->InspectionActive() && controller == self->battle.ObservedController()) {
+            self->observation.AfterFixedUpdate(self->battle.SessionNumber(), self->runtime, controller);
+        }
         if (!self->battle.ObserveAxisTick(controller, false)) return;
         if (self->dev_channel.Enabled()) {
-            self->dev_channel.OnBattleFixedUpdate(self->runtime, controller);
+            self->dev_channel.OnBattleFixedUpdate(self->battle, self->runtime, controller);
         }
     }
 

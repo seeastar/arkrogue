@@ -175,6 +175,7 @@ struct BattleConfiguration {
     std::optional<std::vector<PackedRuneInput>> rune_packages;
     std::optional<OperationRecordContext> operation_record;
     std::optional<AxisSessionContext> axis;
+    bool pause_on_start = false;
 };
 
 // 版本身份固定；仅空闲时接受已验证的新增文件，不替换已有内容。

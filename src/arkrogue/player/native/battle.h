@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 namespace ark::il2cpp {
@@ -56,6 +57,13 @@ public:
     void RecordAxisSpawn(il2cpp::Object* controller, std::uint32_t card_uid, std::int32_t direction,
                          bool spawned, std::uint32_t consumed_frame) noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
+    void ControlChannelAvailable(bool control, bool diagnostics) noexcept;
+    // A session-scoped barrier on the already observed, independent Player update.
+    bool BeforeControlTick(il2cpp::Object* current) noexcept;
+    void ReleaseControlGate();
+    bool ControlGateFailed() const noexcept;
+    std::string ControlStatusFields() const;
+    bool DeploymentObserved(std::uint32_t uid, int row, int col, int direction);
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;
     bool FailureConfirmationReady() const noexcept;

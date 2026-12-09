@@ -1,6 +1,9 @@
 #include "battle_dev_channel.h"
 
 #include "battle.h"
+#include "battle_deployment.h"
+#include "battle_inspection.h"
+#include "control_receipt.h"
 #include "battle_diagnostics.h"
 #include "bootstrap.h"
 #include "configuration.h"
@@ -176,6 +179,13 @@ public:
         return runtime_.ReadString(runtime_.Call(token, "get_Value"));
     }
 
+    bool OptionalFlag(std::string_view name) {
+        auto* token = GetToken(name);
+        if (!token) return false;
+        if (Kind(token) != KindValue("Boolean")) throw std::runtime_error("Expected boolean: " + std::string(name));
+        return UnboxValue<bool>(runtime_, runtime_.Call(token, "get_Value"));
+    }
+
     std::string RequiredString(std::string_view name) {
         auto value = OptionalString(name);
         if (!value || value->empty()) {
@@ -291,6 +301,53 @@ struct BattleDevChannel::Impl {
     bool answered = false;
     ULONGLONG connected_ms = 0;
 
+    using Receipt = control_receipt::Receipt;
+    using Frame = control_receipt::Frame;
+    control_receipt::Journal journal;
+    Receipt* active = nullptr;  // only on Unity's main thread during dispatch
+    struct Deployment {
+        std::string id;
+        std::uint32_t card;
+        int direction, row, col;
+    };
+    std::optional<Deployment> deployment;
+    struct SpawnBreak { std::string id, enemy; };
+    std::optional<SpawnBreak> spawn_break;
+    std::string step_id;
+    bool hold_after_error = false;
+
+    void Sync(std::uint64_t session) {
+        if (!journal.Sync(session)) return;
+        active = nullptr;
+        deployment.reset();
+        spawn_break.reset();
+        step_id.clear();
+        hold_after_error = false;
+        ClearStep();
+    }
+
+    static std::string Number(Frame f) { return f ? std::to_string(*f) : "null"; }
+    static std::string ReceiptJson(const Receipt& r) {
+        return "{\"request_id\":" + QuoteJson(r.id) + ",\"operation\":" + QuoteJson(r.operation) +
+            ",\"session\":" + std::to_string(r.session) + ",\"status\":" + QuoteJson(r.status) +
+            ",\"reason\":" + QuoteJson(r.reason) + ",\"accepted_frame\":" + Number(r.accepted) +
+            ",\"consumed_frame\":" + Number(r.consumed) + ",\"effect_frame\":" + Number(r.effect) +
+            ",\"trigger_frame\":" + Number(r.trigger) + ",\"paused_frame\":" + Number(r.paused) +
+            ",\"unit_uid\":" + Number(r.unit) + ",\"actual_frame\":" + Number(r.actual) + "}";
+    }
+
+    void MarkCall() {
+        if (active) active->Update("unknown", "original_call_outcome_unknown");
+    }
+    void Accepted(Frame frame, int pending) {
+        if (!active) return;
+        active->accepted = frame;
+        if (!active->consumed && active->status != "applied" && active->status != "rejected") {
+            active->Update(pending > 0 ? "queued" : "accepted", pending > 0 ?
+                "awaiting_original_queue_consumption" : "original_accepted_effect_unobserved");
+        }
+    }
+
     bool step_active = false;
     std::uint64_t step_session = 0;
     std::optional<std::uint32_t> step_target_frame;
@@ -304,6 +361,7 @@ struct BattleDevChannel::Impl {
 
     void ClearStep() noexcept {
         step_active = false;
+        step_id.clear();
         step_session = 0;
         step_target_frame.reset();
         step_target_time.reset();
@@ -861,10 +919,29 @@ struct BattleDevChannel::Impl {
 
     std::string HandlePause(BattleStartup& battle, il2cpp::Runtime& runtime, bool paused) {
         auto* controller = RequirePlayingController(battle, runtime);
+        if (auto* r = journal.Find(step_id)) r->Update("rejected", "step_cancelled");
         ClearStep();
+        if (spawn_break) {
+            if (auto* r = journal.Find(spawn_break->id)) r->Update("rejected", "breakpoint_cancelled");
+            spawn_break.reset();
+        }
+        const auto frame = BattleInspection::FrameNumber(runtime);
+        MarkCall();
         SetControllerPaused(runtime, controller, paused);
+        const bool observed = UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused"));
+        if (!paused) {
+            // The caller explicitly released this gate. Do not consume unrelated pause keys.
+            battle.ReleaseControlGate();
+            if (!observed) hold_after_error = false;
+        }
+        if (active) {
+            active->accepted = frame;
+            active->Update(observed == paused ? "applied" : "accepted", observed == paused ?
+                "pause_state_observed" : "other_pause_key_active");
+            if (observed == paused) active->effect = BattleInspection::FrameNumber(runtime);
+        }
         return Header(true, paused ? "pause" : "resume") +
-            ",\"paused\":" + (paused ? "true" : "false") + "}\n";
+            ",\"paused\":" + (observed ? "true" : "false") + "}\n";
     }
 
     std::string HandleSpeed(BattleStartup& battle, il2cpp::Runtime& runtime,
@@ -880,16 +957,26 @@ struct BattleDevChannel::Impl {
             throw CommandFailure("invalid_request", "speed level must be 'standard' or 'fast'");
         }
         std::array<void*, 1> args{&speed_val};
+        MarkCall();
         runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::SetSpeedLevel), args);
+        if (active) {
+            active->accepted = BattleInspection::FrameNumber(runtime);
+            const auto observed = UnboxValue<std::int32_t>(runtime, runtime.Call(controller,
+                runtime.FindBoundMethod(native::MethodId::GetSpeedLevel)));
+            if (observed == speed_val) {
+                active->effect = active->accepted;
+                active->Update("applied", "speed_observed");
+            } else active->Update("accepted", "speed_not_observed");
+        }
         return Header(true, "speed") + ",\"speed_level\":" + QuoteJson(level) + "}\n";
     }
 
     std::string HandleStep(BattleStartup& battle, il2cpp::Runtime& runtime,
                            std::optional<std::int64_t> frames,
-                           std::optional<double> seconds) {
-        if (frames.has_value() == seconds.has_value()) {
+                           std::optional<double> seconds, std::optional<std::uint64_t> absolute) {
+        if (int(frames.has_value()) + int(seconds.has_value()) + int(absolute.has_value()) != 1) {
             throw CommandFailure("invalid_request",
-                                 "step requires exactly one of 'frames' or 'seconds'");
+                                 "step requires exactly one of frames, seconds or to_frame");
         }
         auto* controller = RequirePlayingController(battle, runtime);
         const auto current_frame = UnboxValue<std::uint32_t>(
@@ -897,24 +984,49 @@ struct BattleDevChannel::Impl {
         const float current_time = FixedAsFloat(
             runtime, runtime.CallStatic("Torappu.Battle", "BattleController", "get_userFixedPlayTime"));
 
+        if (step_active || spawn_break) throw CommandFailure("control_busy", "A frame stop is already armed");
+        if (absolute && *absolute > (std::numeric_limits<std::uint32_t>::max)()) {
+            throw CommandFailure("invalid_request", "Absolute frame exceeds uint32 range");
+        }
+        if (active) active->actual = current_frame;
+        if (absolute && *absolute < current_frame) throw CommandFailure("past_frame", "Cannot move backwards");
         ClearStep();
-        if (frames) {
+        if (absolute) {
+            step_target_frame = static_cast<std::uint32_t>(*absolute);
+        } else if (frames) {
             if (*frames < 1 || *frames > 18000) {
                 throw CommandFailure("invalid_request", "step frames must be within 1..18000");
             }
-            step_target_frame = current_frame + static_cast<std::uint32_t>(*frames);
+            step_target_frame = control_receipt::ForwardFrame(current_frame, *frames);
+            if (!step_target_frame) throw CommandFailure("invalid_request", "Frame addition would overflow");
         } else {
             if (*seconds < 0.03 || *seconds > 600.0) {
                 throw CommandFailure("invalid_request", "step seconds must be within 0.03..600.0");
             }
             step_target_time = current_time + static_cast<float>(*seconds);
         }
-        step_active = true;
+        const bool here = step_target_frame && *step_target_frame == current_frame;
         step_session = battle.SessionNumber();
-        SetControllerPaused(runtime, controller, false);
-
+        MarkCall();
+        SetControllerPaused(runtime, controller, here);
+        if (!here) battle.ReleaseControlGate();
+        step_active = !here;
+        if (active) {
+            active->accepted = current_frame;
+            if (here && UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused"))) {
+                active->effect = current_frame;
+                active->paused = current_frame;
+                active->Update("applied", "already_at_frame");
+            } else if (here) {
+                hold_after_error = true;
+                active->Update("unknown", "pause_not_confirmed");
+            } else {
+                active->Update("accepted", "step_armed");
+                step_id = active->id;
+            }
+        }
         std::string reply = Header(true, "step") +
-            ",\"stepping\":true,\"start_frame\":" + std::to_string(current_frame) +
+            ",\"stepping\":" + (step_active ? "true" : "false") + ",\"start_frame\":" + std::to_string(current_frame) +
             ",\"start_seconds\":" + EncodeFloat(current_time);
         if (step_target_frame) {
             reply += ",\"target_frame\":" + std::to_string(*step_target_frame);
@@ -933,7 +1045,7 @@ struct BattleDevChannel::Impl {
                              std::optional<std::uint32_t> card_uid,
                              const std::optional<std::string>& char_id,
                              std::int32_t row, std::int32_t col,
-                             std::string_view direction_str) {
+                             std::string_view direction_str, bool while_paused) {
         auto* controller = RequirePlayingController(battle, runtime);
         if (PendingOpsCount(runtime, controller) != 0) {
             throw CommandFailure("pending_operation_exists",
@@ -987,17 +1099,58 @@ struct BattleDevChannel::Impl {
                                      ") is not buildable for " + actual_char);
         }
 
+        const bool paused = UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused"));
+        if (while_paused && !paused) throw CommandFailure("battle_not_paused", "Paused deployment requires a paused battle");
+        auto* op_queue = runtime.GetField<il2cpp::Object*>(controller, "m_playerOpQueue");
+        if (!op_queue || !runtime.GetField<il2cpp::Object*>(op_queue, "m_queue")) {
+            throw CommandFailure("queue_unavailable", "No operation queue evidence");
+        }
+        const auto accepted_frame = BattleInspection::FrameNumber(runtime);
+        auto side = PlayerSideDefault(runtime);
+        std::array<void*, 1> side_args{&side};
+        auto cost = [&]() { return UnboxValue<std::int32_t>(runtime,
+            runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::GetCost), side_args)); };
+        const auto before_cost = while_paused ? cost() : 0;
+        const auto card_cost = while_paused ? UnboxValue<std::int32_t>(runtime, runtime.Call(card, "get_cost")) : 0;
+        std::optional<ImmediateDeployment> immediate;
+        if (while_paused) {
+            immediate.emplace(runtime, op_queue);
+            if (immediate->Blocked()) throw CommandFailure("pending_operation_exists", "Queued operation must be consumed first");
+        }
         auto uid_arg = actual_uid;
         auto dir_arg = *dir;
         std::array<void*, 3> spawn_args{&uid_arg, &dir_arg, tile};
+        if (deployment) {
+            throw CommandFailure("pending_operation_exists", "Previous deployment receipt is not settled");
+        }
+        if (active) deployment = Deployment{active->id, actual_uid, *dir, row, col};
+        MarkCall();
         const bool queued = UnboxValue<bool>(
             runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpSpawn), spawn_args));
+        immediate.reset();
         if (!queued) {
+            deployment.reset();
+            if (active) active->Update("rejected", "operation_rejected");
             throw CommandFailure("operation_rejected",
                                  "PlayerOp_Spawn rejected deployment of " + actual_char);
         }
+        const auto pending = PendingOpsCount(runtime, controller);
+        Accepted(accepted_frame, pending);
+        if (while_paused) {
+            const auto effect = BattleInspection::FrameNumber(runtime);
+            if (!active || !active->consumed || *active->consumed != accepted_frame ||
+                    effect != accepted_frame || !UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused")) ||
+                    pending != 0 || !battle.DeploymentObserved(actual_uid, row, col, *dir) ||
+                    before_cost - cost() != card_cost) {
+                if (active) { active->effect.reset(); active->Update("unknown", "paused_deployment_not_confirmed"); }
+                deployment.reset();
+                throw CommandFailure("action_outcome_unknown", "Do not retry: synchronous deployment evidence incomplete");
+            }
+            active->effect = effect;
+            active->Update("applied", "paused_deployment_confirmed");
+        }
         return Header(true, "deploy") +
-            ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
+            ",\"queued\":" + (pending > 0 ? "true" : "false") + ",\"pending_ops\":" + std::to_string(pending) +
             ",\"card_uid\":" + std::to_string(actual_uid) +
             ",\"char_id\":" + QuoteJson(actual_char) +
             ",\"row\":" + std::to_string(row) +
@@ -1032,17 +1185,30 @@ struct BattleDevChannel::Impl {
                                  "Skill is not triggerable for " + actual_id);
         }
 
+        std::string skill_id;
+        if (auto* data = runtime.Call(unit, "get_skillData")) {
+            skill_id = OptionalManagedString(runtime, runtime.GetField<il2cpp::Object*>(data, "skillId"));
+        }
+        const auto sp = EncodeFloat(FixedAsFloat(runtime, runtime.Call(unit, "get_sp")));
+        const auto frame = BattleInspection::FrameNumber(runtime);
+        if (PendingOpsCount(runtime, controller) != 0) throw CommandFailure("pending_operation_exists", "Queue is not empty");
         RootScope scope(runtime);
         auto* extra_obj = scope.Hold(runtime.NewString(extra));
         std::array<void*, 2> trig_args{unit, extra_obj};
+        MarkCall();
         const bool queued = UnboxValue<bool>(
             runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpTrigSkill), trig_args));
         if (!queued) {
+            if (active) active->Update("rejected", "operation_rejected");
             throw CommandFailure("operation_rejected",
                                  "PlayerOp_TrigSkill rejected for " + actual_id);
         }
+        const auto pending = PendingOpsCount(runtime, controller);
+        Accepted(frame, pending);
         return Header(true, "skill") +
-            ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
+            ",\"skill_id\":" + (skill_id.empty() ? "null" : QuoteJson(skill_id)) + ",\"sp\":" + sp +
+            ",\"skill_ready\":true,\"activation_frame\":null,\"target_uid\":null,\"duration_seconds\":null" +
+            ",\"queued\":" + (pending > 0 ? "true" : "false") + ",\"pending_ops\":" + std::to_string(pending) +
             ",\"instance_uid\":" + std::to_string(actual_uid) +
             ",\"char_id\":" + QuoteJson(actual_id) + "}\n";
     }
@@ -1064,22 +1230,140 @@ struct BattleDevChannel::Impl {
             throw CommandFailure("not_withdrawable",
                                  "Unit " + actual_id + " is not manually withdrawable");
         }
+        if (PendingOpsCount(runtime, controller) != 0) throw CommandFailure("pending_operation_exists", "Queue is not empty");
+        const auto frame = BattleInspection::FrameNumber(runtime);
         std::array<void*, 1> args{unit};
+        MarkCall();
         const bool queued = UnboxValue<bool>(
             runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpWithdraw), args));
         if (!queued) {
+            if (active) active->Update("rejected", "operation_rejected");
             throw CommandFailure("operation_rejected",
                                  "PlayerOp_Withdraw rejected for " + actual_id);
         }
+        const auto pending = PendingOpsCount(runtime, controller);
+        Accepted(frame, pending);
         return Header(true, "withdraw") +
-            ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
+            ",\"queued\":" + (pending > 0 ? "true" : "false") + ",\"pending_ops\":" + std::to_string(pending) +
             ",\"instance_uid\":" + std::to_string(actual_uid) +
             ",\"char_id\":" + QuoteJson(actual_id) + "}\n";
     }
 
+    std::string Dispatch(const std::string& cmd_name, RequestJson& req, BattleStartup& battle,
+                         il2cpp::Runtime& runtime, const BattleDiagnostics& diagnostics) {
+        if (cmd_name == "state") {
+            return HandleState(battle, runtime, diagnostics);
+        }
+        if (cmd_name == "map") {
+            return HandleMap(battle, runtime);
+        }
+        if (cmd_name == "diagnostics") {
+            const auto after = req.OptionalUInt64("after").value_or(0);
+            return HandleDiagnostics(diagnostics, after);
+        }
+
+        if (!commands_enabled) {
+            throw CommandFailure("commands_disabled",
+                                 "Write commands require --enable-battle-commands");
+        }
+
+        if (battle.ControlGateFailed()) {
+            throw CommandFailure("first_frame_gate_failed", "First-frame evidence failed; end the current battle before retrying");
+        }
+        if (battle.AxisOwnsBattleInputs()) {
+            throw CommandFailure("axis_owns_inputs", "The active axis attempt owns battle inputs");
+        }
+        if (cmd_name == "breakpoint") {
+            const auto kind = req.RequiredString("kind");
+            if (kind != "enemy_spawn") {
+                throw CommandFailure("event_evidence_unavailable", "No confirmed leak settlement or character death event source for this profile");
+            }
+            const auto enemy = req.RequiredString("enemy_id");
+            auto* controller = RequirePlayingController(battle, runtime);
+            if (!active) throw CommandFailure("request_id_required", "A breakpoint needs a receipt");
+            if (step_active || spawn_break) throw CommandFailure("control_busy", "A frame stop is already armed");
+            if (enemy.size() > 256) throw CommandFailure("invalid_request", "Enemy ID too long");
+            const auto frame = BattleInspection::FrameNumber(runtime);
+            MarkCall();
+            spawn_break = SpawnBreak{active->id, enemy};
+            SetControllerPaused(runtime, controller, false);
+            battle.ReleaseControlGate();
+            active->accepted = frame;
+            active->Update("accepted", "awaiting_confirmed_enemy_spawn");
+            return Header(true, cmd_name) + ",\"armed\":true}\n";
+        }
+        if (cmd_name == "pause") {
+            return HandlePause(battle, runtime, true);
+        }
+        if (cmd_name == "resume") {
+            return HandlePause(battle, runtime, false);
+        }
+        if (cmd_name == "speed") {
+            const auto level = req.RequiredString("level");
+            return HandleSpeed(battle, runtime, level);
+        }
+        if (cmd_name == "step") {
+            return HandleStep(battle, runtime, req.OptionalInt64("frames"),
+                              req.OptionalDouble("seconds"), req.OptionalUInt64("to_frame"));
+        }
+        if (cmd_name == "deploy") {
+            std::optional<std::uint32_t> card_uid;
+            if (auto val = req.OptionalUInt64("card_uid")) {
+                if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
+                    throw CommandFailure("invalid_request", "card_uid out of uint32 range");
+                }
+                card_uid = static_cast<std::uint32_t>(*val);
+            }
+            auto char_id = req.OptionalString("char_id");
+            const auto row = req.OptionalInt64("row");
+            const auto col = req.OptionalInt64("col");
+            const auto dir = req.RequiredString("direction");
+            if (!row || !col ||
+                *row < (std::numeric_limits<std::int32_t>::min)() ||
+                *row > (std::numeric_limits<std::int32_t>::max)() ||
+                *col < (std::numeric_limits<std::int32_t>::min)() ||
+                *col > (std::numeric_limits<std::int32_t>::max)()) {
+                throw CommandFailure("invalid_request", "deploy requires integer row and col");
+            }
+            return HandleDeploy(battle, runtime, card_uid, char_id,
+                                static_cast<std::int32_t>(*row),
+                                static_cast<std::int32_t>(*col), dir, req.OptionalFlag("while_paused"));
+        }
+        if (cmd_name == "skill") {
+            if (req.OptionalFlag("while_paused")) throw CommandFailure("paused_action_unsupported",
+                "Immediate skill is not verified; no operation was queued");
+            std::optional<std::uint32_t> unit_uid;
+            if (auto val = req.OptionalUInt64("unit_uid")) {
+                if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
+                    throw CommandFailure("invalid_request", "unit_uid out of uint32 range");
+                }
+                unit_uid = static_cast<std::uint32_t>(*val);
+            }
+            auto char_id = req.OptionalString("char_id");
+            auto extra = req.OptionalString("extra").value_or(std::string{});
+            return HandleSkill(battle, runtime, unit_uid, char_id, extra);
+        }
+        if (cmd_name == "withdraw") {
+            if (req.OptionalFlag("while_paused")) throw CommandFailure("paused_action_unsupported",
+                "Immediate withdraw is not verified; no operation was queued");
+            std::optional<std::uint32_t> unit_uid;
+            if (auto val = req.OptionalUInt64("unit_uid")) {
+                if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
+                    throw CommandFailure("invalid_request", "unit_uid out of uint32 range");
+                }
+                unit_uid = static_cast<std::uint32_t>(*val);
+            }
+            auto char_id = req.OptionalString("char_id");
+            return HandleWithdraw(battle, runtime, unit_uid, char_id);
+        }
+        throw CommandFailure("invalid_command", "Unknown command: " + cmd_name);
+    }
+
     std::string Execute(std::string_view raw, BattleStartup& battle, il2cpp::Runtime& runtime,
                         const BattleDiagnostics& diagnostics) {
-        std::string cmd_name;
+        Sync(battle.SessionNumber());
+        active = nullptr;
+        std::string cmd_name, result;
         try {
             if (!raw.empty() && raw.back() == '\n') raw.remove_suffix(1);
             if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
@@ -1089,91 +1373,47 @@ struct BattleDevChannel::Impl {
             RequestJson req(runtime, raw);
             cmd_name = req.RequiredString("cmd");
 
-            if (cmd_name == "state") {
-                return HandleState(battle, runtime, diagnostics);
+            if (cmd_name == "capabilities") {
+                return Header(true, cmd_name) + ",\"session\":" + std::to_string(journal.session) +
+                    ",\"control_contract\":\"frame-evidence-v1\",\"control_enabled\":" +
+                    (commands_enabled ? "true" : "false") + ",\"while_paused\":[\"deploy\"],\"breakpoints\":[\"enemy_spawn\"]}\n";
             }
-            if (cmd_name == "map") {
-                return HandleMap(battle, runtime);
+            if (cmd_name == "receipt") {
+                auto id = req.RequiredString("id");
+                auto* r = journal.Find(id);
+                if (!r) throw CommandFailure("receipt_not_found", "Request not found in this session");
+                return Header(true, cmd_name) + ",\"receipt\":" + ReceiptJson(*r) + "}\n";
             }
-            if (cmd_name == "diagnostics") {
-                const auto after = req.OptionalUInt64("after").value_or(0);
-                return HandleDiagnostics(diagnostics, after);
-            }
-
-            if (!commands_enabled) {
-                throw CommandFailure("commands_disabled",
-                                     "Write commands require --enable-battle-commands");
-            }
-
-            if (battle.AxisOwnsBattleInputs()) {
-                throw CommandFailure("axis_owns_inputs", "The active axis attempt owns battle inputs");
-            }
-            if (cmd_name == "pause") {
-                return HandlePause(battle, runtime, true);
-            }
-            if (cmd_name == "resume") {
-                return HandlePause(battle, runtime, false);
-            }
-            if (cmd_name == "speed") {
-                const auto level = req.RequiredString("level");
-                return HandleSpeed(battle, runtime, level);
-            }
-            if (cmd_name == "step") {
-                return HandleStep(battle, runtime, req.OptionalInt64("frames"),
-                                  req.OptionalDouble("seconds"));
-            }
-            if (cmd_name == "deploy") {
-                std::optional<std::uint32_t> card_uid;
-                if (auto val = req.OptionalUInt64("card_uid")) {
-                    if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
-                        throw CommandFailure("invalid_request", "card_uid out of uint32 range");
-                    }
-                    card_uid = static_cast<std::uint32_t>(*val);
+            if (auto id = req.OptionalString("request_id")) {
+                if (!control_receipt::ValidId(*id)) throw CommandFailure("invalid_request_id", "Expected 32 lowercase hexadecimal digits");
+                if (auto* old = journal.Find(*id)) {
+                    // A retry may inspect this receipt, but must never re-execute the action.
+                    return Header(false, cmd_name) + ",\"error\":\"duplicate_request\",\"message\":\"Query receipt instead of retrying\",\"receipt\":" + ReceiptJson(*old) + "}\n";
                 }
-                auto char_id = req.OptionalString("char_id");
-                const auto row = req.OptionalInt64("row");
-                const auto col = req.OptionalInt64("col");
-                const auto dir = req.RequiredString("direction");
-                if (!row || !col ||
-                    *row < (std::numeric_limits<std::int32_t>::min)() ||
-                    *row > (std::numeric_limits<std::int32_t>::max)() ||
-                    *col < (std::numeric_limits<std::int32_t>::min)() ||
-                    *col > (std::numeric_limits<std::int32_t>::max)()) {
-                    throw CommandFailure("invalid_request", "deploy requires integer row and col");
+                if (journal.rows.size() >= control_receipt::Journal::Limit) {
+                    throw CommandFailure("receipt_capacity_reached", "This session's control command budget is exhausted");
                 }
-                return HandleDeploy(battle, runtime, card_uid, char_id,
-                                    static_cast<std::int32_t>(*row),
-                                    static_cast<std::int32_t>(*col), dir);
-            }
-            if (cmd_name == "skill") {
-                std::optional<std::uint32_t> unit_uid;
-                if (auto val = req.OptionalUInt64("unit_uid")) {
-                    if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
-                        throw CommandFailure("invalid_request", "unit_uid out of uint32 range");
-                    }
-                    unit_uid = static_cast<std::uint32_t>(*val);
+                if (auto expected = req.OptionalUInt64("session"); expected && *expected != journal.session) {
+                    throw CommandFailure("stale_session", "The target session has changed; no action was taken");
                 }
-                auto char_id = req.OptionalString("char_id");
-                auto extra = req.OptionalString("extra").value_or(std::string{});
-                return HandleSkill(battle, runtime, unit_uid, char_id, extra);
+                auto& row = journal.rows[*id];
+                row.id = *id; row.session = journal.session; row.operation = cmd_name;
+                active = &row;
             }
-            if (cmd_name == "withdraw") {
-                std::optional<std::uint32_t> unit_uid;
-                if (auto val = req.OptionalUInt64("unit_uid")) {
-                    if (*val > (std::numeric_limits<std::uint32_t>::max)()) {
-                        throw CommandFailure("invalid_request", "unit_uid out of uint32 range");
-                    }
-                    unit_uid = static_cast<std::uint32_t>(*val);
-                }
-                auto char_id = req.OptionalString("char_id");
-                return HandleWithdraw(battle, runtime, unit_uid, char_id);
-            }
-            return ErrorReply(cmd_name, "invalid_command", "Unknown command: " + cmd_name);
+            result = Dispatch(cmd_name, req, battle, runtime, diagnostics);
         } catch (const CommandFailure& err) {
-            return ErrorReply(cmd_name, err.code, err.what());
+            if (active && active->status == "rejected") active->reason = err.code;
+            result = ErrorReply(cmd_name, err.code, err.what());
         } catch (const std::exception& err) {
-            return ErrorReply(cmd_name, "invalid_request", err.what());
+            if (active && active->status == "rejected") active->reason = "invalid_request";
+            result = ErrorReply(cmd_name, active && active->status == "unknown" ? "action_outcome_unknown" : "invalid_request", err.what());
         }
+        if (active) {
+            result.resize(result.size() - 2);
+            result += ",\"receipt\":" + ReceiptJson(*active) + "}\n";
+            active = nullptr;
+        }
+        return result;
     }
 
     void Disconnect() {
@@ -1186,12 +1426,26 @@ struct BattleDevChannel::Impl {
               const BattleDiagnostics& diagnostics, HANDLE log) {
         if (!Enabled()) return;
 
-        if (step_active) {
-            auto* controller = battle.ObservedController();
-            if (battle.State() != BattleStartupState::Running ||
-                battle.SessionNumber() != step_session ||
-                !ControllerPlaying(runtime, controller)) {
-                ClearStep();
+        Sync(battle.SessionNumber());
+        if ((step_active || spawn_break) && battle.State() != BattleStartupState::Running) {
+            auto where = battle.ObservedController();
+            if (auto* r = journal.Find(step_id)) {
+                if (where) r->actual = BattleInspection::FrameNumber(runtime);
+                r->Update("rejected", "battle_terminated_before_frame");
+            }
+            if (spawn_break) {
+                if (auto* r = journal.Find(spawn_break->id)) r->Update("rejected", "battle_terminated_before_pause");
+                spawn_break.reset();
+            }
+            ClearStep();
+        }
+        if (deployment) {
+            if (battle.State() != BattleStartupState::Running) {
+                if (auto* r = journal.Find(deployment->id)) r->Update("unknown", "battle_ended_consumption_unobserved");
+                deployment.reset();
+            } else if (auto* c = battle.ObservedController(); c && PendingOpsCount(runtime, c) == 0) {
+                if (auto* r = journal.Find(deployment->id)) r->Update("unknown", "queue_drained_consumption_unobserved");
+                deployment.reset();
             }
         }
 
@@ -1206,6 +1460,7 @@ struct BattleDevChannel::Impl {
                 throw std::runtime_error("Cannot create Player dev pipe: " + std::to_string(GetLastError()));
             }
         }
+        battle.ControlChannelAvailable(commands_enabled, diagnostics_enabled);
         if (!announced) {
             PlayerLog(log, "dev_channel=local_pipe pid=" + std::to_string(GetCurrentProcessId()) +
                 " commands=" + (commands_enabled ? "1" : "0") +
@@ -1265,12 +1520,68 @@ struct BattleDevChannel::Impl {
         }
     }
 
-    void OnBattleFixedUpdate(il2cpp::Runtime& runtime, il2cpp::Object* controller) {
-        if (!Enabled() || !commands_enabled || !step_active || controller == nullptr) return;
+    void SpawnCompleted(BattleStartup& battle, il2cpp::Runtime& runtime, il2cpp::Object* controller,
+                        std::uint32_t uid, int direction, bool spawned, std::uint32_t consumed) {
+        if (!deployment || journal.session != battle.SessionNumber() || controller != battle.ObservedController() ||
+                deployment->card != uid || deployment->direction != direction) return;
+        auto* receipt = journal.Find(deployment->id);
+        if (receipt) {
+            receipt->consumed = consumed;
+            if (spawned && battle.DeploymentObserved(uid, deployment->row, deployment->col, direction)) {
+                receipt->effect = BattleInspection::FrameNumber(runtime);
+                receipt->Update("applied", "original_queued_deployment_observed");
+            } else if (!spawned) receipt->Update("rejected", "original_deployment_refused");
+            else receipt->Update("unknown", "deployment_effect_unconfirmed");
+        }
+        deployment.reset();
+    }
+
+    void EnemyBorn(std::uint64_t session, std::string_view id, std::uint32_t uid, std::uint32_t frame) {
+        if (!spawn_break || session != journal.session || id != spawn_break->enemy) return;
+        if (auto* r = journal.Find(spawn_break->id); r && !r->trigger) {
+            r->trigger = frame;
+            r->unit = uid;
+        }
+    }
+
+    void StopEvidenceMissing() {
+        hold_after_error = true;
+        if (auto* r = journal.Find(step_id)) r->Update("unknown", "stop_evidence_unavailable");
+        if (spawn_break) {
+            if (auto* r = journal.Find(spawn_break->id)) r->Update("unknown", "stop_evidence_unavailable");
+            spawn_break.reset();
+        }
+        ClearStep();
+    }
+    void ResolveStop(BattleStartup& battle, il2cpp::Runtime& runtime, il2cpp::Object* controller, bool before) {
+        if (!commands_enabled || (!step_active && !spawn_break) || !controller ||
+                controller != battle.ObservedController() || journal.session != battle.SessionNumber()) return;
         if (!ControllerPlaying(runtime, controller)) {
+            if (auto* r = journal.Find(step_id)) {
+                r->actual = BattleInspection::FrameNumber(runtime);
+                r->Update("rejected", "battle_terminated_before_frame");
+            }
+            if (spawn_break) {
+                if (auto* r = journal.Find(spawn_break->id)) r->Update("rejected", "battle_terminated_before_pause");
+                spawn_break.reset();
+            }
             ClearStep();
             return;
         }
+        if (spawn_break) {
+            auto* r = journal.Find(spawn_break->id);
+            if (!r || !r->trigger) return;
+            SetControllerPaused(runtime, controller, true);
+            if (UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused"))) {
+                r->paused = BattleInspection::FrameNumber(runtime);
+                r->actual = r->paused;
+                r->effect = r->paused;
+                r->Update("applied", *r->paused == *r->trigger ? "paused_on_spawn_frame" : "paused_after_spawn_frame");
+            } else { hold_after_error = true; r->Update("unknown", "pause_not_confirmed"); }
+            spawn_break.reset();
+            return;
+        }
+        if (before) return;
         const auto current_frame = UnboxValue<std::uint32_t>(
             runtime, runtime.CallStatic("Torappu.Battle", "BattleController", "get_fixedFrameCnt"));
         const float current_time = FixedAsFloat(
@@ -1279,6 +1590,15 @@ struct BattleDevChannel::Impl {
         const bool reached_time = step_target_time && current_time >= *step_target_time;
         if (reached_frame || reached_time) {
             SetControllerPaused(runtime, controller, true);
+            if (auto* r = journal.Find(step_id)) {
+                if (UnboxValue<bool>(runtime, runtime.Call(controller, "get_isPaused"))) {
+                    r->paused = BattleInspection::FrameNumber(runtime);
+                    r->actual = r->paused;
+                    const bool exact = !step_target_frame || control_receipt::ReachedExact(step_target_frame, r->paused);
+                    if (exact) r->effect = r->paused;
+                    r->Update(exact ? "applied" : "unknown", exact ? "target_reached" : "target_frame_overshot");
+                } else { hold_after_error = true; r->Update("unknown", "pause_not_confirmed"); }
+            }
             ClearStep();
         }
     }
@@ -1301,8 +1621,33 @@ void BattleDevChannel::Tick(BattleStartup& battle, il2cpp::Runtime& runtime,
     impl_->Tick(battle, runtime, diagnostics, log);
 }
 
-void BattleDevChannel::OnBattleFixedUpdate(il2cpp::Runtime& runtime, il2cpp::Object* controller) {
-    impl_->OnBattleFixedUpdate(runtime, controller);
+void BattleDevChannel::OnBattleFixedUpdate(BattleStartup& battle, il2cpp::Runtime& runtime, il2cpp::Object* controller) {
+    try { impl_->ResolveStop(battle, runtime, controller, false); }
+    catch (...) { impl_->StopEvidenceMissing(); }
+}
+
+bool BattleDevChannel::BeforeFixedUpdate(BattleStartup& battle, il2cpp::Runtime& runtime, il2cpp::Object* controller) {
+    try { impl_->ResolveStop(battle, runtime, controller, true); }
+    catch (...) { impl_->StopEvidenceMissing(); }
+    return !impl_->hold_after_error || battle.State() != BattleStartupState::Running ||
+        impl_->journal.session != battle.SessionNumber() || controller != battle.ObservedController();
+}
+
+void BattleDevChannel::EnemyBorn(std::uint64_t session, std::string_view id, std::uint32_t uid, std::uint32_t frame) noexcept {
+    impl_->EnemyBorn(session, id, uid, frame);
+}
+
+bool BattleDevChannel::WatchingDeployment() const noexcept { return impl_->deployment.has_value(); }
+
+void BattleDevChannel::SpawnCompleted(BattleStartup& battle, il2cpp::Runtime& runtime, il2cpp::Object* controller,
+                                     std::uint32_t uid, int direction, bool spawned, std::uint32_t consumed) noexcept {
+    try { impl_->SpawnCompleted(battle, runtime, controller, uid, direction, spawned, consumed); }
+    catch (...) {
+        if (impl_->deployment) {
+            if (auto* r = impl_->journal.Find(impl_->deployment->id)) r->Update("unknown", "deployment_effect_unconfirmed");
+            impl_->deployment.reset();
+        }
+    }
 }
 
 }  // namespace ark

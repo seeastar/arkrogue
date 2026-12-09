@@ -125,6 +125,11 @@ def _parser():
     serve = commands.add_parser("serve", help="启动常驻 Player 等待多场战斗提交")
     _source(serve, named=True)
     _battle_flags(serve)
+    serve.add_argument(
+        "--pause-on-start",
+        action="store_true",
+        help="默认要求每局在首个逻辑帧前暂停（需启用控制）",
+    )
     serve.add_argument("--topic", help="指定常驻 Player 的主题")
     serve.add_argument(
         "--detach", action="store_true", help="在后台启动，就绪后返回终端"
@@ -138,6 +143,12 @@ def _parser():
     _source(start)
     _quick_flags(start)
     _validation_flags(start, battle=True)
+    start.add_argument(
+        "--pause-on-start",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="覆盖常驻会话的首帧接管设置",
+    )
     add_session_commands(commands)
     add_axis_commands(commands)
     return parser
@@ -347,6 +358,8 @@ def main(argv=None):
             _print_report(result, args, stream=sys.stdout)
             return int(_rejected(result, args.strict))
         elif args.command == "serve":
+            if args.pause_on_start and not args.enable_control:
+                raise ValueError("--pause-on-start 需要 --enable-control")
             if args.detach:
                 from arkrogue.player.resident import launch_detached
 
@@ -360,7 +373,10 @@ def main(argv=None):
             else:
                 request = _battle_request(args, service)
                 source = {} if request is None else {request["kind"]: request["value"]}
-                service.serve(topic_id=args.topic, **source, **_host_flags(args))
+                flags = _host_flags(args)
+                if args.pause_on_start:
+                    flags["pause_on_start"] = True
+                service.serve(topic_id=args.topic, **source, **flags)
         elif args.command in {"run", "start"}:
             request = _battle_request(args, service)
             result = service.validate_request(request)
@@ -380,7 +396,14 @@ def main(argv=None):
                     **_host_flags(args),
                 )
             else:
-                _publish(service.start(frozen=result["battle_input"], pid=args.pid))
+                flags = (
+                    {}
+                    if args.pause_on_start is None
+                    else {"pause_on_start": args.pause_on_start}
+                )
+                _publish(
+                    service.start(frozen=result["battle_input"], pid=args.pid, **flags)
+                )
         else:
             from .session_cmd import session_command
 

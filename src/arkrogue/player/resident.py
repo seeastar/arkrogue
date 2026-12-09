@@ -199,11 +199,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class ResidentEndpoint:
-    def __init__(self, state, pid, host, start, *, topic_id=None):
+    def __init__(self, state, pid, host, start, *, topic_id=None, journal=None):
         self.pid = pid
         self.host = host
         self.start = start
         self.topic_id = topic_id
+        self.journal = journal
         self.path = _descriptor(state, pid)
         self.token = secrets.token_hex(32)
         self.closing = False
@@ -222,6 +223,12 @@ class ResidentEndpoint:
                     "resident": self.start is not None,
                     "topic_id": self.topic_id,
                     "state": self.host.snapshot()["state"],
+                    "control_enabled": getattr(self.host, "control_enabled", False)
+                    is True,
+                    "diagnostics_enabled": getattr(
+                        self.host, "diagnostics_enabled", False
+                    )
+                    is True,
                 },
             )
         except BaseException:
@@ -249,20 +256,60 @@ class ResidentEndpoint:
                 raise ValueError("start 需要提供规格或冻结输入")
             return self.start(request)
         if operation == "status":
-            return self.host.refresh()
+            status = self.host.refresh()
+            if self.journal is not None:
+                self.journal.update(status)
+                status["interactive_record"] = self.journal.descriptor() or None
+            return status
+        if operation == "journal_identity":
+            if self.journal is None or self.journal.history is None:
+                return None
+            return self.journal.history.attempt_id
+        if operation == "journal_operation":
+            command = request.get("command")
+            intent = request.get("intent")
+            if (
+                self.journal is None
+                or not isinstance(intent, dict)
+                or command not in ("deploy", "skill", "withdraw")
+            ):
+                return None
+            return self.journal.operation(command, intent)
+        if operation == "journal_receipt":
+            response = request.get("response")
+            command = request.get("command")
+            if (
+                self.journal is None
+                or not isinstance(response, dict)
+                or command not in ("deploy", "skill", "withdraw", "receipt")
+            ):
+                return False
+            return self.journal.receipt(
+                response, attempt_id=request.get("attempt_id"), command=command
+            )
         if operation == "quit" and self.start is not None:
             # Close the active battle before sending the native quit request.
+            if self.journal is not None and self.journal.history is not None:
+                status = self.host.refresh()
+                self.journal.update(status)
+                self.journal.observe(status, force=True)
+                self.journal.ending = "manual_stop"
             self.closing = True
             self.host.close()
             return self.host.snapshot()
         if operation in {"end", "restart", "quit"}:
             result = self.host.control(operation)
+            if self.journal is not None and self.journal.history is not None:
+                if operation == "restart":
+                    self.journal.mark_restart()
+                else:
+                    self.journal.ending = "manual_stop"
             self.closing = operation == "quit"
             return result
         raise ValueError("未知会话操作")
 
 
-def submit(state, pid, payload):
+def submit(state, pid, payload, *, timeout=600):
     try:
         token = json.loads(_descriptor(state, pid).read_bytes())
     except FileNotFoundError as error:
@@ -278,7 +325,7 @@ def submit(state, pid, payload):
         headers={"Authorization": token["token"], "Content-Type": "application/json"},
     )
     try:
-        with build_opener(ProxyHandler({})).open(request, timeout=600) as response:
+        with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)["result"]
     except HTTPError as error:
         with error:

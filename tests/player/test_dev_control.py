@@ -318,49 +318,21 @@ class DevControlTests(unittest.TestCase):
             ["state", "speed", "resume", "state", "state", "pause", "state"],
         )
 
-    def test_deploy_confirm_triggers_two_frame_step(self):
-        cmds = []
+    def test_legacy_confirm_never_invents_effect_or_advances_a_frame(self):
+        commands = []
 
-        def transport(_pipe: str, wire: str) -> dict:
+        def transport(_pipe, wire):
             req = json.loads(wire)
-            cmds.append(req)
-            if req["cmd"] == "deploy":
-                return _ok(
-                    "deploy",
-                    queued=True,
-                    pending_ops=1,
-                    card_uid=5,
-                    char_id="char_123_fang",
-                    row=2,
-                    col=3,
-                    direction="right",
-                )
-            if req["cmd"] == "step":
-                return _ok(
-                    "step",
-                    stepping=True,
-                    start_frame=10,
-                    start_seconds=0.33,
-                    target_frame=12,
-                    target_seconds=None,
-                )
-            if req["cmd"] == "state":
-                return _ok(
-                    "state",
-                    state="Running",
-                    is_playing=True,
-                    paused=True,
-                    stepping=False,
-                    frame=12,
-                )
-            raise AssertionError(req)
+            commands.append(req)
+            self.assertEqual(req["cmd"], "deploy")
+            return _ok("deploy", queued=True, pending_ops=1)
 
         client = BattleDevClient(4321, transport=transport)
-        res = client.deploy("char_123_fang", 2, 3, "right", confirm=True)
-        self.assertTrue(res["confirmed"])
-        self.assertEqual(res["state"]["frame"], 12)
-        self.assertEqual([c["cmd"] for c in cmds], ["deploy", "step", "state"])
-        self.assertEqual(cmds[1]["frames"], 2)
+        with self.assertRaises(DevCommandError) as error:
+            client.deploy("char_123_fang", 2, 3, "right", confirm=True)
+        self.assertEqual(error.exception.code, "receipt_unavailable")
+        self.assertEqual([cmd["cmd"] for cmd in commands], ["deploy"])
+        self.assertRegex(commands[0]["request_id"], "^[a-f0-9]{32}$")
 
     def test_player_process_defaults_preserve_original_command_line(self):
         def capture_spawn(process_obj: PlayerProcess):

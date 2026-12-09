@@ -172,6 +172,7 @@ class PlayerProcess:
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
+        execution_profile=None,
     ):
         self.state = Path(state)
         self.runtime_directory = (
@@ -192,6 +193,15 @@ class PlayerProcess:
         self.enable_battle_commands = bool(enable_battle_commands)
         self.enable_diagnostics = bool(enable_diagnostics)
         self.authenticate_host = bool(authenticate_host)
+        from .axis_profiles import check_profile, profile
+
+        self.execution_profile = (
+            None if execution_profile is None else profile(**execution_profile)
+        )
+        if self.execution_profile is not None and check_profile(
+            self.execution_profile, []
+        ):
+            raise ValueError("不支持的 Player 运行档位")
         self.kernel = _apis()
         self.process = None
         self.job = None
@@ -264,6 +274,8 @@ class PlayerProcess:
         startup.cb = c.sizeof(startup)
         startup.flags = 1
         process = ProcessInfo()
+        from .axis_profiles import unity_display_args
+
         command = c.create_unicode_buffer(
             subprocess.list2cmdline(
                 [
@@ -277,12 +289,7 @@ class PlayerProcess:
                     ),
                     "--records",
                     str(self.records_directory),
-                    "-screen-width",
-                    "1600",
-                    "-screen-height",
-                    "900",
-                    "-screen-fullscreen",
-                    "0",
+                    *unity_display_args(self.execution_profile),
                     *(
                         ["--enable-battle-commands"]
                         if self.enable_battle_commands
@@ -345,6 +352,17 @@ class PlayerProcess:
                             self.directory,
                             {
                                 **lease_environment,
+                                **(
+                                    {
+                                        "ARKROGUE_AXIS_HEADLESS_SPEED": str(
+                                            self.execution_profile["speed"]
+                                        )
+                                    }
+                                    if self.execution_profile
+                                    and self.execution_profile["render_mode"]
+                                    == "headless"
+                                    else {}
+                                ),
                                 "ARKROGUE_PLAYER_LAUNCH_ID": self.directory.name,
                                 **(
                                     {

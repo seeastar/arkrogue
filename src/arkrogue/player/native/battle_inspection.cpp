@@ -221,6 +221,24 @@ BattleInspection::AttributeValues ReadBaseline(Runtime& runtime, Object* data) {
     return values;
 }
 
+// Optional projections use only already supported reads. A missing optional field
+// must not hide the rest of a unit or turn into a false/zero observation.
+template <class F>
+auto Probe(F&& read) -> std::optional<decltype(read())> {
+    try { return read(); } catch (const std::exception&) { return std::nullopt; }
+}
+
+Object* FindUnit(Runtime& runtime, Object* controller, bool character, std::uint32_t uid) {
+    auto* manager = runtime.Call(controller, "get_unitManager");
+    if (!manager) throw std::runtime_error("Unit manager unavailable");
+    std::array<void*, 1> args{&uid};
+    return runtime.Call(manager, character ? "GetFirstCharacterByInstanceUid" : "GetFirstEnemyByInstanceUid", args);
+}
+
+int DefaultSide(Runtime& runtime) {
+    return runtime.GetStaticField<int>(runtime.FindClass("Torappu", "PlayerSide", "Torappu.Common"), "DEFAULT");
+}
+
 }  // namespace
 
 void BattleInspection::CaptureInputBaselines(Runtime& runtime, Object* input, Object* original_level) {
@@ -391,7 +409,7 @@ BattleInspection::UnitPage BattleInspection::ReadUnits(
 }
 
 BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
-        Runtime& runtime, Object* controller, bool character, int offset) const {
+        Runtime& runtime, Object* controller, bool character, int offset, bool extended) const {
     constexpr int page_size = 32;
     auto* manager = runtime.Call(controller, "get_unitManager");
     auto* collection = manager ? runtime.Call(manager, character ? "get_characters" : "get_enemies") : nullptr;
@@ -404,35 +422,125 @@ BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
         std::array<void*, 1> index{&i};
         auto* unit = runtime.Call(collection, "get_Item", index);
         if (!unit) continue;
-        UnitDetail detail;
-        detail.unit = {
-            i,
-            UnitIdentity(runtime, unit),
-            OptionalString(runtime, runtime.Call(unit, "get_id")),
-            Seconds(runtime, runtime.Call(unit, "get_hp")),
-            Seconds(runtime, runtime.Call(unit, "get_maxHp")),
-        };
-        if (const auto baseline = baselines_.find(detail.unit.uid); baseline != baselines_.end()) {
-            detail.baseline = baseline->second;
-        } else if (character) {
-            auto* data = runtime.Call(unit, "get_data");
-            if (data) {
-                if (const auto input = BaselineFor(runtime, data, false)) detail.baseline = *input;
-            }
-        }
-        auto* card = character ? CardFor(runtime, controller, unit) : nullptr;
-        for (std::size_t attribute = 0; attribute < kAttributes.size(); ++attribute) {
-            const auto& stat = kAttributes[attribute];
-            std::optional<float> current;
-            if (attribute == 4) current = static_cast<float>(Value<int>(runtime, runtime.Call(unit, stat.getter)));
-            else if (attribute == 5) current = Value<float>(runtime, runtime.Call(unit, stat.getter));
-            else if (attribute == 8 && card) current = static_cast<float>(Value<int>(runtime, runtime.Call(card, "get_cost")));
-            else if (stat.getter) current = Seconds(runtime, runtime.Call(unit, stat.getter));
-            detail.attributes[attribute] = current;
-        }
-        page.units.push_back(std::move(detail));
+        page.units.push_back(Detail(runtime, controller, character, unit, i, extended));
     }
     return page;
+}
+
+std::string BattleInspection::UnitKey(Runtime& runtime, Object* unit) {
+    return OptionalString(runtime, runtime.Call(unit, "get_id"));
+}
+
+float BattleInspection::Elapsed(Runtime& runtime) { return BattleTime(runtime); }
+
+std::pair<int, int> BattleInspection::LifePoints(Runtime& runtime, Object* controller) {
+    int side = DefaultSide(runtime);
+    std::array<void*, 1> args{&side};
+    return {Value<int>(runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::GetLifePoint), args)),
+            Value<int>(runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::GetTempLifePoint), args))};
+}
+
+BattleInspection::TargetSample BattleInspection::SampleTarget(
+        Runtime& runtime, Object* controller, bool character, std::uint32_t uid) {
+    TargetSample sample;
+    auto* unit = FindUnit(runtime, controller, character, uid);
+    if (!unit) return sample;
+    sample.present = true;
+    sample.hp = Probe([&] { return Seconds(runtime, runtime.Call(unit, "get_hp")); });
+    if (character) sample.skill_state = Probe([&] { return IsTrue(runtime, unit, "get_isInSkillState"); });
+    else sample.mode = Probe([&] { return Value<int>(runtime, runtime.Call(unit, "get_currentModeIndex")); });
+    return sample;
+}
+
+BattleInspection::UnitDetailsPage BattleInspection::ReadOne(
+        Runtime& runtime, Object* controller, bool character, std::uint32_t uid) const {
+    UnitDetailsPage page{BattleFrame(runtime), 0, std::nullopt, {}};
+    if (auto* unit = FindUnit(runtime, controller, character, uid)) {
+        page.units.push_back(Detail(runtime, controller, character, unit, 0));
+        page.total = 1;
+    }
+    return page;
+}
+
+BattleInspection::UnitDetail BattleInspection::Detail(
+        Runtime& runtime, Object* controller, bool character, Object* unit, int index, bool extended) const {
+    UnitDetail detail;
+    detail.unit = {index, UnitIdentity(runtime, unit), UnitKey(runtime, unit),
+        Seconds(runtime, runtime.Call(unit, "get_hp")), Seconds(runtime, runtime.Call(unit, "get_maxHp"))};
+    if (const auto it = baselines_.find(detail.unit.uid); it != baselines_.end()) {
+        detail.baseline = it->second;
+    } else {
+        if (const auto input = Probe([&] {
+                auto* data = runtime.Call(unit, "get_data");
+                return data ? BaselineFor(runtime, data, !character) : std::optional<AttributeValues>{};
+            }); input && *input) detail.baseline = **input;
+    }
+    auto* card = character ? Probe([&] { return CardFor(runtime, controller, unit); }).value_or(nullptr) : nullptr;
+    for (std::size_t i = 0; i < kAttributes.size(); ++i) {
+        const auto* getter = kAttributes[i].getter;
+        if (i == 4) detail.attributes[i] = Probe([&] { return static_cast<float>(Value<int>(runtime, runtime.Call(unit, getter))); });
+        else if (i == 5) detail.attributes[i] = Probe([&] { return Value<float>(runtime, runtime.Call(unit, getter)); });
+        else if (i == 8 && card) detail.attributes[i] = Probe([&] { return static_cast<float>(Value<int>(runtime, runtime.Call(card, "get_cost"))); });
+        else if (getter) detail.attributes[i] = Probe([&] { return Seconds(runtime, runtime.Call(unit, getter)); });
+    }
+    if (!extended) return detail;
+    auto& live = detail.live;
+    live.grid = Probe([&] {
+        auto grid = Value<native::GridPosition>(runtime, runtime.Call(unit, "get_gridPosition"));
+        return std::pair{grid.row, grid.col};
+    });
+    live.alive = Probe([&] { return IsTrue(runtime, unit, character ? "get_alive" : "get_isAlive"); });
+    if (character) {
+        live.direction = Probe([&] { return Value<int>(runtime, runtime.Call(unit, "get_direction")); });
+        live.token = Probe([&] { return IsTrue(runtime, unit, "get_isToken"); });
+        if (auto* skill = Probe([&] { return runtime.Call(unit, "get_skill"); }).value_or(nullptr)) {
+            live.skill_id = Probe([&] {
+                auto* data = runtime.Call(unit, "get_skillData");
+                if (!data) throw std::runtime_error("Skill data unavailable");
+                return OptionalString(runtime, runtime.GetField<Object*>(data, "skillId"));
+            });
+            if (live.skill_id && live.skill_id->empty()) live.skill_id.reset();
+            live.sp = Probe([&] { return Seconds(runtime, runtime.Call(unit, "get_sp")); });
+            live.max_sp = Probe([&] { return Value<int>(runtime, runtime.Call(unit, "get_maxSp")); });
+            live.skill_triggerable = Probe([&] {
+                int side = DefaultSide(runtime);
+                std::array<void*, 1> args{&side};
+                return Value<bool>(runtime, runtime.Call(skill, runtime.FindBoundMethod(native::MethodId::SkillIsOpTriggerable), args));
+            });
+            live.skill_state = Probe([&] { return IsTrue(runtime, unit, "get_isInSkillState"); });
+        }
+    } else {
+        live.map_position = Probe([&] {
+            auto pos = Value<native::Vector2>(runtime, runtime.Call(unit, "get_mapPosition"));
+            return std::pair{pos.x, pos.y};
+        });
+        live.mode = Probe([&] { return Value<int>(runtime, runtime.Call(unit, "get_currentModeIndex")); });
+        live.hidden = Probe([&] { return IsTrue(runtime, unit, "get_isHidden"); });
+        live.disappeared = Probe([&] { return IsTrue(runtime, unit, "get_isDisappeared"); });
+        if (const auto blocker = Probe([&] { return runtime.Call(unit, "get_blocker"); })) {
+            live.blocked = *blocker != nullptr;
+            if (*blocker) live.blocker_uid = Probe([&] { return UnitIdentity(runtime, *blocker); });
+        }
+        if (auto* cursor = Probe([&] { return runtime.Call(unit, "get_moveCursor"); }).value_or(nullptr)) {
+            live.checkpoint = Probe([&] { return runtime.GetField<int>(cursor, "m_cursor"); });
+            live.checkpoint_count = Probe([&] {
+                auto* nodes = runtime.GetField<Object*>(cursor, "m_checkpoints");
+                if (!nodes) throw std::runtime_error("Route unavailable");
+                return Length(runtime, nodes);
+            });
+        }
+        if (const auto origin = Probe([&]() -> std::optional<ActionId> {
+                auto* options = runtime.Call(unit, "get_options");
+                if (!options || runtime.GetField<bool>(options, "isSummon") ||
+                    !runtime.GetField<Object*>(options, "sourceScheduler")) return std::nullopt;
+                auto* action = runtime.GetField<Object*>(options, "actionData");
+                return action ? std::optional{Id(runtime, action)} : std::nullopt;
+            }); origin && *origin) {
+            live.spawn_wave = (*origin)->wave;
+            live.spawn_group = (*origin)->fragment;
+        }
+    }
+    return detail;
 }
 
 BattleInspection::WaveSchedule BattleInspection::ReadWaveSchedule(Runtime& runtime, Object* controller) const {

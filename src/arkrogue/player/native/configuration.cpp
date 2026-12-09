@@ -1292,7 +1292,8 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     if (schema == "arkrogue-prepared-battle-v1") {
         return ReadPreparedBattleData(runtime, record, resources, json);
     }
-    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2") {
+    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2" &&
+            schema != "arkrogue-session-start-v3") {
         throw std::runtime_error("Unsupported prepared battle or session start schema");
     }
     const auto prepared = PathFromUtf8(json.Text(json.root, "prepared"));
@@ -1304,6 +1305,14 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     if (schema == "arkrogue-session-start-v2") {
         result.axis = ReadAxisSession(json, result);
         return result;
+    }
+    if (schema == "arkrogue-session-start-v3") {
+        if (json.Has(json.root, "axis") || !json.Boolean(json.root, "pause_on_start") ||
+                json.Has(json.root, "run") != json.Has(json.root, "use_record")) {
+            throw std::runtime_error("Invalid first-frame control request");
+        }
+        result.pause_on_start = true;
+        if (!json.Has(json.root, "run")) return result;
     }
     auto* run = json.Get(json.root, "run");
     OperationRecordContext context{json.Text(run, "account_id"),

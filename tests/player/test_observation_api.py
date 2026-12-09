@@ -40,7 +40,7 @@ class ObservationClientTests(unittest.TestCase):
         client = ObserverClient(1234, transport=transport)
         result = client.units("character")
         self.assertEqual(result["units"][0]["attributes"]["attack"], 200)
-        self.assertEqual(requests[0][1], "units character 0\n")
+        self.assertEqual(requests[0][1], "unit-page character 0\n")
 
     def test_waves_returns_group_schedule(self):
         response = {

@@ -38,6 +38,150 @@
     },
     "input": {
       "$ref": "battle-input.schema.json"
+    },
+    "axis_execution": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "arkrogue-axis-execution-v1"
+        },
+        "render_mode": {
+          "enum": [
+            "visible",
+            "headless"
+          ]
+        },
+        "speed": {
+          "type": "integer"
+        },
+        "batch_mode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "null_graphics": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "visible_window_last": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "display_verified": {
+          "type": "boolean"
+        },
+        "speed_verified": {
+          "type": "boolean"
+        },
+        "speed_level_last": {
+          "enum": [
+            "standard",
+            "fast",
+            "unexpected",
+            null
+          ]
+        },
+        "unity_scale_min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unity_scale_max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unity_fixed_dt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "observed_logic_dt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "first_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "last_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "terminal_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "logic_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clock_trace": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "battle_wall_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "window_present_last": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "render_mode",
+        "speed",
+        "batch_mode",
+        "null_graphics",
+        "visible_window_last",
+        "display_verified",
+        "speed_verified",
+        "speed_level_last",
+        "unity_scale_min",
+        "unity_scale_max",
+        "unity_fixed_dt",
+        "observed_logic_dt",
+        "first_frame",
+        "last_frame",
+        "terminal_frame",
+        "logic_frames",
+        "clock_trace",
+        "battle_wall_ms",
+        "gap",
+        "window_present_last"
+      ]
     }
   },
   "required": [

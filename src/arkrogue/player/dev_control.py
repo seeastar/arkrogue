@@ -5,8 +5,10 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import json
+import math
 import re
 import time
+import uuid
 from typing import Any, Callable
 
 
@@ -283,20 +285,142 @@ def validate_dev_response(
 class BattleDevClient:
     """无状态开发态战斗控制与 T6 只读诊断客户端。"""
 
-    def __init__(self, pid: int, transport=_call_dev_pipe):
+    def __init__(self, pid: int, transport=_call_dev_pipe, *, current_session=None):
         if type(pid) is not int or pid <= 0:
             raise ValueError("Player pid 必须为正整数")
         self.pid = pid
         self._pipe = rf"\\.\pipe\ArkRogueDev.{pid}"
         self._transport = transport
+        self._current_session = current_session
+        self._frame_contract = False
 
     def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        write = payload["cmd"] in {
+            "deploy",
+            "skill",
+            "withdraw",
+            "pause",
+            "resume",
+            "step",
+            "speed",
+            "breakpoint",
+        }
+        if (
+            payload.get("while_paused")
+            or "to_frame" in payload
+            or payload["cmd"] == "breakpoint"
+        ):
+            if not self._frame_contract:
+                try:
+                    capability = self._request({"cmd": "capabilities"})
+                except DevCommandError as err:
+                    if err.code != "invalid_command":
+                        raise
+                    capability = {}
+                if capability.get("control_contract") != "frame-evidence-v1":
+                    raise DevCommandError(
+                        "frame_control_unsupported",
+                        "此 Player 未声明逐帧控制契约；未发送操作",
+                    )
+                self._frame_contract = True
+        if write:
+            payload = {**payload, "request_id": uuid.uuid4().hex}
+            if self._current_session is not None:
+                payload["session"] = self._current_session()
         wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
         if len(wire.encode("utf-8")) > REQUEST_LIMIT_BYTES:
             raise ValueError("Player 开发指令超过 16 KiB 上限")
         validate(DEV_CONTRACT, payload, code="player.dev_request_invalid")
-        raw = self._transport(self._pipe, wire)
-        return validate_dev_response(raw, expected_pid=self.pid)
+        try:
+            raw = self._transport(self._pipe, wire)
+        except (OSError, TimeoutError, ValueError) as err:
+            if not write:
+                raise
+            raise DevCommandError(
+                "control_outcome_unknown",
+                f"未收到已验证的回执，请查询 {payload['request_id']}，不要重发",
+                cmd=payload["cmd"],
+                response={
+                    "request_id": payload["request_id"],
+                    "session": payload.get("session"),
+                },
+            ) from err
+        if isinstance(raw, dict) and raw.get("receipt") is not None:
+            target = payload.get("request_id") or payload.get("id")
+            row = raw["receipt"]
+            if (
+                not isinstance(row, dict)
+                or row.get("request_id") != target
+                or (
+                    write
+                    and "session" in payload
+                    and row.get("session") != payload["session"]
+                )
+            ):
+                raise DevCommandError(
+                    "receipt_identity_mismatch",
+                    "请求身份或战局不匹配；不能证明执行结果",
+                    cmd=payload["cmd"],
+                )
+        result = validate_dev_response(raw, expected_pid=self.pid)
+        if result["cmd"] != payload["cmd"]:
+            raise DevCommandError(
+                "response_command_mismatch", "当前操作与回执不匹配", cmd=payload["cmd"]
+            )
+        return result
+
+    def session_identity(self) -> int:
+        # The coordinator owns the authenticated lifecycle pipe. A regular CLI
+        # client pins the live session through its own read-only dev channel.
+        try:
+            result = self._request({"cmd": "capabilities"})
+        except DevCommandError as error:
+            if error.code != "invalid_command":
+                raise
+            result = self.state()
+        session = result.get("session")
+        if type(session) is not int or session < 0:
+            raise DevCommandError(
+                "session_identity_unavailable", "无法确认开发通道的本局身份；未发送操作"
+            )
+        return session
+
+    def receipt(self, request_id: str) -> dict[str, Any]:
+        if not isinstance(request_id, str) or not re.fullmatch(
+            r"[a-f0-9]{32}", request_id
+        ):
+            raise ValueError("回执 ID 必须为 32 位小写十六进制数")
+        return self._request({"cmd": "receipt", "id": request_id})
+
+    def _await_receipt(self, result, *, timeout, poll_interval=0.05):
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("timeout 必须为非负有限秒数")
+        row = result.get("receipt")
+        if row is None:
+            raise DevCommandError(
+                "receipt_unavailable",
+                "此 Player 未提供请求回执；不能确认生效",
+                response=result,
+            )
+        deadline = time.monotonic() + timeout
+        while row["status"] in {"accepted", "queued"}:
+            if time.monotonic() >= deadline:
+                raise DevCommandError(
+                    "receipt_timeout",
+                    f"未观察到操作生效：{row['request_id']}；请查回执，不要重试",
+                    response={**result, "receipt": row},
+                )
+            time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
+            previous = row
+            row = self.receipt(row["request_id"])["receipt"]
+            if (
+                row["session"] != previous["session"]
+                or row["operation"] != previous["operation"]
+            ):
+                raise DevCommandError(
+                    "receipt_identity_mismatch", "回执不属于原请求战局", response=result
+                )
+        return {**result, "receipt": row, "confirmed": row["status"] == "applied"}
 
     def state(self) -> dict[str, Any]:
         return self._request({"cmd": "state"})
@@ -373,17 +497,22 @@ class BattleDevClient:
         *,
         frames: int | None = None,
         seconds: float | None = None,
+        to_frame: int | None = None,
         wait: bool = True,
         timeout: float = 30.0,
         poll_interval: float = 0.05,
     ) -> dict[str, Any]:
-        if (frames is None) == (seconds is None):
-            raise ValueError("step 必须且只能指定 frames 或 seconds 之一")
+        if sum(x is not None for x in (frames, seconds, to_frame)) != 1:
+            raise ValueError("step 必须且只能指定 frames、seconds 或 to_frame 之一")
         payload: dict[str, Any] = {"cmd": "step"}
         if frames is not None:
             if type(frames) is not int or not 1 <= frames <= 18000:
                 raise ValueError("step frames 必须在 1..18000 之间")
             payload["frames"] = frames
+        elif to_frame is not None:
+            if type(to_frame) is not int or not 0 <= to_frame < 2**32:
+                raise ValueError("to_frame 必须是 uint32 范围的绝对帧号")
+            payload["to_frame"] = to_frame
         else:
             val = float(seconds)
             if not 0.03 <= val <= 600.0:
@@ -392,6 +521,17 @@ class BattleDevClient:
         res = self._request(payload)
         if not wait:
             return res
+
+        # The native receipt is bound to this session and command. Never claim
+        # another client's pause, an overshoot, or a terminal result as success.
+        if res.get("receipt") is not None:
+            final = self._await_receipt(
+                res, timeout=timeout, poll_interval=poll_interval
+            )
+            state = self.state()
+            # Late inspection can race with end/start on the same PID.
+            same_session = state.get("session") == final["receipt"]["session"]
+            return {**final, "state": state if same_session else None}
 
         deadline = time.monotonic() + timeout
         last_state: dict[str, Any] = {}
@@ -426,6 +566,9 @@ class BattleDevClient:
         *,
         confirm: bool = False,
         confirm_frames: int = 2,
+        while_paused: bool = False,
+        wait: bool = False,
+        timeout: float = 30.0,
     ) -> dict[str, Any]:
         if type(row) is not int or type(col) is not int:
             raise ValueError("row 与 col 必须为整数")
@@ -434,12 +577,17 @@ class BattleDevClient:
             raise ValueError(f"direction 必须为 {DIRECTIONS} 之一")
         selector = _target_selector(target, uid_key="card_uid", id_key="char_id")
         res = self._request(
-            {"cmd": "deploy", **selector, "row": row, "col": col, "direction": norm_dir}
+            {
+                "cmd": "deploy",
+                **selector,
+                "row": row,
+                "col": col,
+                "direction": norm_dir,
+                "while_paused": while_paused,
+            }
         )
-        if not confirm:
-            return res
-        step_res = self.step(frames=confirm_frames, wait=True)
-        return {**res, "confirmed": True, "state": step_res["state"]}
+        # Legacy confirm now waits for evidence, never advances the battle itself.
+        return self._await_receipt(res, timeout=timeout) if wait or confirm else res
 
     def skill(
         self,
@@ -448,13 +596,21 @@ class BattleDevClient:
         *,
         confirm: bool = False,
         confirm_frames: int = 2,
+        while_paused: bool = False,
+        wait: bool = False,
+        timeout: float = 30.0,
     ) -> dict[str, Any]:
         selector = _target_selector(unit, uid_key="unit_uid", id_key="char_id")
-        res = self._request({"cmd": "skill", **selector, "extra": str(extra)})
-        if not confirm:
-            return res
-        step_res = self.step(frames=confirm_frames, wait=True)
-        return {**res, "confirmed": True, "state": step_res["state"]}
+        res = self._request(
+            {
+                "cmd": "skill",
+                **selector,
+                "extra": str(extra),
+                "while_paused": while_paused,
+            }
+        )
+        # Legacy confirm now waits for evidence, never advances the battle itself.
+        return self._await_receipt(res, timeout=timeout) if wait or confirm else res
 
     def withdraw(
         self,
@@ -462,13 +618,16 @@ class BattleDevClient:
         *,
         confirm: bool = False,
         confirm_frames: int = 2,
+        while_paused: bool = False,
+        wait: bool = False,
+        timeout: float = 30.0,
     ) -> dict[str, Any]:
         selector = _target_selector(unit, uid_key="unit_uid", id_key="char_id")
-        res = self._request({"cmd": "withdraw", **selector})
-        if not confirm:
-            return res
-        step_res = self.step(frames=confirm_frames, wait=True)
-        return {**res, "confirmed": True, "state": step_res["state"]}
+        res = self._request(
+            {"cmd": "withdraw", **selector, "while_paused": while_paused}
+        )
+        # Legacy confirm now waits for evidence, never advances the battle itself.
+        return self._await_receipt(res, timeout=timeout) if wait or confirm else res
 
     def wait_until(
         self,
@@ -478,6 +637,35 @@ class BattleDevClient:
         poll_interval: float = 0.1,
         speed: str | None = None,
     ) -> dict[str, Any]:
+        if isinstance(predicate, str):
+            expr = predicate.strip()
+            if (
+                expr.startswith("enemy_spawn:")
+                or expr.startswith("unit_dead:")
+                or expr in {"leak", "leak>=1"}
+            ):
+                if expr.startswith("enemy_spawn:"):
+                    kind, key, target = "enemy_spawn", "enemy_id", expr.split(":", 1)[1]
+                elif expr.startswith("unit_dead:"):
+                    uid = expr.split(":", 1)[1]
+                    if (
+                        not uid.isascii()
+                        or not uid.isdecimal()
+                        or not 0 < int(uid) < 2**32
+                    ):
+                        raise ValueError(
+                            "unit_dead 断点必须指定本局我方实例 UID（不是干员 ID）"
+                        )
+                    kind, key, target = "unit_dead", "unit_uid", int(uid)
+                else:
+                    kind, key, target = "leak", None, None
+                req = {"cmd": "breakpoint", "kind": kind}
+                if key is not None:
+                    req[key] = target
+                result = self._await_receipt(
+                    self._request(req), timeout=timeout, poll_interval=poll_interval
+                )
+                return {**result, "matched": result["receipt"]["status"] == "applied"}
         fn = compile_predicate(predicate)
         st = self.state()
         if fn(st):

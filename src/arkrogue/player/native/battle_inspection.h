@@ -44,10 +44,21 @@ public:
         std::optional<int> next_offset;
         std::vector<UnitState> units;
     };
+    // Each optional is independent: unavailable is not false, zero or "no effect".
+    struct UnitRuntime {
+        std::optional<std::pair<int, int>> grid;
+        std::optional<std::pair<float, float>> map_position;
+        std::optional<int> direction, mode, max_sp, checkpoint, checkpoint_count, spawn_wave, spawn_group;
+        std::optional<bool> alive, hidden, disappeared, token, skill_triggerable, skill_state, blocked;
+        std::optional<std::uint32_t> blocker_uid;
+        std::optional<std::string> skill_id;
+        std::optional<float> sp;
+    };
     struct UnitDetail {
         UnitState unit;
         AttributeValues attributes{};
         AttributeValues baseline{};
+        UnitRuntime live;
     };
     struct UnitDetailsPage {
         std::uint32_t frame;
@@ -75,9 +86,20 @@ public:
     std::optional<int> WaveStarted(il2cpp::Runtime&, il2cpp::Object* controller, il2cpp::Object* wave);
     static std::uint32_t FrameNumber(il2cpp::Runtime&);
     static std::uint32_t UnitIdentity(il2cpp::Runtime&, il2cpp::Object* unit);
+    static std::string UnitKey(il2cpp::Runtime&, il2cpp::Object* unit);
+    static float Elapsed(il2cpp::Runtime&);
+    static std::pair<int, int> LifePoints(il2cpp::Runtime&, il2cpp::Object* controller);
+    struct TargetSample {
+        bool present = false;
+        std::optional<float> hp;
+        std::optional<bool> skill_state;
+        std::optional<int> mode;
+    };
+    static TargetSample SampleTarget(il2cpp::Runtime&, il2cpp::Object* controller, bool character, std::uint32_t uid);
     Frame ReadFrame(il2cpp::Runtime&, il2cpp::Object* controller) const;
     UnitPage ReadUnits(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset) const;
-    UnitDetailsPage ReadUnitDetails(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset) const;
+    UnitDetailsPage ReadUnitDetails(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset, bool extended = true) const;
+    UnitDetailsPage ReadOne(il2cpp::Runtime&, il2cpp::Object* controller, bool character, std::uint32_t uid) const;
     WaveSchedule ReadWaveSchedule(il2cpp::Runtime&, il2cpp::Object* controller) const;
     void QueueAdvanced(il2cpp::Runtime&, il2cpp::Object* queue, bool yielded);
     void QueueWaitTick(il2cpp::Runtime&, il2cpp::Object* wait, bool yielded);
@@ -100,6 +122,7 @@ public:
     std::uint64_t Session() const { return session_; }
 
 private:
+    UnitDetail Detail(il2cpp::Runtime&, il2cpp::Object* controller, bool character, il2cpp::Object* unit, int index, bool extended = true) const;
     struct UnitId {
         bool friendly;
         std::uint32_t uid;

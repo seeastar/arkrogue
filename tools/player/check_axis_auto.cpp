@@ -1,10 +1,47 @@
 #include "../../src/arkrogue/player/native/axis_auto_contract.h"
+#include "../../src/arkrogue/player/native/axis_clock.h"
 
 #include <array>
 #include <cassert>
 #include <limits>
 
+static void CheckClock() {
+    using ark::axis_execution::FrameClock;
+    auto advance = [](FrameClock& c, unsigned frame, float previous, float next) {
+        c.Sample(true, frame, previous); c.Sample(false, frame + 1, next);
+    };
+    FrameClock ordinary, with_pause;
+    for (auto* c : {&ordinary, &with_pause}) advance(*c, 0, 0, .03125f);
+    with_pause.Sample(true, 1, .03125f);
+    with_pause.Sample(false, 1, .03125f);  // a paused full callback is not a logical step
+    for (auto* c : {&ordinary, &with_pause}) {
+        advance(*c, 1, .03125f, .0625f);
+        c->Terminal(2);
+        assert(c->gap.empty() && c->advanced == 2);
+    }
+    assert(ordinary.trace == with_pause.trace);
+    FrameClock missed;
+    missed.Sample(true, 0, 0); missed.Sample(false, 2, .0625f);
+    assert(missed.gap == "logic_frame_jump");
+    FrameClock doubled;
+    advance(doubled, 0, 0, .03125f); advance(doubled, 1, .03125f, .09375f);
+    assert(doubled.gap == "logic_step_changed");
+    FrameClock late;
+    advance(late, 2, 0, .03125f);
+    assert(late.gap == "opening_frame_unobserved");
+    FrameClock early_end;
+    advance(early_end,0,0,.03125f); early_end.Terminal(2);
+    assert(early_end.gap == "terminal_frame_unobserved");
+    FrameClock between;
+    advance(between, 0, 0, .03125f); advance(between, 2, .0625f, .09375f);
+    assert(between.gap == "unobserved_logic_transition");
+    FrameClock unpaired;
+    unpaired.Sample(false, 0, 0);
+    assert(unpaired.gap == "unpaired_tick");
+}
+
 int main() {
+    CheckClock();
     using ark::AxisNativeAutoGuard;
     using ark::AxisNativeAutoObservation;
     using ark::AxisNativeAutoSchema;

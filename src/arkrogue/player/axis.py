@@ -155,6 +155,14 @@ def validate_axis(plan, frozen, executor):
         prev = action
 
     payload = {"executor": executor, "actions": actions}
+    if executor == "native-manual" and any(
+        a["frame"] == 0 and a["phase"] == "queue" for a in actions
+    ):
+        return {
+            "valid": False,
+            "reason": "not_representable",
+            "detail": "manual_queue_requires_a_preceding_frame",
+        }
     if executor == "native-auto":
         if detail := validate_auto(plan.get("native_auto"), actions, frozen):
             return {"valid": False, "reason": "not_representable", "detail": detail}
@@ -213,12 +221,16 @@ def validate_auto(native, actions, frozen):
     return None
 
 
-def new_attempt(state, frozen, sha, raw_input_sha, payload):
+def new_attempt(
+    state, frozen, sha, raw_input_sha, payload, *, settings=None, reference=None
+):
     attempt_id = uuid.uuid4().hex
     directory = Path(state) / "records/axis" / attempt_id
     directory.mkdir(parents=True, exist_ok=False)
     identity = {
         "attempt_id": attempt_id,
+        "execution_profile": settings,
+        "screening_reference": reference,
         "executor": payload["executor"],
         "axis_sha256": sha,
         "frozen_file_sha256": raw_input_sha,

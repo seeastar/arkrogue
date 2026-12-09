@@ -59,6 +59,14 @@
           "properties": {
             "cmd": {
               "const": "pause"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [
@@ -71,6 +79,14 @@
           "properties": {
             "cmd": {
               "const": "resume"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [
@@ -89,6 +105,14 @@
                 "standard",
                 "fast"
               ]
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [
@@ -112,6 +136,19 @@
               "type": "number",
               "minimum": 0.03,
               "maximum": 600
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_frame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
             }
           },
           "required": [
@@ -126,6 +163,11 @@
             {
               "required": [
                 "seconds"
+              ]
+            },
+            {
+              "required": [
+                "to_frame"
               ]
             }
           ]
@@ -163,6 +205,17 @@
                 "down",
                 "left"
               ]
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "while_paused": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -202,6 +255,17 @@
             },
             "extra": {
               "type": "string"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "while_paused": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -235,6 +299,17 @@
             "char_id": {
               "type": "string",
               "minLength": 1
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "while_paused": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -251,6 +326,104 @@
                 "char_id"
               ]
             }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cmd": {
+              "const": "receipt"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          "required": [
+            "cmd",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cmd": {
+              "const": "breakpoint"
+            },
+            "kind": {
+              "enum": [
+                "enemy_spawn",
+                "leak",
+                "unit_dead"
+              ]
+            },
+            "enemy_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "unit_uid": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cmd",
+            "kind",
+            "request_id"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "enemy_spawn"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "enemy_id"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "unit_dead"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "unit_uid"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cmd": {
+              "const": "capabilities"
+            }
+          },
+          "required": [
+            "cmd"
           ]
         }
       ]
@@ -278,6 +451,104 @@
         },
         "message": {
           "type": "string"
+        },
+        "receipt": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "operation": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "accepted",
+                "queued",
+                "applied",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "accepted_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "consumed_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "effect_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "trigger_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "paused_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "unit_uid": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "actual_frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "request_id",
+            "session",
+            "operation",
+            "status",
+            "reason",
+            "accepted_frame",
+            "consumed_frame",
+            "effect_frame",
+            "trigger_frame",
+            "paused_frame",
+            "unit_uid"
+          ]
         }
       },
       "required": [
@@ -312,7 +583,10 @@
               "step",
               "deploy",
               "skill",
-              "withdraw"
+              "withdraw",
+              "receipt",
+              "breakpoint",
+              "capabilities"
             ]
           }
         }

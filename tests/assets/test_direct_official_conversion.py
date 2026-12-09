@@ -152,7 +152,14 @@ class DirectOfficialConversionTests(unittest.TestCase):
         host.snapshot.return_value = {"pid": 10}
         host.find_ready.return_value = None
         request = {"kind": "frozen", "value": {"roguelike": {"topic_id": "rogue_6"}}}
-        host.start.return_value = {"session": 1}
+        host.start.side_effect = [
+            {"session": 1, "snapshot_sha256": "a" * 64},
+            {"session": 2, "snapshot_sha256": "b" * 64},
+        ]
+        host.require_idle.side_effect = [
+            {},
+            {"session": 1, "snapshot_sha256": "a" * 64, "last_record_session": 1},
+        ]
         received = []
 
         def observe_wait(host, endpoint, accepted, resident, publish, **flags):
@@ -178,6 +185,18 @@ class DirectOfficialConversionTests(unittest.TestCase):
             ),
             patch("arkrogue.player.resident.ResidentEndpoint", side_effect=endpoint),
             patch(
+                "arkrogue.player.session_journal.ObserverClient",
+                return_value=SimpleNamespace(
+                    events=lambda **_: {
+                        "events": [],
+                        "gap": False,
+                        "next_cursor": 0,
+                        "latest_sequence": 0,
+                    },
+                    snapshot=lambda: {},
+                ),
+            ),
+            patch(
                 "arkrogue.app.prepare_battle_input", return_value=Path("prepared.json")
             ) as prepare,
             patch(
@@ -188,7 +207,7 @@ class DirectOfficialConversionTests(unittest.TestCase):
             ) as close_conversion,
         ):
             app._run(request, publish=None, resident=True)
-        self.assertEqual(received, [{"session": 1}, {"session": 1}])
+        self.assertEqual([item["session"] for item in received], [1, 2])
         first, second = [call.kwargs for call in prepare.call_args_list]
         for key, close in (
             ("planning_cache", close_plan),

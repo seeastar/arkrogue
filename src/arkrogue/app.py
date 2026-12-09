@@ -93,6 +93,7 @@ class ArkRogue:
         control=False,
         diagnostics=False,
         review=False,
+        execution_profile=None,
     ):
         from arkrogue.player.host import PlayerHost
 
@@ -105,6 +106,7 @@ class ArkRogue:
             enable_battle_commands=control,
             enable_diagnostics=diagnostics,
             authenticate_host=False,
+            execution_profile=execution_profile,
         )
         try:
             request = resources.scope_request(version, "public", topic_id=topic_id)
@@ -149,6 +151,8 @@ class ArkRogue:
                     "pid": pid,
                     "topic_id": session.get("topic_id"),
                     "state": session["state"],
+                    "control_enabled": session.get("control_enabled", False),
+                    "diagnostics_enabled": session.get("diagnostics_enabled", False),
                 }
                 for pid, session in sorted(_resident_sessions(self.state, prune=False))
             ],
@@ -447,10 +451,22 @@ class ArkRogue:
         return result["battle_input"]
 
     def _start(
-        self, host, resources, version, request, topic_id, *, axis=None, **caches
+        self,
+        host,
+        resources,
+        version,
+        request,
+        topic_id,
+        *,
+        axis=None,
+        pause_on_start=False,
+        journal=None,
+        **caches,
     ):
         from arkrogue.core.battle_wire import encode_battle_input
 
+        if pause_on_start and not host.control_enabled:
+            raise ValueError("--pause-on-start 需要已启用控制的常驻 Player")
         idle = host.require_idle()
         frozen = self._frozen(request)
         if frozen["roguelike"]["topic_id"] != topic_id:
@@ -460,6 +476,9 @@ class ArkRogue:
                 path="/roguelike/topic_id",
             )
         input_key = hashlib.sha256(encode_battle_input(frozen)).hexdigest()
+        if journal is not None:
+            journal.update(idle)
+            journal.begin(frozen)
         ready = host.find_ready(input_key)
         if ready is not None:
             record = Path(ready["prepared"])
@@ -470,13 +489,20 @@ class ArkRogue:
             host.forget_preparations([record])
             host.connect(record, self.progress, input_key=input_key)
         if axis is None:
-            return host.start(record)
+            return (
+                host.start(record, pause_on_start=True)
+                if pause_on_start
+                else host.start(record)
+            )
         from arkrogue.core.wire_ids import INPUT_FILE_LIMIT
         from arkrogue.player.axis import load_axis_json
+        from arkrogue.player.axis_profiles import prepared_identity
 
-        data, _ = load_axis_json(record, INPUT_FILE_LIMIT)
+        data, raw_digest = load_axis_json(record, INPUT_FILE_LIMIT)
         digest = data["snapshot_sha256"]
         axis["identity"]["prepared_input_sha256"] = digest
+        axis["identity"]["prepared_record_file_sha256"] = raw_digest
+        axis["identity"]["prepared_identity_sha256"] = prepared_identity(data)
         try:
             accepted = host.start(record, axis=axis["request"])
         except (OSError, RuntimeError, ValueError):
@@ -496,6 +522,11 @@ class ArkRogue:
         return accepted
 
     def replay_axis(self, frozen, context, *, publish, timeout):
+        flags = (
+            {"execution_profile": context["execution_profile"]}
+            if "execution_profile" in context
+            else {}
+        )
         self._run(
             _battle_request(None, frozen),
             publish=publish,
@@ -503,6 +534,7 @@ class ArkRogue:
             axis=context,
             battle_timeout=timeout,
             control=False,
+            **flags,
         )
 
     def run(self, spec=None, *, frozen=None, publish=None, pause=False, **flags):
@@ -516,22 +548,45 @@ class ArkRogue:
             **flags,
         )
 
-    def serve(self, spec=None, *, frozen=None, topic_id=None, publish=None, **flags):
+    def serve(
+        self,
+        spec=None,
+        *,
+        frozen=None,
+        topic_id=None,
+        publish=None,
+        pause_on_start=False,
+        **flags,
+    ):
         from arkrogue.player.resident import ensure_no_resident_session
 
+        if pause_on_start and not flags.get("control"):
+            raise ValueError("--pause-on-start 需要 --enable-control")
         ensure_no_resident_session(self.state)
         request = (
             _battle_request(spec, frozen)
             if spec is not None or frozen is not None
             else None
         )
-        self._run(request, publish=publish, resident=True, topic_id=topic_id, **flags)
+        self._run(
+            request,
+            publish=publish,
+            resident=True,
+            topic_id=topic_id,
+            start_paused_default=pause_on_start,
+            **flags,
+        )
 
-    def start(self, spec=None, *, frozen=None, pid=None):
+    def start(self, spec=None, *, frozen=None, pid=None, pause_on_start=None):
         snapshot = self._frozen(_battle_request(spec, frozen))
-        return self.session("start", pid=pid, kind="frozen", value=snapshot)
+        options = {} if pause_on_start is None else {"pause_on_start": pause_on_start}
+        return self.session("start", pid=pid, kind="frozen", value=snapshot, **options)
 
     def session(self, action="status", *, pid=None, **data):
+        if action == "result":
+            from arkrogue.player.session_history import read_session_result
+
+            return read_session_result(self.state, data.get("attempt_id"))
         if action not in {"status", "start", "end", "restart", "quit"}:
             raise ValueError("未知会话操作")
         pid = pid if pid is not None else discover_resident_pid(self.state)
@@ -542,7 +597,15 @@ class ArkRogue:
         return send(self.state, pid, {"operation": action, **data})
 
     def observe(self, action="snapshot", *args, pid=None, **options):
-        if action not in {"snapshot", "units", "waves", "events"}:
+        if action not in {
+            "snapshot",
+            "units",
+            "unit",
+            "track",
+            "evidence",
+            "waves",
+            "events",
+        }:
             raise ValueError("未知观察操作")
         return self._session_client(pid, action, args, options)
 
@@ -557,6 +620,7 @@ class ArkRogue:
             "deploy",
             "skill",
             "withdraw",
+            "receipt",
             "wait_until",
             "diagnostics",
         }:
@@ -567,7 +631,57 @@ class ArkRogue:
         from arkrogue.player.session_client import BattleSessionClient
 
         pid = pid if pid is not None else discover_resident_pid(self.state)
-        return getattr(BattleSessionClient(pid), action)(*args, **options)
+        call = getattr(BattleSessionClient(pid), action)
+        if action not in {"deploy", "skill", "withdraw", "receipt"}:
+            return call(*args, **options)
+        from arkrogue.player.resident import submit as send
+
+        def journal(payload):
+            try:
+                return send(self.state, pid, payload, timeout=0.5)
+            except (OSError, RuntimeError, ValueError):
+                # Do not replay an operation because a best-effort audit failed.
+                return None
+
+        if action == "receipt":
+            attempt = journal({"operation": "journal_identity"})
+        else:
+            keys = (
+                ("target", "row", "col", "direction")
+                if action == "deploy"
+                else ("target",)
+            )
+            intent = {
+                **{key: options[key] for key in keys if key in options},
+                **dict(zip(keys, args)),
+            }
+            attempt = journal(
+                {"operation": "journal_operation", "command": action, "intent": intent}
+            )
+        try:
+            result = call(*args, **options)
+        except RuntimeError as error:
+            record = getattr(error, "response", None)
+            if isinstance(record, dict) and isinstance(attempt, str):
+                journal(
+                    {
+                        "operation": "journal_receipt",
+                        "attempt_id": attempt,
+                        "command": action,
+                        "response": record,
+                    }
+                )
+            raise
+        if isinstance(result, dict) and isinstance(attempt, str):
+            journal(
+                {
+                    "operation": "journal_receipt",
+                    "attempt_id": attempt,
+                    "command": action,
+                    "response": result,
+                }
+            )
+        return result
 
     def _run(
         self,
@@ -576,6 +690,7 @@ class ArkRogue:
         publish,
         resident,
         pause=False,
+        start_paused_default=False,
         topic_id=None,
         axis=None,
         battle_timeout=None,
@@ -587,6 +702,7 @@ class ArkRogue:
         from arkrogue.core.state_access import state_lease
         from arkrogue.materials.verification import FileVerifier
         from arkrogue.player.resident import ResidentEndpoint
+        from arkrogue.player.session_journal import SessionJournal
 
         publish = publish or (lambda value: None)
         with state_lease(self.state):
@@ -609,33 +725,54 @@ class ArkRogue:
             )
             try:
                 with self._host(resources, version, topic_id=topic_id, **flags) as host:
+                    pid = host.snapshot()["pid"]
+                    journal = SessionJournal(self.state, pid) if axis is None else None
                     if axis is not None:
                         player = self.state / "runtime/player/ArkRoguePlayer.exe"
                         with player.open("rb") as stream:
                             axis["identity"]["player_build_sha256"] = (
                                 hashlib.file_digest(stream, "sha256").hexdigest()
                             )
-                        axis["identity"]["pid"] = host.snapshot()["pid"]
+                        axis["identity"]["pid"] = pid
 
                     def start(value):
-                        return self._start(
-                            host,
-                            resources,
-                            version,
-                            value,
-                            topic_id,
-                            axis=axis,
-                            **caches,
-                        )
+                        start_paused = value.get("pause_on_start", start_paused_default)
+                        if type(start_paused) is not bool:
+                            raise ValueError("首帧暂停参数必须为布尔值")
+                        try:
+                            response = self._start(
+                                host,
+                                resources,
+                                version,
+                                value,
+                                topic_id,
+                                axis=axis,
+                                pause_on_start=start_paused,
+                                journal=journal,
+                                **caches,
+                            )
+                        except BaseException as error:
+                            if journal is not None and journal.session is None:
+                                journal.finish(
+                                    "interrupted"
+                                    if isinstance(error, KeyboardInterrupt)
+                                    else "timeout"
+                                    if isinstance(error, TimeoutError)
+                                    else "resource_or_start_error"
+                                )
+                            raise
+                        if journal is not None:
+                            journal.bind(response)
+                        return response
 
                     accepted = start(request) if request is not None else None
-                    pid = host.snapshot()["pid"]
                     with ResidentEndpoint(
                         self.state,
                         pid,
                         host,
                         start if resident else None,
                         topic_id=topic_id,
+                        journal=journal,
                     ) as endpoint:
                         try:
                             self._wait(
@@ -647,8 +784,22 @@ class ArkRogue:
                                 pause=pause,
                                 review=flags.get("review", False),
                                 battle_timeout=battle_timeout,
+                                axis_headless=(
+                                    axis is not None
+                                    and (flags.get("execution_profile") or {}).get(
+                                        "render_mode"
+                                    )
+                                    == "headless"
+                                ),
                             )
-                        except BaseException:
+                        except BaseException as error:
+                            if journal is not None:
+                                journal.finish(
+                                    "timeout"
+                                    if isinstance(error, TimeoutError)
+                                    else "interrupted",
+                                    host.snapshot(),
+                                )
                             if axis is not None:
                                 status = host.snapshot()
                                 session = axis["identity"].get("session")
@@ -665,6 +816,11 @@ class ArkRogue:
                                         }
                                     )
                             raise
+                        finally:
+                            if journal is not None:
+                                journal.finish(
+                                    journal.ending or "interrupted", host.snapshot()
+                                )
             finally:
                 try:
                     if resident:
@@ -686,6 +842,7 @@ class ArkRogue:
         pause,
         review,
         battle_timeout=None,
+        axis_headless=False,
     ):
         from arkrogue.player.protocol import PlayerState
         from arkrogue.player.session_client import BattleSessionClient
@@ -693,6 +850,7 @@ class ArkRogue:
         pid = endpoint.pid
         session = accepted["session"] if accepted else None
         announced = False
+        gate_reported = None
         deadline = time.monotonic() + 180
         battle_deadline = time.monotonic() + battle_timeout if battle_timeout else None
         if resident:
@@ -701,6 +859,42 @@ class ArkRogue:
             )
         while not endpoint.closing:
             status = host.refresh(confirm_failure=not review)
+            if endpoint.journal is not None:
+                endpoint.journal.update(status)
+            gate_session = status.get("session")
+            if resident and type(gate_session) is int and gate_session != gate_reported:
+                control_frame = status.get("control_frame")
+                ready = (
+                    status.get("first_frame_gate") == "ready"
+                    and status.get("ready_for_control") is True
+                    and status.get("paused") is True
+                    and status.get("control_enabled") is True
+                    and type(control_frame) is int
+                    and control_frame == 0
+                )
+                failed = status.get("first_frame_gate") == "failed"
+                if ready or failed:
+                    publish(
+                        {
+                            "event": "ready_for_control"
+                            if ready
+                            else "first_frame_gate_failed",
+                            "pid": pid,
+                            "session": gate_session,
+                            "frame": control_frame,
+                            "control_enabled": status.get("control_enabled", False),
+                            "diagnostics_enabled": status.get(
+                                "diagnostics_enabled", False
+                            ),
+                            "paused": status.get("paused"),
+                            **(
+                                {"reason": status.get("control_error")}
+                                if failed
+                                else {}
+                            ),
+                        }
+                    )
+                    gate_reported = gate_session
             current = status["state"]
             if current == PlayerState.Failed or (current == "stopped" and not resident):
                 raise host.failure(
@@ -723,8 +917,12 @@ class ArkRogue:
                 announced = True
             if (
                 not resident
-                and current == PlayerState.EnvironmentReady
+                and (
+                    current == PlayerState.EnvironmentReady
+                    or (axis_headless and current == PlayerState.Finished)
+                )
                 and status.get("last_record_session") == session
+                and status.get("last_record")
             ):
                 publish(
                     {

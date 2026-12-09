@@ -1,4 +1,5 @@
 // Included by BattleStartup::Impl. Original objects remain on the Unity thread.
+#include "axis_execution.inl"
 std::string record_decision = "unavailable";
 std::string operation_record_path;
 std::string record_error;
@@ -408,7 +409,7 @@ bool PollAxisAuto(Object* current, bool before_tick) {
 }
 
 void FinishAxisAuto() {
-    if (!axis_auto_journal || !presentation_complete || axis_receipt_terminal) return;
+    if (!axis_auto_journal || (!presentation_complete && !AxisHeadlessCandidate()) || axis_receipt_terminal) return;
     if (!axis_auto_guard.SawOnlyProxyWhenPlaying()) {
         AxisReceipt("interrupted", "native_auto_proxy_unconfirmed");
     } else {
