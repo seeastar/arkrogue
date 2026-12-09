@@ -1,6 +1,7 @@
 #include "bootstrap.h"
 
 #include "battle.h"
+#include "battle_deployment.h"
 #include "battle_dev_channel.h"
 #include "battle_diagnostics.h"
 #include "battle_inspection.h"
@@ -74,35 +75,6 @@ void CheckHook(MH_STATUS status, const char* operation) {
     }
 }
 
-class ImmediateDeployment final {
-public:
-    ImmediateDeployment(il2cpp::Runtime& runtime, il2cpp::Object* queue) : runtime_(runtime) {
-        if (queue == nullptr || !runtime_.GetField<bool>(queue, "m_shouldQueueOps")) return;
-        auto* entries = runtime_.GetField<il2cpp::Object*>(queue, "m_queue");
-        const auto count = *static_cast<const std::int32_t*>(runtime_.Unbox(runtime_.Call(entries, "get_Count")));
-        if (count != 0) {
-            blocked_ = true;
-            return;
-        }
-        runtime_.SetField(queue, "m_shouldQueueOps", false);
-        queue_ = queue;
-    }
-
-    ~ImmediateDeployment() {
-        if (queue_ != nullptr) runtime_.SetField(queue_, "m_shouldQueueOps", true);
-    }
-
-    ImmediateDeployment(const ImmediateDeployment&) = delete;
-    ImmediateDeployment& operator=(const ImmediateDeployment&) = delete;
-
-    bool Blocked() const { return blocked_; }
-
-private:
-    il2cpp::Runtime& runtime_;
-    il2cpp::Object* queue_ = nullptr;
-    bool blocked_ = false;
-};
-
 }  // namespace
 
 void PlayerLog(HANDLE log, std::string_view message) {
@@ -139,6 +111,8 @@ struct PlayerSession::Impl {
     using DirectionSelected = void (*)(Object*, bool, std::int32_t, const Method*);
     using BeginDrag = void (*)(Object*, Object*, const Method*);
     using ExitDrag = void (*)(Object*, std::int32_t, const Method*);
+    using SpawnInternal = bool (*)(Object*, std::uint32_t, std::int32_t, Object*, bool, bool, std::int32_t, const Method*);
+    using SpawnFromSignature = bool (*)(Object*, const native::BattleCardSignature*, std::int32_t, Object*, bool, bool, const Method*);
     // Win64 passes the scheduler snapshot and enemy options by temporary address.
     using IteratorStep = bool (*)(Object*, const Method*);
     using WaveStart = void (*)(Object*, Object*, const Method*);
@@ -204,6 +178,8 @@ struct PlayerSession::Impl {
     BeginDrag original_begin_drag = nullptr;
     ExitDrag original_exit_drag = nullptr;
     UpdateCallback original_fixed_update = nullptr;
+    SpawnInternal original_spawn_internal = nullptr;
+    SpawnFromSignature original_spawn_from_signature = nullptr;
     BattleStartup::DuelConfirmCallback original_duel_confirmation = nullptr;
     DirectionSelected original_direction_selected = nullptr;
     std::array<KeyboardPreference, 2> keyboard_preferences{{
@@ -1112,6 +1088,34 @@ struct PlayerSession::Impl {
         if (self->paused_drag_state == state) self->paused_drag_state = nullptr;
     }
 
+    static bool OnSpawnInternal(Object* controller, std::uint32_t uid, std::int32_t direction,
+                                Object* tile, bool strict, bool manually, std::int32_t side, const Method* method) {
+        auto* self = active;
+        std::optional<std::uint32_t> consumed;
+        if (self->battle.AxisOwnsBattleInputs()) {
+            try { consumed = BattleInspection::FrameNumber(self->runtime); }
+            catch (...) {}
+        }
+        const bool spawned = self->original_spawn_internal(controller, uid, direction, tile, strict, manually, side, method);
+        if (consumed) self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+        return spawned;
+    }
+
+    static bool OnSpawnFromSignature(Object* controller, const native::BattleCardSignature* signature,
+                                     std::int32_t direction, Object* tile, bool strict, bool manually,
+                                     const Method* method) {
+        auto* self = active;
+        std::optional<std::uint32_t> consumed;
+        const auto uid = signature->unique_id;
+        if (self->battle.AxisOwnsBattleInputs()) {
+            try { consumed = BattleInspection::FrameNumber(self->runtime); }
+            catch (...) {}
+        }
+        const bool spawned = self->original_spawn_from_signature(controller, signature, direction, tile, strict, manually, method);
+        if (consumed) self->battle.RecordAxisSpawn(controller, uid, direction, spawned, *consumed);
+        return spawned;
+    }
+
     static void OnFixedUpdate(Object* controller, const Method* method) {
         auto* self = active;
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
@@ -1167,6 +1171,9 @@ struct PlayerSession::Impl {
         QueueHook(HookId::SelectDirection, &OnDirectionSelected, original_direction_selected, "UIDragAndPutDownState._OnDirectionSelected");
         QueueHook(HookId::ExitDrag, &OnExitDrag, original_exit_drag, "UIDragAndPutDownState.OnExit");
         QueueHook(HookId::BattleFixedUpdate, &OnFixedUpdate, original_fixed_update, "BattleController.FixedUpdate");
+        QueueHook(HookId::SpawnInternal, &OnSpawnInternal, original_spawn_internal, "BattleController._SpawnInternal");
+        QueueHook(HookId::SpawnFromSignature, &OnSpawnFromSignature, original_spawn_from_signature,
+                  "BattleController._SpawnInternal(Signiture)");
         QueueHook(HookId::DuelSelectionConfirmed, &OnDuelSelectionConfirmed,
                          original_duel_confirmation, "RoguelikeDuelGameMode.ReceiveUIBtnStartConfirm");
         QueueHook(HookId::WaveStart, &OnWaveStart, original_wave_start, "BattleController.OnWaveWillStart");

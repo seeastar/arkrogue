@@ -338,13 +338,8 @@ void CompileAxisAutoJournal(Object* player, Object* level) {
         if (action.x < 0 || action.x >= width || action.y < 0 || action.y >= height) {
             throw std::runtime_error("native_auto_tile_out_of_bounds");
         }
-        const char* name = nullptr;
-        if (action.direction == "up") name = "UP";
-        else if (action.direction == "right") name = "RIGHT";
-        else if (action.direction == "down") name = "DOWN";
-        else if (action.direction == "left") name = "LEFT";
-        if (!name) throw std::runtime_error("native_auto_direction_invalid");
-        const auto direction = Enum("Torappu", "SharedConsts+Direction", name, "Torappu.Common");
+        const auto direction = AxisDirection(action);
+        axis_spawn_bindings.push_back({&action, OperatorUniqueId(action.slot, player), direction, std::nullopt});
         if (i > 0) journal += ',';
         journal += "{\"timestamp\":" + timing.timestamps.at(i) +
             ",\"signiture\":" + MakeAxisAutoSignature(player, action) +
@@ -413,14 +408,21 @@ bool PollAxisAuto(Object* current, bool before_tick) {
 }
 
 void FinishAxisAuto() {
-    if (!axis_auto_journal || !presentation_complete) return;
+    if (!axis_auto_journal || !presentation_complete || axis_receipt_terminal) return;
     if (!axis_auto_guard.SawOnlyProxyWhenPlaying()) {
         AxisReceipt("interrupted", "native_auto_proxy_unconfirmed");
     } else {
-        // A bound journal and a terminal battle are not proof that each action
-        // was consumed on the intended logic frame. Nor is the supplied seed
-        // direct evidence of the individual random-stream states.
-        AxisReceipt("finished", "native_auto_no_per_action_evidence");
+        std::optional<std::int32_t> seed;
+        try {
+            seed = ReadBox<std::int32_t>(*runtime, Call(controller, "get_randomSeed"));
+        } catch (const std::exception& e) {
+            PlayerLog(log, "axis_seed_observation_error=" + std::string(e.what()));
+        }
+        const auto complete = std::all_of(axis_spawn_bindings.begin(), axis_spawn_bindings.end(),
+            [](const auto& binding) { return binding.observed; });
+        const auto reason = !complete ? "native_auto_missing_deployment_evidence" :
+            (!seed ? "native_auto_seed_unobserved" : "native_auto_deployments_observed");
+        AxisReceipt("finished", reason, nullptr, {}, {}, {}, seed);
     }
 }
 

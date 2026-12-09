@@ -20,7 +20,7 @@ arkrogue axis compare manual-report.json auto-report.json
     {
       "action_id": "first",
       "frame": 100,
-      "phase": "queue",
+      "phase": "paused_ui",
       "seq": 0,
       "kind": "deploy",
       "slot": 0,
@@ -34,8 +34,9 @@ arkrogue axis compare manual-report.json auto-report.json
 
 - `slot` 是冻结输入 `operators` 的从零下标，不是会变化的手牌下标；`x` 为列、`y` 为行。首版只收部署。
 - 按 `frame, seq` 严格递增，同帧只能指定一个阶段。`queue` 表示原版排队路径，`paused_ui` 表示暂停时原生界面操作，两者不能自动代换。
-- `native-auto` 只接收 `queue`，须另外给出 `native_auto` 对象，包含 `schema: arkrogue-native-auto-v1`、`source_manifest_sha256`、`random_seed`、原版参考的 `journal_metadata`（`standardPlayTime`、`gameResult`、`remainingLifePoint`），以及按动作顺序的原始 `timestamps`。时间戳应来自与对应版本和动作相符的原版校准，项目不拿 `frame/30` 作转换。同时间戳不保证同帧生效；元数据也不是此次回放结果。无校准输入时不自动改用手操。
-- `native-manual` 不把 CLI 排队或两条调用在同一逻辑帧发出视为原版手操的证据。未确认的执行边界、暂停拖卡和消费帧不会宣告支持。
+- `native-auto` 只接收 `queue`，须另外给出 `native_auto` 对象，包含 `schema: arkrogue-native-auto-v1`、`source_manifest_sha256`、`random_seed`、原版参考的 `journal_metadata`（`standardPlayTime`、`gameResult`、`remainingLifePoint`），以及按动作顺序的原始 `timestamps`。时间戳应来自与对应版本和动作相符的原版校准，项目不拿 `frame/30` 作转换。Player 记录原版代理实际完成的部署及顺序。时间戳相同的动作可能改变落地帧或顺序。无校准输入时不自动改用手操。
+- `native-manual` 支持 `paused_ui` 部署。Player 在指定逻辑帧暂停，按顺序调用原生即时部署。每次核对实际落点、朝向、扣费和待处理队列后，才记录动作已生效。同帧动作处理完后，Player 恢复战斗。如果动作被拒绝或无法确认实际效果，本次回放结束。
+- `native-manual` 的 `queue` 在目标逻辑帧的前一帧按计划顺序请求入队，目标帧从 1 开始。Player 通过原版部署调用确认实际消费帧、落点、朝向和生效帧，并按引擎实际执行的顺序记录。同帧动作也遵循这一流程。已有待处理操作时拒绝提交新一组，上一组消费结束后才请求下一组。
 
 ## 尝试报告
 

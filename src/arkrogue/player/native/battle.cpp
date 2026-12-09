@@ -1,5 +1,7 @@
 #include "battle.h"
 #include "axis_auto_contract.h"
+#include "battle_deployment.h"
+#include "battle_inspection.h"
 
 #include "il2cpp.h"
 #include "native_bindings.h"
@@ -76,6 +78,18 @@ struct BattleStartup::Impl {
     HANDLE axis_receipts = INVALID_HANDLE_VALUE;
     std::uint64_t axis_receipt_session = 0;
     bool axis_receipt_terminal = false;
+    std::optional<ManualAxisCursor> manual_axis;
+    std::vector<AxisAction> manual_paused_actions;
+    std::size_t manual_queue_index = 0;
+    struct AxisSpawnBinding {
+        const AxisAction* action;
+        std::uint32_t card_uid;
+        std::int32_t direction;
+        std::optional<std::uint32_t> accepted_frame;
+        bool observed = false;
+        bool refused = false;
+    };
+    std::vector<AxisSpawnBinding> axis_spawn_bindings;
 
     ~Impl() { CloseAxisReceipts(); }
 
@@ -88,6 +102,10 @@ struct BattleStartup::Impl {
 
     void OpenAxisReceipts() {
         CloseAxisReceipts();
+        manual_axis.reset();
+        manual_paused_actions.clear();
+        manual_queue_index = 0;
+        axis_spawn_bindings.clear();
         axis_receipt_session = 0;
         axis_receipt_terminal = false;
         const auto& axis = *configuration.axis;
@@ -885,8 +903,14 @@ require('xlua.util').hotfix_ex(ui.UIBattleFinishServiceState,
 
         // 原版默认取系统 TickCount。仅固定这个入口，保留 ResetAll/ResetSeed 顺序。
         seed_hook_installed = true;
-        ExecuteLua("xlua.hotfix(CS.Torappu.Battle.BattleUtil, "
-                   "'GenRandomSeed', function() return __ark_player_battle_lifecycle.seed end)");
+        ExecuteLua(R"lua(
+xlua.hotfix(CS.Torappu.Battle.BattleUtil, 'GenRandomSeed', function()
+    local battle = __ark_player_battle_lifecycle
+    battle.observed_seed_session = battle.session
+    battle.observed_seed = battle.seed
+    return battle.observed_seed
+end)
+)lua");
         if (runtime->GetStaticField<Object*>(battle_util,
                 "__Hotfix0_GenRandomSeed") == nullptr) {
             throw std::runtime_error("Fixed battle random seed hook was not installed");
@@ -1371,6 +1395,7 @@ end)
     #include "battle_boxes.inl"
     #include "battle_opening.inl"
     #include "battle_record.inl"
+    #include "battle_manual_axis.inl"
 
     void PopulateBattleStage(Object* input) {
         auto* stage = NewField(input, "stageInfo", false);
@@ -1579,9 +1604,16 @@ end)
     }
 
     void StartSession() {
+        manual_axis.reset();
         if (configuration.axis) {
             axis_receipt_session = session_number;
             AxisReceipt("started", "session_started");
+            if (configuration.axis->executor == AxisExecutor::NativeManual) {
+                for (const auto& action : configuration.axis->actions) {
+                    if (action.phase == AxisPhase::PausedUi) manual_paused_actions.push_back(action);
+                }
+                manual_axis.emplace(session_number, manual_paused_actions, kManualAxisCapabilities);
+            }
         }
         SetIdleFrameRate(false);
         if (!operation_record_prepared) PrepareOperationRecord();
@@ -1663,7 +1695,7 @@ end)
         last_record_path = std::move(recorded_path);
         last_recorded_outcome = outcome;
         last_recorded_session = session_number;
-        if (natural) AxisReceipt("finished", outcome);
+        if (natural) AxisReceipt("finished", outcome, nullptr, {}, {}, {}, ObservedManualAxisSeed());
         else InterruptAxis("user_ended");
     }
 
@@ -2093,6 +2125,7 @@ bool BattleStartup::ObserveAxisTick(Object* controller, bool before_tick) noexce
         if (impl_->configuration.axis->executor == AxisExecutor::NativeAuto) {
             return impl_->PollAxisAuto(controller, before_tick);
         }
+        return impl_->PollManualAxis(controller, before_tick);
     } catch (const std::exception& exception) {
         impl_->InterruptAxis("native_axis_observation_error");
         impl_->error = exception.what();
@@ -2103,7 +2136,21 @@ bool BattleStartup::ObserveAxisTick(Object* controller, bool before_tick) noexce
         impl_->state = BattleStartupState::Failed;
         return false;
     }
-    return !impl_->axis_receipt_terminal;
+}
+
+void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, std::int32_t direction,
+                                   bool spawned, std::uint32_t consumed_frame) noexcept {
+    if (!AxisOwnsBattleInputs() || controller != impl_->controller || impl_->axis_receipt_terminal) return;
+    try {
+        impl_->ObserveAxisDeployment(card_uid, direction, spawned, consumed_frame);
+    } catch (const std::exception& exception) {
+        impl_->InterruptAxis("axis_deployment_observation_failed");
+        impl_->error = exception.what();
+        impl_->state = BattleStartupState::Failed;
+    } catch (...) {
+        impl_->InterruptAxis("axis_deployment_observation_failed");
+        impl_->state = BattleStartupState::Failed;
+    }
 }
 
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
@@ -2169,9 +2216,7 @@ bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
             impl_->OpenAxisReceipts();
             const auto& axis = *impl_->configuration.axis;
             if (axis.executor == AxisExecutor::NativeManual) {
-                // Fail before touching live scene state until this executable has real
-                // per-phase calibration. Offline cursor tests cannot enable a Player mode.
-                const auto reason = ManualAxisUnsupported(axis.actions);
+                const auto reason = ManualAxisUnsupported(axis.actions, Impl::kManualAxisCapabilities);
                 if (!reason.empty()) {
                     impl_->AxisReceipt("unsupported", reason);
                     throw std::runtime_error(std::string(reason));

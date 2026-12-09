@@ -76,6 +76,8 @@ ARK_HOOK(BeginDrag, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState"
 ARK_HOOK(SelectDirection, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState", "_OnDirectionSelected", false, "System.Void", "System.Boolean,Torappu.SharedConsts+Direction")
 ARK_HOOK(ExitDrag, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState", "OnExit", false, "System.Void", "System.Int32")
 ARK_HOOK(BattleFixedUpdate, "Assembly-CSharp", "Torappu.Battle.BattleController", "FixedUpdate", false, "System.Void", "")
+ARK_HOOK(SpawnInternal, "Assembly-CSharp", "Torappu.Battle.BattleController", "_SpawnInternal", false, "System.Boolean", "System.UInt32,Torappu.SharedConsts+Direction,Torappu.Battle.Tile,System.Boolean,System.Boolean,Torappu.PlayerSide")
+ARK_HOOK(SpawnFromSignature, "Assembly-CSharp", "Torappu.Battle.BattleController", "_SpawnInternal", false, "System.Boolean", "Torappu.Battle.BattleCharacterData+Signiture,Torappu.SharedConsts+Direction,Torappu.Battle.Tile,System.Boolean,System.Boolean")
 ARK_HOOK(DuelSelectionConfirmed, "Assembly-CSharp", "Torappu.Battle.GameMode.GameModeFactory+RoguelikeDuelGameMode", "ReceiveUIBtnStartConfirm", false, "System.Void", "")
 ARK_HOOK(WaveStart, "Assembly-CSharp", "Torappu.Battle.BattleController", "OnWaveWillStart", false, "System.Void", "Torappu.LevelData+WaveData")
 ARK_HOOK(SpawnByIndex, "Assembly-CSharp", "Torappu.Battle.BattleController", "CreateEnemy", false, "Torappu.Battle.Enemy", "Torappu.LevelData+EnemyData,Torappu.EnemyHandBookData,Torappu.Battle.Scheduler+SchedulerSnapshot,System.Int32,Torappu.Battle.Enemy+Options,System.Boolean")
@@ -98,6 +100,7 @@ ARK_HOOK(BattleBgmNotifyPlay, "Assembly-CSharp", "Torappu.Battle.BattleBGMManage
 
 // Value layouts use boxed field offsets as returned by IL2CPP.
 ARK_VALUE("Assembly-CSharp", "Torappu.GridPosition", 8, 4, "row:System.Int32:16,col:System.Int32:20")
+ARK_VALUE("Assembly-CSharp", "Torappu.Battle.BattleCharacterData+Signiture", 16, 8, "uniqueId:System.UInt32:16,charId:System.String:24")
 ARK_VALUE("Torappu.Common", "Torappu.FP", 8, 8, "_serializedValue:System.Int64:16")
 ARK_VALUE("UnityEngine.CoreModule", "UnityEngine.Vector2", 8, 4, "x:System.Single:16,y:System.Single:20")
 ARK_VALUE("UnityEngine.CoreModule", "UnityEngine.Vector3", 12, 4, "x:System.Single:16,y:System.Single:20,z:System.Single:24")

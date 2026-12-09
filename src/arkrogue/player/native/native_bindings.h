@@ -44,6 +44,10 @@ inline constexpr std::string_view StandardUnitySha256 =
 
 // Trivially copyable values passed to IL2CPP by address on the Unity thread.
 struct GridPosition { std::int32_t row, col; };
+struct BattleCardSignature {
+    std::uint32_t unique_id;
+    il2cpp::Object* character_id;
+};
 struct Vector2 { float x, y; };
 struct Vector3 { float x, y, z; };
 

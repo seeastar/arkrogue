@@ -53,6 +53,8 @@ public:
     std::string_view ReplayDuelSelection(il2cpp::Object* controller);
     // Observation and the explicit continue/stop decision for the isolated axis attempt.
     bool ObserveAxisTick(il2cpp::Object* controller, bool before_tick) noexcept;
+    void RecordAxisSpawn(il2cpp::Object* controller, std::uint32_t card_uid, std::int32_t direction,
+                         bool spawned, std::uint32_t consumed_frame) noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;
