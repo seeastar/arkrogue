@@ -19,6 +19,14 @@ Object* record_choice_query = nullptr;
 std::optional<std::int32_t> replay_seed;
 bool operation_record_prepared = false;
 
+struct AxisAutoJournalInput {
+    std::vector<std::string> timestamps;
+    std::string metadata;
+};
+std::optional<AxisAutoJournalInput> axis_auto_journal;
+AxisNativeAutoGuard axis_auto_guard;
+Object* axis_auto_controller = nullptr;
+
 std::filesystem::path OperationPath() const {
     const auto& run = *configuration.operation_record;
     const auto key = run.theme + "\n" + run.account_id + "\n" + std::to_string(run.start) + "\n" + configuration.stage_id;
@@ -66,8 +74,7 @@ std::int64_t RecordInteger(Object* object, std::string_view name,
     return value;
 }
 
-double RecordNumber(Object* object, std::string_view name) {
-    auto* token = RecordField(object, name);
+double RecordNumericToken(Object* token, std::string_view name) {
     const auto kind = ReadBox<std::int32_t>(*runtime, Call(token, "get_Type"));
     if (kind != Enum("Newtonsoft.Json.Linq", "JTokenType", "Integer", "Newtonsoft.Json") &&
             kind != Enum("Newtonsoft.Json.Linq", "JTokenType", "Float", "Newtonsoft.Json")) {
@@ -78,6 +85,10 @@ double RecordNumber(Object* object, std::string_view name) {
         throw std::runtime_error("作战记录时间无效：" + std::string(name));
     }
     return value;
+}
+
+double RecordNumber(Object* object, std::string_view name) {
+    return RecordNumericToken(RecordField(object, name), name);
 }
 
 std::string RecordValueJson(Object* value) {
@@ -223,6 +234,196 @@ std::string_view ReplayDuelSelection(Object* current) {
     return record_error;
 }
 
+void CheckAxisAutoObjectSize(Object* object, std::int32_t count) {
+    RecordKind(object, "Object");
+    if (ReadBox<std::int32_t>(*runtime, Call(object, "get_Count")) != count) {
+        throw std::runtime_error("native_auto_unexpected_fields");
+    }
+}
+
+void PrepareAxisAutoJournal(const AxisSessionContext& axis) {
+    if (configuration.operation_record || UsesDuelMode() || configuration.topic_id != "rogue_6") {
+        throw std::runtime_error("native_auto_mode_not_representable");
+    }
+    if (axis.input_sha256 != configuration.snapshot_sha256) {
+        throw std::runtime_error("native_auto_input_mismatch");
+    }
+    for (const auto& action : axis.actions) {
+        if (action.phase != AxisPhase::Queue) {
+            throw std::runtime_error("native_auto_paused_ui_not_representable");
+        }
+    }
+    auto* payload = RecordJson(axis.auto_native_payload);
+    CheckAxisAutoObjectSize(payload, 5);
+    const auto seed = static_cast<std::int32_t>(RecordInteger(payload, "random_seed",
+        std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
+    const auto issue = CheckAxisNativeAutoIdentity(RecordText(payload, "schema"),
+        RecordText(payload, "source_manifest_sha256"), configuration.source_manifest_sha256,
+        seed, configuration.seed);
+    if (!issue.empty()) throw std::runtime_error(std::string(issue));
+    auto* metadata = RecordField(payload, "journal_metadata");
+    CheckAxisAutoObjectSize(metadata, 3);
+    const auto standard_play_time = RecordNumber(metadata, "standardPlayTime");
+    const auto game_result = RecordInteger(metadata, "gameResult", 0, std::numeric_limits<std::int32_t>::max());
+    const auto remaining_life = RecordInteger(metadata, "remainingLifePoint", 0,
+        std::numeric_limits<std::int32_t>::max());
+    auto* timestamps = RecordField(payload, "timestamps");
+    RecordKind(timestamps, "Array");
+    const auto count = ReadBox<std::int32_t>(*runtime, Call(timestamps, "get_Count"));
+    if (count <= 0 || static_cast<std::size_t>(count) != axis.actions.size()) {
+        throw std::runtime_error("native_auto_timestamp_count");
+    }
+    AxisAutoJournalInput prepared;
+    std::vector<double> times;
+    for (std::int32_t i = 0; i < count; ++i) {
+        auto* token = Keep(Token(timestamps, native::MethodId::JsonArrayGet, {&i}));
+        times.push_back(RecordNumericToken(token, "timestamps"));
+        prepared.timestamps.push_back(RecordValueJson(token));
+    }
+    const auto timing_issue = CheckAxisNativeAutoTiming(times, axis.actions.size(), standard_play_time);
+    if (!timing_issue.empty()) throw std::runtime_error(std::string(timing_issue));
+    // Reference-format metadata is not a prediction or result of this attempt.
+    prepared.metadata = "{\"standardPlayTime\":" + RecordValueJson(RecordField(metadata, "standardPlayTime")) +
+        ",\"gameResult\":" + std::to_string(game_result) +
+        ",\"remainingLifePoint\":" + std::to_string(remaining_life) + "}";
+    axis_auto_journal = std::move(prepared);
+}
+
+Object* DeserializeOriginalJournal(std::string_view json) {
+    auto* journal_type = New(Type("Torappu.Battle", "BattleLogger+Journal"), false);
+    auto* reflected = Keep(Call(journal_type, "GetType"));
+    auto* journal = Keep(Token(nullptr, native::MethodId::DeserializeJson, {String(json), reflected}));
+    if (!journal) throw std::runtime_error("原版无法装载作战记录");
+    return journal;
+}
+
+std::string MakeAxisAutoSignature(Object* player, const AxisAction& action) {
+    auto* roster = runtime->GetField<Object*>(player, "characters");
+    if (!roster) throw std::runtime_error("native_auto_roster_missing");
+    const auto uid = OperatorUniqueId(action.slot, player);
+    Object* original_character = nullptr;
+    for (std::size_t i = 0; i < configuration.operators.size(); ++i) {
+        auto* candidate = Keep(runtime->ArrayGetValue(roster, i));
+        if (candidate && runtime->GetField<std::uint32_t>(candidate, "uniqueId") == uid) {
+            if (original_character) throw std::runtime_error("native_auto_roster_identity_ambiguous");
+            original_character = candidate;
+        }
+    }
+    if (!original_character) throw std::runtime_error("native_auto_roster_identity_missing");
+    auto* signature = Keep(Call(original_character, "TakeSigniture"));
+    if (!signature) throw std::runtime_error("native_auto_signature_missing");
+    auto* fields = RecordJson(RecordValueJson(signature));
+    const auto given_uid = RecordInteger(fields, "uniqueId", 0, std::numeric_limits<std::uint32_t>::max());
+    const auto given_id = RecordText(fields, "charId");
+    const auto& member = configuration.operators.at(action.slot);
+    if (given_uid != static_cast<std::int64_t>(uid) ||
+            (given_id != member.id && given_id != member.base_id)) {
+        throw std::runtime_error("native_auto_signature_mismatch");
+    }
+    return "{\"uniqueId\":" + std::to_string(uid) + ",\"charId\":" + QuoteJson(given_id) + "}";
+}
+
+void CompileAxisAutoJournal(Object* player, Object* level) {
+    const auto& axis = *configuration.axis;
+    const auto& timing = *axis_auto_journal;
+    auto* map_data = runtime->GetField<Object*>(level, "mapData");
+    if (!map_data) throw std::runtime_error("native_auto_level_map_missing");
+    const auto width = ReadBox<std::int32_t>(*runtime, Call(map_data, "get_width"));
+    const auto height = ReadBox<std::int32_t>(*runtime, Call(map_data, "get_height"));
+    if (width <= 0 || height <= 0) throw std::runtime_error("native_auto_level_map_invalid");
+    const auto op = Enum("Torappu.Battle", "PlayerOperationType", "SPAWN");
+    std::string journal = "{\"logs\":[";
+    for (std::size_t i = 0; i < axis.actions.size(); ++i) {
+        const auto& action = axis.actions[i];
+        if (action.x < 0 || action.x >= width || action.y < 0 || action.y >= height) {
+            throw std::runtime_error("native_auto_tile_out_of_bounds");
+        }
+        const char* name = nullptr;
+        if (action.direction == "up") name = "UP";
+        else if (action.direction == "right") name = "RIGHT";
+        else if (action.direction == "down") name = "DOWN";
+        else if (action.direction == "left") name = "LEFT";
+        if (!name) throw std::runtime_error("native_auto_direction_invalid");
+        const auto direction = Enum("Torappu", "SharedConsts+Direction", name, "Torappu.Common");
+        if (i > 0) journal += ',';
+        journal += "{\"timestamp\":" + timing.timestamps.at(i) +
+            ",\"signiture\":" + MakeAxisAutoSignature(player, action) +
+            ",\"op\":" + std::to_string(op) + ",\"direction\":" + std::to_string(direction) +
+            ",\"pos\":{\"row\":" + std::to_string(action.y) + ",\"col\":" + std::to_string(action.x) +
+            "},\"extraInfo\":null}";
+    }
+    // Both seed inputs agree. Do not overwrite the frozen battle seed with a
+    // journal-origin override, as the older account-bound replay path can do.
+    journal += "],\"randomSeed\":" + std::to_string(configuration.seed) +
+        ",\"metadata\":" + timing.metadata + "}";
+    replay_journal = DeserializeOriginalJournal(ProjectRecordJournal(RecordJson(journal)));
+}
+
+bool PollAxisAuto(Object* current, bool before_tick) {
+    if (!axis_auto_journal || !current) return true;
+    if (state == BattleStartupState::Cleaning || state == BattleStartupState::EnvironmentReady) return true;
+    const auto previously_active = axis_auto_guard.saw_active;
+    std::string_view reason;
+    try {
+        // FixedUpdate can be invoked before PollBattle sees the controller, or
+        // for other objects. Limit monitoring to this Player's live singleton.
+        auto* live = runtime->GetStaticField<Object*>(Type("Torappu.Battle", "BattleController"), "s_instance");
+        if (current != live) return true;
+        if (axis_auto_guard.interrupted) return false;
+        if (state == BattleStartupState::Failed) return false;
+        const bool playing = ReadBox<bool>(*runtime, Call(current, "get_isPlaying"));
+        if (!playing) return true;
+        if ((controller && controller != current) ||
+                (axis_auto_controller && axis_auto_controller != current)) {
+            reason = "native_auto_controller_changed";
+        } else {
+            axis_auto_controller = current;
+            const bool auto_active = ReadBox<bool>(*runtime, Call(current, "get_isAutoReplayOn"));
+            bool natural_terminal = false;
+            if (!auto_active) {
+                // The original terminal result can be set before the outer
+                // lifecycle poll, while get_isPlaying still reports true.
+                // Do not confuse that transition with a fallback to hand input.
+                const auto result = ReadBox<std::int32_t>(*runtime,
+                    Token(current, native::MethodId::GetBattleResult));
+                natural_terminal = result == Enum("Torappu.Battle", "BattleController+GameResult", "WIN") ||
+                    result == Enum("Torappu.Battle", "BattleController+GameResult", "LOSE");
+            }
+            const auto observation = axis_auto_guard.Observe(true, auto_active, natural_terminal);
+            if (observation == AxisNativeAutoObservation::interrupted) {
+                reason = previously_active ? "native_auto_proxy_exited" : "native_auto_proxy_not_active";
+            } else if (observation == AxisNativeAutoObservation::active && !previously_active) {
+                AxisReceipt("auto_active",
+                    before_tick ? "native_auto_seen_before_tick" : "native_auto_seen_after_tick");
+            }
+        }
+    } catch (const std::exception&) {
+        reason = "native_auto_proxy_observation_failed";
+    }
+    if (reason.empty()) return true;
+    axis_auto_guard.interrupted = true;
+    state = BattleStartupState::Failed;
+    step = "axis_auto_interrupted";
+    error = reason;
+    // Reporting failure may itself lose the pipe/disk. Never allow another tick
+    // to run as a local hand-input battle on that account.
+    try { AxisReceipt("interrupted", reason); }
+    catch (const std::exception&) {}
+    return false;
+}
+
+void FinishAxisAuto() {
+    if (!axis_auto_journal || !presentation_complete) return;
+    if (!axis_auto_guard.SawOnlyProxyWhenPlaying()) {
+        AxisReceipt("interrupted", "native_auto_proxy_unconfirmed");
+    } else {
+        // A bound journal and a terminal battle are not proof that each action
+        // was consumed on the intended logic frame. Nor is the supplied seed
+        // direct evidence of the individual random-stream states.
+        AxisReceipt("finished", "native_auto_no_per_action_evidence");
+    }
+}
+
 void PrepareOperationRecord() {
     record_decision = configuration.operation_record ? "playing" : "unavailable";
     record_error.clear();
@@ -234,6 +435,19 @@ void PrepareOperationRecord() {
     replay_duel_confirmation_frame.reset();
     duel_record_error.clear();
     capturing_duel_confirmation = false;
+    axis_auto_journal.reset();
+    axis_auto_guard = {};
+    axis_auto_controller = nullptr;
+    if (configuration.axis && configuration.axis->executor == AxisExecutor::NativeAuto) {
+        try {
+            PrepareAxisAutoJournal(*configuration.axis);
+        } catch (const std::exception& exception) {
+            const std::string_view issue(exception.what());
+            AxisReceipt("unsupported", issue.starts_with("native_auto_") ? issue : "native_auto_payload_invalid");
+            throw;
+        }
+        return;
+    }
     if (!configuration.operation_record || !configuration.operation_record->use_record) return;
     const auto path = OperationPath();
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
@@ -269,17 +483,31 @@ void PrepareOperationRecord() {
     const auto projected = ProjectRecordJournal(journal);
     replay_seed = static_cast<std::int32_t>(RecordInteger(journal, "randomSeed",
         std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
-    auto* journal_type = New(Type("Torappu.Battle", "BattleLogger+Journal"), false);
-    auto* reflected = Keep(Call(journal_type, "GetType"));
-    replay_journal = Keep(Token(nullptr, native::MethodId::DeserializeJson, {String(projected), reflected}));
-    if (!replay_journal) throw std::runtime_error("原版无法装载作战记录");
+    replay_journal = DeserializeOriginalJournal(projected);
 }
 
 std::int32_t SessionBattleSeed() const {
     return replay_seed.value_or(configuration.seed);
 }
 
-void BindReplayInput(Object* input) {
+void BindReplayInput(Object* input, Object* player) {
+    if (axis_auto_journal) {
+        try {
+            auto* level = runtime->GetField<Object*>(input, "levelData");
+            if (!level) throw std::runtime_error("native_auto_level_missing");
+            CompileAxisAutoJournal(player, level);
+            runtime->SetField(input, "isAutoBattle", true);
+            SetValue(input, "autoBattleJournal", replay_journal);
+            for (const auto& action : configuration.axis->actions) {
+                AxisReceipt("journal_bound", "native_auto_journal_not_execution_evidence", &action);
+            }
+        } catch (const std::exception& exception) {
+            const std::string_view issue(exception.what());
+            AxisReceipt("unsupported", issue.starts_with("native_auto_") ? issue : "native_auto_journal_bind_failed");
+            throw std::runtime_error("native_auto_journal_bind_failed: " + std::string(issue));
+        }
+        return;
+    }
     if (!replay_journal) return;
     runtime->SetField(input, "isAutoBattle", true);
     SetValue(input, "autoBattleJournal", replay_journal);

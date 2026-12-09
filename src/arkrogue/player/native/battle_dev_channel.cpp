@@ -1105,6 +1105,9 @@ struct BattleDevChannel::Impl {
                                      "Write commands require --enable-battle-commands");
             }
 
+            if (battle.AxisOwnsBattleInputs()) {
+                throw CommandFailure("axis_owns_inputs", "The active axis attempt owns battle inputs");
+            }
             if (cmd_name == "pause") {
                 return HandlePause(battle, runtime, true);
             }

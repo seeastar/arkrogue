@@ -270,6 +270,23 @@ public:
         return value;
     }
 
+    std::uint32_t AxisInteger(Object* object, std::string_view name) {
+        auto* token = Get(object, name);
+        RequireKind(token, "Integer", name);
+        auto text = runtime_.ReadString(Hold(runtime_.Call(token, "ToString")));
+        std::uint32_t value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+            throw std::runtime_error("Axis unsigned integer invalid: " + std::string(name));
+        }
+        return value;
+    }
+
+    std::string ObjectJson(Object* token, std::string_view name) {
+        RequireKind(token, "Object", name);
+        return runtime_.ReadString(Hold(runtime_.Call(token, "ToString")));
+    }
+
     std::int64_t PositiveInteger64(Object* object, std::string_view name) {
         auto* token = Get(object, name);
         RequireKind(token, "Integer", name);
@@ -1219,6 +1236,55 @@ static BattleConfiguration ReadPreparedBattleData(il2cpp::Runtime& runtime,
     return result;
 }
 
+static AxisSessionContext ReadAxisSession(JsonInput& json, const BattleConfiguration& battle) {
+    json.CheckObjectSize(json.root, 3, "axis session start");
+    auto* axis = json.Get(json.root, "axis");
+    AxisSessionContext result;
+    const auto executor = json.Text(axis, "executor");
+    if (executor == "native-auto") {
+        json.CheckObjectSize(axis, 6, "axis");
+        result.executor = AxisExecutor::NativeAuto;
+        result.auto_native_payload = json.ObjectJson(json.Get(axis, "native_auto"), "axis.native_auto");
+    } else if (executor == "native-manual") {
+        json.CheckObjectSize(axis, 5, "axis");
+        result.executor = AxisExecutor::NativeManual;
+    } else {
+        throw std::runtime_error("Unknown axis executor");
+    }
+    result.attempt_id = json.Text(axis, "attempt_id");
+    result.axis_sha256 = json.Text(axis, "axis_sha256");
+    result.input_sha256 = json.Text(axis, "input_sha256");
+    if (!AxisAttemptIdValid(result.attempt_id) || !ValidSha256(result.axis_sha256) ||
+            !ValidSha256(result.input_sha256) || result.input_sha256 != battle.snapshot_sha256) {
+        throw std::runtime_error("Axis attempt or prepared input identity mismatch");
+    }
+    for (auto* item : json.Array(axis, "actions", static_cast<std::int32_t>(AxisActionLimit))) {
+        json.CheckObjectSize(item, 9, "axis.actions[]");
+        if (json.Text(item, "kind") != "deploy") throw std::runtime_error("Axis action is not deploy");
+        AxisAction action;
+        action.action_id = json.Text(item, "action_id");
+        action.frame = json.AxisInteger(item, "frame");
+        action.seq = json.AxisInteger(item, "seq");
+        const auto phase = json.Text(item, "phase");
+        if (phase == "queue") action.phase = AxisPhase::Queue;
+        else if (phase == "paused_ui") action.phase = AxisPhase::PausedUi;
+        else throw std::runtime_error("Unknown axis phase");
+        action.slot = static_cast<std::size_t>(json.AxisInteger(item, "slot"));
+        const auto x = json.AxisInteger(item, "x");
+        const auto y = json.AxisInteger(item, "y");
+        if (x > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) ||
+                y > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+            throw std::runtime_error("Axis position cannot be represented");
+        }
+        action.x = static_cast<std::int32_t>(x);
+        action.y = static_cast<std::int32_t>(y);
+        action.direction = json.Text(item, "direction");
+        result.actions.push_back(std::move(action));
+    }
+    CheckAxisActions(result.actions, battle.operators.size());
+    return result;
+}
+
 BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::filesystem::path& record,
                                       const PreparedResources& resources) {
     JsonInput json(runtime, ReadJson(record));
@@ -1226,12 +1292,18 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     if (schema == "arkrogue-prepared-battle-v1") {
         return ReadPreparedBattleData(runtime, record, resources, json);
     }
-    if (schema != "arkrogue-session-start-v1") {
+    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2") {
         throw std::runtime_error("Unsupported prepared battle or session start schema");
     }
     const auto prepared = PathFromUtf8(json.Text(json.root, "prepared"));
     if (!prepared.is_absolute()) {
         throw std::runtime_error("Session preparation path must be absolute");
+    }
+    JsonInput prepared_json(runtime, ReadJson(prepared));
+    auto result = ReadPreparedBattleData(runtime, prepared, resources, prepared_json);
+    if (schema == "arkrogue-session-start-v2") {
+        result.axis = ReadAxisSession(json, result);
+        return result;
     }
     auto* run = json.Get(json.root, "run");
     OperationRecordContext context{json.Text(run, "account_id"),
@@ -1241,8 +1313,6 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
             context.theme.find_first_of("\r\n") != context.theme.npos) {
         throw std::runtime_error("Session identity contains a line break");
     }
-    JsonInput prepared_json(runtime, ReadJson(prepared));
-    auto result = ReadPreparedBattleData(runtime, prepared, resources, prepared_json);
     if (context.theme != result.topic_id) {
         throw std::runtime_error("Operation record topic does not match the battle input");
     }

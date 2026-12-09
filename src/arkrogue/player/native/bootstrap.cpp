@@ -989,6 +989,79 @@ struct PlayerSession::Impl {
             battle.State() == BattleStartupState::Running;
     }
 
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+    struct AxisTimingSample {
+        std::uint64_t session;
+        std::uint32_t frame;
+        bool playing;
+        bool paused;
+        std::optional<std::int32_t> pending;
+    };
+    std::uint64_t axis_timing_session = 0;
+    unsigned axis_timing_samples = 0;
+
+    std::optional<AxisTimingSample> ReadAxisTiming(Object* controller) noexcept {
+        try {
+            if (!controller || controller != CurrentBattleController() || battle.AxisOwnsBattleInputs()) {
+                return std::nullopt;
+            }
+            std::optional<std::int32_t> pending;
+            if (auto* queue = runtime.GetField<Object*>(controller, "m_playerOpQueue")) {
+                if (auto* entries = runtime.GetField<Object*>(queue, "m_queue")) {
+                    pending = *static_cast<const std::int32_t*>(runtime.Unbox(runtime.Call(entries, "get_Count")));
+                }
+            }
+            return AxisTimingSample{battle.SessionNumber(), BattleInspection::FrameNumber(runtime),
+                ReadBoolean(controller, "get_isPlaying"), ReadBoolean(controller, "get_isPaused"), pending};
+        } catch (...) {
+            return std::nullopt;
+        }
+    }
+
+    void LogAxisTiming(std::string_view phase, const std::optional<AxisTimingSample>& before,
+                       const std::optional<AxisTimingSample>& after,
+                       bool blocked = false) noexcept {
+        if (!before && !after) return;
+        try {
+            const auto session = after ? after->session : before->session;
+            if (session != axis_timing_session) {
+                axis_timing_session = session;
+                axis_timing_samples = 0;
+            }
+            const bool changed = !before || !after || before->session != after->session ||
+                before->playing != after->playing || before->paused != after->paused ||
+                before->pending != after->pending || after->frame < before->frame ||
+                after->frame - before->frame > 1;
+            if (phase == "fixed_update" && !changed && axis_timing_samples >= 64) return;
+            if (phase == "fixed_update" && axis_timing_samples < 64 &&
+                    ((before && before->playing) || (after && after->playing))) ++axis_timing_samples;
+            if (phase == "fixed_update" && !changed &&
+                    !(before && before->playing) && !(after && after->playing)) return;
+
+            const auto frame = [](const std::optional<AxisTimingSample>& sample) {
+                return sample ? std::to_string(sample->frame) : std::string("unknown");
+            };
+            const auto pending = [](const std::optional<AxisTimingSample>& sample) {
+                return sample && sample->pending ? std::to_string(*sample->pending) : std::string("unknown");
+            };
+            const auto flag = [](const std::optional<AxisTimingSample>& sample,
+                                 bool AxisTimingSample::* member) -> const char* {
+                return sample ? ((*sample).*member ? "1" : "0") : "unknown";
+            };
+            // These are callback boundary samples, not logical tick/consumption receipts.
+            PlayerLog(log, "axis_timing_reference phase=" + std::string(phase) +
+                " session=" + std::to_string(session) + " frame_before=" + frame(before) +
+                " frame_after=" + frame(after) + " queue_before=" + pending(before) +
+                " queue_after=" + pending(after) + " playing_before=" + flag(before, &AxisTimingSample::playing) +
+                " playing_after=" + flag(after, &AxisTimingSample::playing) +
+                " paused_before=" + flag(before, &AxisTimingSample::paused) +
+                " paused_after=" + flag(after, &AxisTimingSample::paused) + " blocked=" + (blocked ? "1" : "0"));
+        } catch (...) {
+            // An unavailable sample does not change the original input/control path.
+        }
+    }
+#endif
+
     static void OnBeginDrag(Object* state, Object* card, const Method* method) {
         auto* self = active;
         if (self->battle.State() != BattleStartupState::Running) {
@@ -1015,9 +1088,19 @@ struct PlayerSession::Impl {
         auto* self = active;
         if (selected && self->PausedDragActive() && self->paused_drag_state == state) {
             auto* controller = self->CurrentBattleController();
-            ImmediateDeployment immediate(self->runtime, self->runtime.GetField<Object*>(controller, "m_playerOpQueue"));
-            // 按原版路径取消，避免部署越过已经排队的操作。
-            self->original_direction_selected(state, !immediate.Blocked(), direction, method);
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+            const auto before = self->ReadAxisTiming(controller);
+#endif
+            bool blocked;
+            {
+                ImmediateDeployment immediate(self->runtime, self->runtime.GetField<Object*>(controller, "m_playerOpQueue"));
+                blocked = immediate.Blocked();
+                // 按原版路径取消，避免部署越过已经排队的操作。
+                self->original_direction_selected(state, !blocked, direction, method);
+            }
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+            self->LogAxisTiming("paused_ui_direction", before, self->ReadAxisTiming(controller), blocked);
+#endif
             return;
         }
         self->original_direction_selected(state, selected, direction, method);
@@ -1033,9 +1116,17 @@ struct PlayerSession::Impl {
         auto* self = active;
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
         if (self->PausedDragActive()) return;
+        if (!self->battle.ObserveAxisTick(controller, true)) return;
         const auto issue = self->battle.ReplayDuelSelection(controller);
         if (!issue.empty()) PlayerLog(self->log, "duel_replay_error=" + std::string(issue));
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+        const auto before = self->ReadAxisTiming(controller);
+#endif
         self->original_fixed_update(controller, method);
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+        self->LogAxisTiming("fixed_update", before, self->ReadAxisTiming(controller));
+#endif
+        if (!self->battle.ObserveAxisTick(controller, false)) return;
         if (self->dev_channel.Enabled()) {
             self->dev_channel.OnBattleFixedUpdate(self->runtime, controller);
         }

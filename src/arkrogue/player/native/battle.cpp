@@ -1,4 +1,5 @@
 #include "battle.h"
+#include "axis_auto_contract.h"
 
 #include "il2cpp.h"
 #include "native_bindings.h"
@@ -72,6 +73,77 @@ struct BattleStartup::Impl {
     il2cpp::Runtime* runtime = nullptr;
     BattleStartupState state = BattleStartupState::Idle;
     BattleConfiguration configuration;
+    HANDLE axis_receipts = INVALID_HANDLE_VALUE;
+    std::uint64_t axis_receipt_session = 0;
+    bool axis_receipt_terminal = false;
+
+    ~Impl() { CloseAxisReceipts(); }
+
+    void CloseAxisReceipts() noexcept {
+        if (axis_receipts != INVALID_HANDLE_VALUE) {
+            CloseHandle(axis_receipts);
+            axis_receipts = INVALID_HANDLE_VALUE;
+        }
+    }
+
+    void OpenAxisReceipts() {
+        CloseAxisReceipts();
+        axis_receipt_session = 0;
+        axis_receipt_terminal = false;
+        const auto& axis = *configuration.axis;
+        const auto path = records_directory / "axis" / axis.attempt_id / "native.jsonl";
+        std::filesystem::create_directories(path.parent_path());
+        // An attempt ID is single-use. Never append to a previous run or replace its evidence.
+        axis_receipts = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (axis_receipts == INVALID_HANDLE_VALUE) {
+            throw std::runtime_error("Cannot create new axis receipt stream");
+        }
+    }
+
+    void AxisReceipt(std::string_view status, std::string_view reason,
+                     const AxisAction* action = nullptr,
+                     std::optional<std::uint32_t> accepted_frame = {},
+                     std::optional<std::uint32_t> consumed_frame = {},
+                     std::optional<std::uint32_t> effect_frame = {},
+                     std::optional<std::int32_t> effective_seed = {}) {
+        if (axis_receipts == INVALID_HANDLE_VALUE || axis_receipt_terminal) return;
+        const auto& axis = *configuration.axis;
+        auto row = "{\"attempt_id\":" + QuoteJson(axis.attempt_id) +
+            ",\"executor\":" + QuoteJson(AxisExecutorName(axis.executor)) +
+            ",\"axis_sha256\":" + QuoteJson(axis.axis_sha256) +
+            ",\"input_sha256\":" + QuoteJson(axis.input_sha256) +
+            ",\"status\":" + QuoteJson(status) + ",\"reason\":" + QuoteJson(reason) +
+            ",\"pid\":" + std::to_string(GetCurrentProcessId());
+        if (axis_receipt_session) row += ",\"session\":" + std::to_string(axis_receipt_session);
+        if (effective_seed) row += ",\"effective_seed\":" + std::to_string(*effective_seed);
+        if (action) {
+            const auto value = [](std::optional<std::uint32_t> frame) {
+                return frame ? std::to_string(*frame) : std::string("null");
+            };
+            row += ",\"action_id\":" + QuoteJson(action->action_id) +
+                ",\"requested_frame\":" + std::to_string(action->frame) +
+                ",\"accepted_frame\":" + value(accepted_frame) +
+                ",\"consumed_frame\":" + value(consumed_frame) +
+                ",\"effect_frame\":" + value(effect_frame);
+        }
+        row += "}\n";
+        DWORD written = 0;
+        if (!WriteFile(axis_receipts, row.data(), static_cast<DWORD>(row.size()), &written, nullptr) ||
+                written != static_cast<DWORD>(row.size()) || !FlushFileBuffers(axis_receipts)) {
+            CloseAxisReceipts();
+            throw std::runtime_error("Cannot persist the local axis receipt");
+        }
+        if (status == "finished" || status == "interrupted" || status == "unsupported") {
+            axis_receipt_terminal = true;
+            CloseAxisReceipts();
+        }
+    }
+
+    void InterruptAxis(std::string_view reason) noexcept {
+        try { AxisReceipt("interrupted", reason); }
+        catch (...) { CloseAxisReceipts(); }
+    }
     PreparedResources prepared_resources;
     std::filesystem::path records_directory;
     std::string record_identity;
@@ -1394,7 +1466,7 @@ end)
         step = "populate_runes";
         PopulateRunes(input, level);
         step = "bind_battle_input";
-        BindReplayInput(input);
+        BindReplayInput(input, player);
 
         Call(in_out, "SetInParams", {runtime->Unbox(input)});
         if (!ReadBox<bool>(*runtime, Call(in_out, "get_hasInput"))) {
@@ -1507,6 +1579,10 @@ end)
     }
 
     void StartSession() {
+        if (configuration.axis) {
+            axis_receipt_session = session_number;
+            AxisReceipt("started", "session_started");
+        }
         SetIdleFrameRate(false);
         if (!operation_record_prepared) PrepareOperationRecord();
         operation_record_prepared = false;
@@ -1587,6 +1663,8 @@ end)
         last_record_path = std::move(recorded_path);
         last_recorded_outcome = outcome;
         last_recorded_session = session_number;
+        if (natural) AxisReceipt("finished", outcome);
+        else InterruptAxis("user_ended");
     }
 
     void PollPresentationComplete() {
@@ -1647,6 +1725,8 @@ end)
     }
 
     bool RequestCleanup(bool restart) {
+        // Reusing a Player is supported; reusing the same axis attempt ID is not.
+        if (restart && configuration.axis) return false;
         if (!environment_ready || controller == nullptr) return false;
         if (state == BattleStartupState::Finished) {
             if (!presentation_complete) return false;
@@ -1915,6 +1995,9 @@ end)
             step = presentation_complete ? "original_battle_presentation_complete"
                                          : "original_battle_finished_local";
             PollPresentationComplete();
+            if (configuration.axis && configuration.axis->executor == AxisExecutor::NativeAuto) {
+                FinishAxisAuto();
+            }
             failure_confirmation_ready = ConfirmableFailurePanel().panel != nullptr;
             if (failure_confirmation_ready) step = "await_failure_confirmation";
             PollRecordDecision();
@@ -1995,6 +2078,39 @@ Object* BattleStartup::CreateInspectionUi(std::string_view source) {
     return impl_->ExecuteLua(source);
 }
 
+bool BattleStartup::ObserveAxisTick(Object* controller, bool before_tick) noexcept {
+    if (!impl_->configuration.axis || !impl_->axis_receipt_session ||
+            impl_->axis_receipt_session != impl_->session_number) return true;
+    if (impl_->state == BattleStartupState::Cleaning ||
+            impl_->state == BattleStartupState::EnvironmentReady ||
+            impl_->state == BattleStartupState::Finished) return true;
+    if (impl_->state == BattleStartupState::Failed || impl_->axis_receipt_terminal) {
+        // A failed axis must never turn into untracked free play, even if the
+        // first callback occurred before PollBattle stored the controller.
+        return false;
+    }
+    try {
+        if (impl_->configuration.axis->executor == AxisExecutor::NativeAuto) {
+            return impl_->PollAxisAuto(controller, before_tick);
+        }
+    } catch (const std::exception& exception) {
+        impl_->InterruptAxis("native_axis_observation_error");
+        impl_->error = exception.what();
+        impl_->state = BattleStartupState::Failed;
+        return false;
+    } catch (...) {
+        impl_->InterruptAxis("native_axis_observation_error");
+        impl_->state = BattleStartupState::Failed;
+        return false;
+    }
+    return !impl_->axis_receipt_terminal;
+}
+
+bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
+    return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&
+        impl_->state != BattleStartupState::EnvironmentReady && impl_->state != BattleStartupState::Idle;
+}
+
 void BattleStartup::Tick() {
     ++impl_->update_number;
     try {
@@ -2021,6 +2137,7 @@ void BattleStartup::Tick() {
             break;
         }
     } catch (const std::exception& exception) {
+        impl_->InterruptAxis("battle_initialization_or_runtime_error");
         impl_->error = exception.what();
         impl_->state = BattleStartupState::Failed;
     }
@@ -2033,6 +2150,10 @@ bool BattleStartup::Restart() {
 bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
     if (impl_->state != BattleStartupState::EnvironmentReady) return false;
     impl_->request_error.clear();
+    if (prepared_battle.empty() && impl_->configuration.axis) {
+        impl_->request_error = "Axis requires a new explicit attempt";
+        return false;
+    }
     if (prepared_battle.empty() && impl_->session_number == 0) {
         impl_->request_error = "First battle requires a prepared configuration";
         return false;
@@ -2044,9 +2165,24 @@ bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
             auto next = ReadPreparedBattle(*impl_->runtime, prepared_battle, impl_->prepared_resources);
             impl_->configuration = std::move(next);
         }
+        if (impl_->configuration.axis) {
+            impl_->OpenAxisReceipts();
+            const auto& axis = *impl_->configuration.axis;
+            if (axis.executor == AxisExecutor::NativeManual) {
+                // Fail before touching live scene state until this executable has real
+                // per-phase calibration. Offline cursor tests cannot enable a Player mode.
+                const auto reason = ManualAxisUnsupported(axis.actions);
+                if (!reason.empty()) {
+                    impl_->AxisReceipt("unsupported", reason);
+                    throw std::runtime_error(std::string(reason));
+                }
+            }
+        }
         impl_->PrepareOperationRecord();
         impl_->operation_record_prepared = true;
     } catch (const std::exception& exception) {
+        impl_->InterruptAxis("session_start_rejected");
+        impl_->axis_receipt_session = 0;
         impl_->configuration = std::move(previous_configuration);
         impl_->ReleaseRoots(impl_->session_roots);
         impl_->replay_journal = nullptr;
@@ -2062,6 +2198,7 @@ bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
         impl_->StartNextSession();
         return true;
     } catch (const std::exception& exception) {
+        impl_->InterruptAxis("session_start_failed");
         impl_->error = exception.what();
         impl_->state = BattleStartupState::Failed;
         return false;
@@ -2153,6 +2290,7 @@ std::string_view BattleStartup::ReplayDuelSelection(Object* controller) {
 }
 
 void BattleStartup::Shutdown() {
+    impl_->InterruptAxis("player_shutdown");
     if (impl_->runtime == nullptr) {
         return;
     }

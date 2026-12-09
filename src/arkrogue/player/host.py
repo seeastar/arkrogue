@@ -539,7 +539,9 @@ class PlayerHost:
                 },
             }
 
-    def start(self, record, *, run=None, use_record=False, checkpoint=lambda: None):
+    def start(
+        self, record, *, run=None, use_record=False, axis=None, checkpoint=lambda: None
+    ):
         with self._lock:
             self.require_idle()
             record = Path(record).resolve(strict=True)
@@ -550,7 +552,27 @@ class PlayerHost:
             if data.get("schema") != "arkrogue-prepared-battle-v1":
                 raise ValueError("开战必须提供完整单场准备记录")
             path = record
-            if run is not None:
+            if axis is not None:
+                from .axis import ATTEMPT_ID
+
+                if (
+                    run is not None
+                    or use_record
+                    or ATTEMPT_ID.fullmatch(axis.get("attempt_id", "")) is None
+                ):
+                    raise ValueError("作战轴必须使用独立的尝试身份")
+                path = (
+                    self.state / "cache/session-starts" / (axis["attempt_id"] + ".json")
+                )
+                atomic_json(
+                    path,
+                    {
+                        "schema": "arkrogue-session-start-v2",
+                        "prepared": str(record),
+                        "axis": {**axis, "input_sha256": data["snapshot_sha256"]},
+                    },
+                )
+            elif run is not None:
                 from .operation_records import record_key
 
                 snapshot = Path(data["snapshot"])

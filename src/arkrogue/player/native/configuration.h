@@ -1,5 +1,6 @@
 #pragma once
 
+#include "battle_axis.h"
 #include "native_bindings.h"
 
 #include <cstdint>
@@ -173,6 +174,7 @@ struct BattleConfiguration {
     std::optional<GeneratedEffectsInput> generated_effects;
     std::optional<std::vector<PackedRuneInput>> rune_packages;
     std::optional<OperationRecordContext> operation_record;
+    std::optional<AxisSessionContext> axis;
 };
 
 // 版本身份固定；仅空闲时接受已验证的新增文件，不替换已有内容。

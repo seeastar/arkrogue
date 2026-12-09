@@ -1,4 +1,4 @@
-param([switch]$VerifyOperations, [switch]$VerifyShutdown, [switch]$VerifySwitching, [switch]$VerifyFirstDeployCost, [string]$Python = 'python', [string]$MinHookDir, [string]$OutputDir)
+param([switch]$VerifyOperations, [switch]$VerifyShutdown, [switch]$VerifySwitching, [switch]$VerifyFirstDeployCost, [switch]$VerifyAxisTiming, [string]$Python = 'python', [string]$MinHookDir, [string]$OutputDir)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -7,6 +7,9 @@ if ($verificationCases.Count -gt 1) {
     throw 'Choose one bounded verification case'
 }
 if ($verificationCases.Count -eq 1) { $VerifyOperations = $true }
+if ($VerifyAxisTiming -and $VerifyOperations) {
+    throw 'Axis timing is a separate read-only verification build'
+}
 
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 & $Python (Join-Path $project 'tools/check_player_contract.py')
@@ -22,6 +25,10 @@ if ($VerifyFirstDeployCost) {
     $outputPath = Join-Path $buildDirectory 'ArkRoguePlayer-first-deploy-check.exe'
     $reportPath = Join-Path $buildDirectory 'first-deploy-check-build.json'
 }
+if ($VerifyAxisTiming) {
+    $outputPath = Join-Path $buildDirectory 'ArkRoguePlayer-axis-timing-check.exe'
+    $reportPath = Join-Path $buildDirectory 'axis-timing-check-build.json'
+}
 $report = [ordered]@{
     schema = 'arkrogue-native-build-v1'
     started_utc = [DateTime]::UtcNow.ToString('o')
@@ -33,6 +40,7 @@ $report = [ordered]@{
     shutdown_verification = [bool]$VerifyShutdown
     switching_verification = [bool]$VerifySwitching
     first_deploy_cost_verification = [bool]$VerifyFirstDeployCost
+    axis_timing_verification = [bool]$VerifyAxisTiming
     toolchain = $null
     dependencies = @([ordered]@{
         name = 'MinHook'; version = '1.3.4'; source = 'https://github.com/TsudaKageyu/minhook/tree/v1.3.4'
@@ -212,6 +220,9 @@ try {
     $files += @($minHookSources | ForEach-Object { Join-Path $minHook $_ })
     if ($VerifyOperations) { $files += (Join-Path $project 'tools\player\verify_operations.h') }
     $files += @(Get-ChildItem -LiteralPath (Join-Path $minHook 'src') -Filter '*.h' -File -Recurse | Select-Object -ExpandProperty FullName)
+    $checks = @('contract', 'axis_manual', 'axis_auto')
+    $files += @($checks | ForEach-Object { Join-Path $project "tools/player/check_$_.cpp" })
+    $files += (Join-Path $project 'tools/player/contract_examples.h')
     $files += @(Join-Path $minHook 'include\MinHook.h'; Join-Path $minHook 'LICENSE.txt'; Join-Path $PSScriptRoot 'licenses\minhook.txt'; Join-Path $PSScriptRoot 'ArkRoguePlayer.manifest'; $PSCommandPath)
     $report.sources = @($files | Select-Object -Unique | ForEach-Object { Get-SourceRecord $_ })
     if ((Get-FileHash -LiteralPath (Join-Path $minHook 'LICENSE.txt') -Algorithm SHA256).Hash -ne
@@ -235,6 +246,7 @@ try {
         if ($VerifyShutdown) { $arguments += '/DARKROGUE_PLAYER_VERIFY_SHUTDOWN' }
         if ($VerifySwitching) { $arguments += '/DARKROGUE_PLAYER_VERIFY_SWITCHING' }
         if ($VerifyFirstDeployCost) { $arguments += '/DARKROGUE_PLAYER_VERIFY_FIRST_DEPLOY_COST' }
+        if ($VerifyAxisTiming) { $arguments += '/DARKROGUE_PLAYER_VERIFY_AXIS_TIMING' }
         $null = Invoke-BuildCommand ('compile_project_' + $source) $msvc.Compiler $arguments
         $objects += $object
     }
@@ -245,7 +257,7 @@ try {
         $null = Invoke-BuildCommand ('compile_minhook_' + $source) $msvc.Compiler $arguments
         $objects += $object
     }
-    foreach ($check in @('contract')) {
+    foreach ($check in $checks) {
         $checkObject = Join-Path $buildDirectory "${check}_check.obj"
         $checkExe = Join-Path $buildDirectory "${check}_check.exe"
         $checkArguments = @('/nologo', '/utf-8', '/std:c++20', '/W4', '/WX', '/EHsc', '/MD', '/c') + $includes + @(

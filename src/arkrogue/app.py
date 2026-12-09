@@ -446,10 +446,12 @@ class ArkRogue:
             raise DomainError(first["message"], code=first["code"], path=first["path"])
         return result["battle_input"]
 
-    def _start(self, host, resources, version, request, topic_id, **caches):
+    def _start(
+        self, host, resources, version, request, topic_id, *, axis=None, **caches
+    ):
         from arkrogue.core.battle_wire import encode_battle_input
 
-        host.require_idle()
+        idle = host.require_idle()
         frozen = self._frozen(request)
         if frozen["roguelike"]["topic_id"] != topic_id:
             raise DomainError(
@@ -467,7 +469,41 @@ class ArkRogue:
             )
             host.forget_preparations([record])
             host.connect(record, self.progress, input_key=input_key)
-        return host.start(record)
+        if axis is None:
+            return host.start(record)
+        from arkrogue.core.wire_ids import INPUT_FILE_LIMIT
+        from arkrogue.player.axis import load_axis_json
+
+        data, _ = load_axis_json(record, INPUT_FILE_LIMIT)
+        digest = data["snapshot_sha256"]
+        axis["identity"]["prepared_input_sha256"] = digest
+        try:
+            accepted = host.start(record, axis=axis["request"])
+        except (OSError, RuntimeError, ValueError):
+            # A rejected reply can still identify a new session that failed after
+            # binding. Preserve only a matching Player status, not a guess.
+            status = host.snapshot()
+            session = status.get("session")
+            if (
+                type(session) is int
+                and session > idle["session"]
+                and status.get("pid") == axis["identity"]["pid"]
+                and status.get("snapshot_sha256") == digest
+            ):
+                axis["identity"]["session"] = session
+            raise
+        axis["identity"]["session"] = accepted["session"]
+        return accepted
+
+    def replay_axis(self, frozen, context, *, publish, timeout):
+        self._run(
+            _battle_request(None, frozen),
+            publish=publish,
+            resident=False,
+            axis=context,
+            battle_timeout=timeout,
+            control=False,
+        )
 
     def run(self, spec=None, *, frozen=None, publish=None, pause=False, **flags):
         if pause and not flags.get("control"):
@@ -533,7 +569,18 @@ class ArkRogue:
         pid = pid if pid is not None else discover_resident_pid(self.state)
         return getattr(BattleSessionClient(pid), action)(*args, **options)
 
-    def _run(self, request, *, publish, resident, pause=False, topic_id=None, **flags):
+    def _run(
+        self,
+        request,
+        *,
+        publish,
+        resident,
+        pause=False,
+        topic_id=None,
+        axis=None,
+        battle_timeout=None,
+        **flags,
+    ):
         from arkrogue.assets.conversion.store import close_conversion_session
         from arkrogue.assets.deploy.unity_runtime import resolve_unity_runtime
         from arkrogue.assets.planning.planner import close_planning_cache
@@ -562,10 +609,23 @@ class ArkRogue:
             )
             try:
                 with self._host(resources, version, topic_id=topic_id, **flags) as host:
+                    if axis is not None:
+                        player = self.state / "runtime/player/ArkRoguePlayer.exe"
+                        with player.open("rb") as stream:
+                            axis["identity"]["player_build_sha256"] = (
+                                hashlib.file_digest(stream, "sha256").hexdigest()
+                            )
+                        axis["identity"]["pid"] = host.snapshot()["pid"]
 
                     def start(value):
                         return self._start(
-                            host, resources, version, value, topic_id, **caches
+                            host,
+                            resources,
+                            version,
+                            value,
+                            topic_id,
+                            axis=axis,
+                            **caches,
                         )
 
                     accepted = start(request) if request is not None else None
@@ -577,15 +637,34 @@ class ArkRogue:
                         start if resident else None,
                         topic_id=topic_id,
                     ) as endpoint:
-                        self._wait(
-                            host,
-                            endpoint,
-                            accepted,
-                            resident,
-                            publish,
-                            pause=pause,
-                            review=flags.get("review", False),
-                        )
+                        try:
+                            self._wait(
+                                host,
+                                endpoint,
+                                accepted,
+                                resident,
+                                publish,
+                                pause=pause,
+                                review=flags.get("review", False),
+                                battle_timeout=battle_timeout,
+                            )
+                        except BaseException:
+                            if axis is not None:
+                                status = host.snapshot()
+                                session = axis["identity"].get("session")
+                                if (
+                                    session is not None
+                                    and status.get("last_record_session") == session
+                                    and status.get("last_record")
+                                ):
+                                    publish(
+                                        {
+                                            "event": "finished",
+                                            "session": session,
+                                            "record": status["last_record"],
+                                        }
+                                    )
+                            raise
             finally:
                 try:
                     if resident:
@@ -596,7 +675,18 @@ class ArkRogue:
                 finally:
                     resources.close()
 
-    def _wait(self, host, endpoint, accepted, resident, publish, *, pause, review):
+    def _wait(
+        self,
+        host,
+        endpoint,
+        accepted,
+        resident,
+        publish,
+        *,
+        pause,
+        review,
+        battle_timeout=None,
+    ):
         from arkrogue.player.protocol import PlayerState
         from arkrogue.player.session_client import BattleSessionClient
 
@@ -604,6 +694,7 @@ class ArkRogue:
         session = accepted["session"] if accepted else None
         announced = False
         deadline = time.monotonic() + 180
+        battle_deadline = time.monotonic() + battle_timeout if battle_timeout else None
         if resident:
             publish(
                 {"event": "listening", "pid": pid, "state": host.snapshot()["state"]}
@@ -646,6 +737,8 @@ class ArkRogue:
                 return
             if not resident and not announced and time.monotonic() > deadline:
                 raise TimeoutError("等待本场战斗开始超时")
+            if battle_deadline is not None and time.monotonic() > battle_deadline:
+                raise TimeoutError("等待作战轴回放归档超时")
             endpoint.poll()
 
 

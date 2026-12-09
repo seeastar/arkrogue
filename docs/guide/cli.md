@@ -169,3 +169,8 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 
 
 观察和控制见[自动化](../integration/automation.md)。
+
+## 作战轴
+
+用 `axis validate` 检查新编作战轴，`axis replay` 在独立 Player 运行并归档，
+`axis compare` 比较同输入和有效种子下的尝试。请先阅读[作战轴说明与验收边界](../development/battle-axis.md)。

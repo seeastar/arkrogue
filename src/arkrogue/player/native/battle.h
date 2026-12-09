@@ -51,6 +51,9 @@ public:
     void OnDuelSelectionConfirmed(il2cpp::Object* mode, const il2cpp::Method* method,
                                   DuelConfirmCallback original);
     std::string_view ReplayDuelSelection(il2cpp::Object* controller);
+    // Observation and the explicit continue/stop decision for the isolated axis attempt.
+    bool ObserveAxisTick(il2cpp::Object* controller, bool before_tick) noexcept;
+    bool AxisOwnsBattleInputs() const noexcept;
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;
     bool FailureConfirmationReady() const noexcept;

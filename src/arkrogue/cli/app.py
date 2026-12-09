@@ -60,6 +60,7 @@ def _validation_flags(parser, *, battle=False):
 
 def _parser():
     from .session_cmd import add_session_commands
+    from .axis_cmd import add_axis_commands
 
     parser = argparse.ArgumentParser(
         prog="arkrogue",
@@ -138,6 +139,7 @@ def _parser():
     _quick_flags(start)
     _validation_flags(start, battle=True)
     add_session_commands(commands)
+    add_axis_commands(commands)
     return parser
 
 
@@ -257,6 +259,17 @@ def main(argv=None):
         if service_type is None:
             from arkrogue import ArkRogue as service_type
 
+        if args.command == "axis":
+            from .axis_cmd import axis_command
+
+            return axis_command(
+                args,
+                state=paths.state,
+                service_factory=lambda: service_type(
+                    state=paths.state, progress=progress
+                ),
+                publish=_publish,
+            )
         service = service_type(state=paths.state, progress=progress)
         if args.command == "setup":
             _publish(

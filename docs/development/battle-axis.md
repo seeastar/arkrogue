@@ -1,0 +1,65 @@
+# 离线独立 Player 作战轴
+
+作战轴可在启动 Player 前准备、校验并归档。本功能与账号下的作战记录没有关系，也不连接或修改运行中的官方客户端。两种模式使用同一份计划，分别对照各自的原版语义，不要求互相打成同样的结果。
+
+## 输入与命令
+
+```powershell
+arkrogue axis validate axis.json --frozen battle-input.json --executor native-manual
+arkrogue axis replay axis.json --frozen battle-input.json --executor native-manual --timeout 600
+arkrogue axis replay axis.json --frozen battle-input.json --executor native-auto --timeout 600
+arkrogue axis compare manual-report.json auto-report.json
+```
+
+输入为项目已生成的冻结战斗文档与独立的 [axis JSON](../../schemas/cli/axis.schema.json)。`validate` 不启动 Player，只检查输入形状、身份与所选模式的可表达性；成功不代表 Player 已具备该能力。`replay` 需要 Windows、已准备的兼容材料和独立 Player，且当前打开的常驻会话与本次独立启动不能共用同一数据目录。`--timeout` 从提交后开始计时，不包括资源准备。它是状态轮询的软超时；若原生 Player 卡在 Windows 管道调用内，不能保证到点退出。
+
+```json
+{
+  "schema": "arkrogue-axis-v1",
+  "actions": [
+    {
+      "action_id": "first",
+      "frame": 100,
+      "phase": "queue",
+      "seq": 0,
+      "kind": "deploy",
+      "slot": 0,
+      "x": 2,
+      "y": 3,
+      "direction": "right"
+    }
+  ]
+}
+```
+
+- `slot` 是冻结输入 `operators` 的从零下标，不是会变化的手牌下标；`x` 为列、`y` 为行。首版只收部署。
+- 按 `frame, seq` 严格递增，同帧只能指定一个阶段。`queue` 表示原版排队路径，`paused_ui` 表示暂停时原生界面操作，两者不能自动代换。
+- `native-auto` 只接收 `queue`，须另外给出 `native_auto` 对象，包含 `schema: arkrogue-native-auto-v1`、`source_manifest_sha256`、`random_seed`、原版参考的 `journal_metadata`（`standardPlayTime`、`gameResult`、`remainingLifePoint`），以及按动作顺序的原始 `timestamps`。时间戳应来自与对应版本和动作相符的原版校准，项目不拿 `frame/30` 作转换。同时间戳不保证同帧生效；元数据也不是此次回放结果。无校准输入时不自动改用手操。
+- `native-manual` 不把 CLI 排队或两条调用在同一逻辑帧发出视为原版手操的证据。未确认的执行边界、暂停拖卡和消费帧不会宣告支持。
+
+## 尝试报告
+
+每局保存为 `records/axis/<attempt_id>/`，其中计划、原生逐条收据与报告是不同文件。准备层比较实际落盘冻结输入哈希，报告另外记用户传入的原始文件哈希。超时、手停或证据丢失保留已接收前缀；原版归档只有在核对到同一会话时才链接到报告。不自动重试、延后操作或回滚前序部署。共享 [Player 会话启动包](../../schemas/player/axis-session-start.schema.json) 不接收账号或历史作战身份。
+
+`battle_outcome` 只来自对应会话的原版归档；`axis_verdict` 独立为 `pass`、`fail` 或 `unknown`。同时具备可信的原版胜利、所有动作的严格帧与顺序、完整收据和一致的有效种子，才返回 `pass` 和退出码 0。胜利但已证实动作迟到是 `fail`；胜利但只有入队证据仍是 `unknown`。退出码 1 表示未通过严格验证，130 表示中断。
+
+比较时要求两个报告的轴、冻结文件、准备文件、材料清单、Player 构建、关卡及有效种子匹配；不以配置的 seed 补缺失的实测 seed。只列第一处双方有证据的差异，如果前面有缺口，不声称这是实际第一处差异。
+
+## Windows 实机验收
+
+先以同一独立 Player、原版手操与原版代理各自作基准，检查开局、同进程新局、晚接入、普通分帧与同帧 A→B/B→A。还应检查 A、B 各自可部署但不可同时支付时的实际扣费和拒绝，并安排 N、N+1 帧作对照。检查中断、提前结算、队列残留、种子不一致与收据丢失。逐条确认接受、消费、落格的真实帧，只有当同一动作满足所有约束才纳入严格支持范围。
+
+需要定位手操帧边界时，用独立的依赖目录副本构建只读时序版本：
+
+```powershell
+powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1 -VerifyAxisTiming -OutputDir "$testDependencies/player" -MinHookDir "$minHook"
+Copy-Item "$testDependencies/player/build/ArkRoguePlayer-axis-timing-check.exe" "$testDependencies/player/ArkRoguePlayer.exe"
+$env:ARKROGUE_DEPENDENCIES = $testDependencies
+arkrogue --state "$testState" run --frozen "$fixture" --enable-control
+```
+
+以上变量指向专用于验收的本地路径。先观察开场，再暂停并拖卡，查测试数据目录下
+`runtime/player/arkrogue-startup.log` 中的 `axis_timing_reference`。它只记录原版回调前后帧和队列，
+不执行外部轴，也不能用来代替正式 Player 的验证。测试完成后恢复临时环境变量。
+
+云端合成检查不覆盖 Unity 的帧边界、代理中断、暂停拖拽和原版结算，不能代替这组验收。本阶段不提供无头、加速、多 Player、seek 或自动搜轴。
