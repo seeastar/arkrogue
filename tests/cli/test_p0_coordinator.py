@@ -52,7 +52,7 @@ class P0CoordinatorTests(unittest.TestCase):
                 process=Mock(),
                 enable_battle_commands=True,
             )
-            prepared = Path(root) / "prepared.json"
+            prepared = Path(root).resolve() / "prepared.json"
             prepared.write_text(
                 json.dumps(
                     {
@@ -178,7 +178,7 @@ class P0CoordinatorTests(unittest.TestCase):
             attempt = journal.descriptor()["attempt_id"]
             self.assertFalse(
                 journal.receipt(
-                    {"session": 6, "receipt": {"status": "applied"}},
+                    {"session": 7, "receipt": {"session": 6, "status": "applied"}},
                     attempt_id=attempt,
                     command="deploy",
                 )
@@ -186,8 +186,11 @@ class P0CoordinatorTests(unittest.TestCase):
             self.assertTrue(
                 journal.receipt(
                     {
-                        "session": 7,
-                        "receipt": {"status": "queued", "accepted_frame": 10},
+                        "receipt": {
+                            "session": 7,
+                            "status": "queued",
+                            "accepted_frame": 10,
+                        }
                     },
                     attempt_id=attempt,
                     command="deploy",
@@ -219,6 +222,8 @@ class P0CoordinatorTests(unittest.TestCase):
             result = read_session_result(state, attempt)
             self.assertEqual(result["outcome"], "win")
             self.assertEqual(result["last_complete_frame"], 16)
+            self.assertEqual(result["last_receipt"]["status"], "queued")
+            self.assertEqual(result["last_receipt"]["accepted_frame"], 10)
             self.assertIsNone(result["leak_count"])
             self.assertIsNone(journal.history)
 

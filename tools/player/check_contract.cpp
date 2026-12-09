@@ -22,7 +22,7 @@ int main() {
     using namespace ark::control_receipt;
     if (!VerifiedOpening(0, 0, true) || VerifiedOpening(0, 0, false) || VerifiedOpening(1, 1, true) ||
             VerifiedOpening({}, 0, true) || VerifiedOpening(0, {}, true) || VerifiedOpening(0, 1, true)) return 6;
-    if (ForwardFrame(0, 2) != 2 || ForwardFrame(0, 0) || ForwardFrame(0, 18001) ||
+    if (ForwardFrame(0, 2) != 2u || ForwardFrame(0, 0) || ForwardFrame(0, 18001) ||
             ForwardFrame(4294967295u, 1)) return 7;
     if (!ReachedExact(0, 0) || ReachedExact(120, 121) || ReachedExact({}, 0) || ReachedExact(0, {})) return 8;
     Journal journal;

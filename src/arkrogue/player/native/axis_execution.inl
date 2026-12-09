@@ -51,6 +51,13 @@ void ObserveAxisExecution(Object* current, bool before) noexcept {
         if ((mode.headless && *axis_window) || axis_batch != mode.headless || axis_null_graphics != mode.headless || *axis_visible == mode.headless)
             axis_display_ok = false;
 
+        if (!playing) {
+            // Finishing the battle can reset the speed in the last fixed update.
+            // Record its final frame without sampling the post-battle speed.
+            axis_clock.Sample(false, frame, time);
+            return;
+        }
+
         auto expected = Enum("Torappu.Battle", "SpeedLevel", mode.speed == 2 ? "FAST" : "STANDARD");
         if (mode.headless && mode.speed == 2 && !axis_speed_selected && before && frame == 0) {
             // Request the game's existing FAST gear only before the first logical frame.

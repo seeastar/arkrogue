@@ -120,11 +120,17 @@ class SessionJournal:
     def receipt(self, response, *, attempt_id, command):
         if self.history is None or attempt_id != self.history.attempt_id:
             return False
-        session = response.get("session")
-        if type(session) is not int or session != self.session:
-            return False
         receipt = response.get("receipt")
         if not isinstance(receipt, dict):
+            return False
+        session = receipt.get("session")
+        envelope_session = response.get("session", session)
+        if (
+            type(session) is not int
+            or session != self.session
+            or type(envelope_session) is not int
+            or envelope_session != session
+        ):
             return False
         frame = receipt.get("effect_frame")
         if frame is None:
