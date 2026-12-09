@@ -22,7 +22,7 @@ arkrogue setup [--client <目录>] [--unity-runtime <目录或ZIP>] [--no-downlo
 | `--unity-runtime <路径>` | 否 | 路径 | 复用已校验缓存 | 导入本地空白 Unity `2021.3.39f1` Built Player 目录或归档 ZIP 并校验 SHA-256 |
 | `--no-download` | 否 | 开关 | `false` | 禁止在缺少缓存时联网下载 Unity 运行包 |
 
-已有材料安装重新执行 `setup` 即可从固定材料生成拆分后的目录。
+已有安装若需要补齐新版目录，沿用原来的 `--state` 运行 `setup`，可从已有固定材料生成缺失的目录数据。不要仅因 ArkRogue 升级就另建 state。客户端探测与热更复用条件见[客户端与材料兼容](client-compatibility.md)。
 
 ### 2. `status`、`catalog` 与 `draft`
 
@@ -148,7 +148,7 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 
 ### 输出与退出码
 
-- **标准输出（`stdout`）**：`validate` 和 `--dry-run` 默认打印中文报告，使用 `--json` 时输出结构化数据。正常开战保留 JSON 事件输出，战前摘要和进度发往 `stderr`。开战被校验拒绝时，完整报告发往 `stderr`。
+- **标准输出（`stdout`）**：`validate` 和 `--dry-run` 默认打印中文报告，使用 `--json` 时输出结构化数据。正常的 `start` 返回一次 JSON 提交结果；`run` / `serve` 的生命周期事件见下方。战前摘要和进度发往 `stderr`。`start` / `run` 被校验拒绝时，完整报告也在 `stderr`；需要机器可读报告时加 `--json`。
 - **生命周期事件**：
   - `run` 输出 `{"event": "ready", "pid": ..., "session": ...}` 和 `{"event": "finished", "pid": ..., "session": ..., "record": "..."}`。
   - `serve` 启动后输出 `{"event": "listening", "pid": ..., "state": ...}`。
@@ -165,12 +165,11 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 | `未找到运行中的常驻 Player` / `发现多个常驻 Player` | 核对 `--state`。没有常驻会话时先运行 `serve --detach`，有多个候选时根据提示传入 `--pid` |
 | `--pause-on-start 需要 --enable-control` | 自动暂停依赖控制管道，补上 `--enable-control` 即可 |
 | `冻结输入不能叠加快捷规格参数` | 使用 `--frozen` 时不可同时传 `--stage`/`--level`/`--mastery`/`--module`/`--trust`/`--seed` |
-| `数据目录正在使用中` / 租约冲突 | 已有另一个 `setup`/`run`/`serve` 进程占用该 `--state`；退出旧进程或换用新的 `--state` 目录 |
+| `数据目录正在使用中` / 租约冲突 | 已有 `setup`/`run`/`serve` 持有该 `--state`；待原操作完成，或对不再需要的常驻会话执行 `session quit` 后重试。不必为解除冲突重建材料 |
 
 
 观察和控制见[自动化](../integration/automation.md)。
 
 ## 作战轴
 
-用 `axis validate` 检查新编作战轴，`axis replay` 在独立 Player 运行并归档，
-`axis compare` 比较同输入和有效种子下的尝试。请先阅读[作战轴说明与验收边界](../development/battle-axis.md)。
+这是实验入口。支持 `axis` 的源码构建提供独立 Player 的部署轴预检、回放与比较；它不使用 `serve + start`。[作战轴说明](../development/battle-axis.md)区分仅手操样例、双模式所需的代理参考数据和 Windows 实机验收边界。

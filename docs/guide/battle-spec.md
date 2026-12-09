@@ -225,7 +225,7 @@
 
 ## 十、与冻结输入（`arkrogue-battle-input-v1`）的关系
 
-公共入场配置编译到 `roguelike.entry`。主题 6 的零件库存和风向写到可选的 `roguelike.topic_entry`。重新运行 `setup` 会生成拆分目录，其身份摘要与之前生成的冻结输入不同。使用当前规格重新校验和导出冻结输入。
+公共入场配置编译到 `roguelike.entry`。主题 6 的零件库存和风向写到可选的 `roguelike.topic_entry`。冻结输入绑定生成时的材料与目录身份。若切换材料或旧目录完成升级后，当前身份与冻结输入不再匹配，请用原规格重新校验并导出冻结输入。仅重跑 `setup` 不意味着需要重建同一份材料；参见[客户端兼容与材料复用](client-compatibility.md)。
 
 - **入口 1（规格文件）**：面向日常配置与人工编写，由 `arkrogue validate` / `run` / `start` 自动投影并编译为冻结输入。
 - **入口 2（`--frozen <battle-input.json>`）**：面向外部工具直接提交绑定了 `material_version`、`catalog_sha256`、`source_manifest_sha256` 的冻结输入（`arkrogue-battle-input-v1`）。

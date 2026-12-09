@@ -1,17 +1,18 @@
 # 离线独立 Player 作战轴
 
-作战轴可在启动 Player 前准备、校验并归档。本功能与账号下的作战记录没有关系，也不连接或修改运行中的官方客户端。两种模式使用同一份计划，分别对照各自的原版语义，不要求互相打成同样的结果。
+作战轴可在启动 Player 前准备、校验并归档。本功能与账号下的作战记录没有关系，也不连接或修改运行中的官方客户端。要比较原版手操与原版代理，需使用同一份能被两种模式表达的计划，分别对照各自的原版语义；并不要求两边打成同样的结果。
+
+这是带 `axis` 子命令的源码构建功能。[Windows 便携包 v0.1.0-alpha.1](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.1) 早于该功能。以下命令要求 CLI 与独立 Player 来自支持作战轴的同一构建；同帧部署能否通过，仍须按文末的 Windows 用例核验。
 
 ## 输入与命令
 
-```powershell
-arkrogue axis validate axis.json --frozen battle-input.json --executor native-manual
-arkrogue axis replay axis.json --frozen battle-input.json --executor native-manual --timeout 600
-arkrogue axis replay axis.json --frozen battle-input.json --executor native-auto --timeout 600
-arkrogue axis compare manual-report.json auto-report.json
-```
+需要项目已生成的冻结战斗文档 `battle-input.json` 和单独的[作战轴 JSON](../../schemas/cli/axis.schema.json)。也可从 `validate <规格文件> --json` 的成功报告中取出 `battle_input` 对象，单独保存为冻结文档；不要把整份报告当作输入。
 
-输入为项目已生成的冻结战斗文档与独立的 [axis JSON](../../schemas/cli/axis.schema.json)。`validate` 不启动 Player，只检查输入形状、身份与所选模式的可表达性；成功不代表 Player 已具备该能力。`replay` 需要 Windows、已准备的兼容材料和独立 Player，且当前打开的常驻会话与本次独立启动不能共用同一数据目录。`--timeout` 从提交后开始计时，不包括资源准备。它是状态轮询的软超时；若原生 Player 卡在 Windows 管道调用内，不能保证到点退出。
+`axis validate` 不启动 Player，只检查输入及所选模式能否表达这份轴；预检通过不等于已经按轴部署。`axis replay` 另起独立 Player，需要 Windows 和已准备的兼容材料。若此数据目录已有常驻 `serve`，先 `session quit` 释放目录，再用同一个 state 运行回放，不必重建一套材料。`--timeout` 是从提交后开始的轮询软超时，不计入资源准备，也不能保证卡在 Windows 管道时按点退出。
+
+### 仅手操：暂停部署
+
+把下面的样例保存为 `manual-axis.json`。它使用 `paused_ui`，只能给 `native-manual`，不能原样传给 `native-auto`。坐标、费用和阵容均需与自己的冻结战斗匹配。
 
 ```json
 {
@@ -32,6 +33,29 @@ arkrogue axis compare manual-report.json auto-report.json
 }
 ```
 
+```powershell
+arkrogue axis validate manual-axis.json --frozen battle-input.json --executor native-manual
+arkrogue axis replay manual-axis.json --frozen battle-input.json --executor native-manual --timeout 600
+```
+
+### 双模式：共用队列作战轴
+
+另备一份 `queue-axis.json`：所有动作使用 `queue`，并给出与该冻结输入及部署序列匹配的原版代理参考数据。只改上一例的 `phase` 不够，也不要用随手填写的时间戳或种子补全。两种模式使用**同一份轴文件和同一份冻结文件**，以便核对身份。
+
+```powershell
+arkrogue axis validate queue-axis.json --frozen battle-input.json --executor native-manual
+arkrogue axis validate queue-axis.json --frozen battle-input.json --executor native-auto
+```
+
+两个预检均通过后再分别运行；记录各自输出的 `report` 路径，即使 `axis_verdict` 未通过也保留报告。
+
+```powershell
+arkrogue axis replay queue-axis.json --frozen battle-input.json --executor native-manual --timeout 600
+arkrogue axis replay queue-axis.json --frozen battle-input.json --executor native-auto --timeout 600
+```
+
+### 字段与两种执行路径
+
 - `slot` 是冻结输入 `operators` 的从零下标，不是会变化的手牌下标；`x` 为列、`y` 为行。首版只收部署。
 - 按 `frame, seq` 严格递增，同帧只能指定一个阶段。`queue` 表示原版排队路径，`paused_ui` 表示暂停时原生界面操作，两者不能自动代换。
 - `native-auto` 只接收 `queue`，须另外给出 `native_auto` 对象，包含 `schema: arkrogue-native-auto-v1`、`source_manifest_sha256`、`random_seed`、原版参考的 `journal_metadata`（`standardPlayTime`、`gameResult`、`remainingLifePoint`），以及按动作顺序的原始 `timestamps`。时间戳应来自与对应版本和动作相符的原版校准，项目不拿 `frame/30` 作转换。Player 记录原版代理实际完成的部署及顺序。时间戳相同的动作可能改变落地帧或顺序。无校准输入时不自动改用手操。
@@ -44,7 +68,13 @@ arkrogue axis compare manual-report.json auto-report.json
 
 `battle_outcome` 只来自对应会话的原版归档；`axis_verdict` 独立为 `pass`、`fail` 或 `unknown`。同时具备可信的原版胜利、所有动作的严格帧与顺序、完整收据和一致的有效种子，才返回 `pass` 和退出码 0。胜利但已证实动作迟到是 `fail`；胜利但只有入队证据仍是 `unknown`。退出码 1 表示未通过严格验证，130 表示中断。
 
-比较时要求两个报告的轴、冻结文件、准备文件、材料清单、Player 构建、关卡及有效种子匹配；不以配置的 seed 补缺失的实测 seed。只列第一处双方有证据的差异，如果前面有缺口，不声称这是实际第一处差异。
+把 `manual-report.json` 和 `auto-report.json` 换成这两次尝试实际输出的报告路径：
+
+```powershell
+arkrogue axis compare manual-report.json auto-report.json
+```
+
+`axis compare` 退出码 0 只表示报告可比较；请分别看两次尝试的 `battle_outcome` 和 `axis_verdict`。比较时要求两个报告的轴、冻结文件、准备文件、材料清单、Player 构建、关卡及有效种子匹配；不以配置的 seed 补缺失的实测 seed。只列第一处双方有证据的差异，如果前面有缺口，不声称这是实际第一处差异。
 
 ## Windows 实机验收
 

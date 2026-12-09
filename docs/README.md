@@ -2,13 +2,16 @@
 
 ## 使用者
 
-- [快速上手](guide/getting-started.md)说明客户端、Unity 运行包和第一场战斗的准备方式。
+- [快速上手](guide/getting-started.md)：准备本机环境，用同一常驻 Player 连打两场。
+- [客户端与材料兼容](guide/client-compatibility.md)：官服 / B 服路径探测、适配基线、热更后的材料复用。
 - [命令手册](guide/cli.md)包含参数、退出码和故障定位。
 - [战斗规格](guide/battle-spec.md)解释关卡、编队和入场字段。
 
 ## 集成者
 
-- [自动化](integration/automation.md)介绍常驻切关、等待条件和 Python 客户端。
+- [自己做上层 UI](integration/automation.md#自己做上层-ui)：用现有 CLI 选关、校验、开战和切关。
+- [安装 AI Skill](integration/automation.md#安装-ai-skill)：让 AI 帮填规格，在确认前停在草案。
+- [观察与控制](integration/automation.md#观察与控制)：查询战况、等待条件和使用 Python 客户端。
 - [Player v1 契约](integration/protocol-v1.md)给出命名管道和机器定义。
 
 ## 开发者
@@ -16,3 +19,4 @@
 - [架构](../ARCHITECTURE.md)定义模块职责、依赖和数据目录。
 - [构建与发布](development/build-and-release.md)列出构建、检查和打包流程。
 - [黑流树海规则](development/topics/rogue-6.md)记录规则来源、效果计算与单场转换范围。
+- [独立 Player 作战轴（实验）](development/battle-axis.md)：源码构建的手操与代理部署验证，不是常驻切关的前置步骤。

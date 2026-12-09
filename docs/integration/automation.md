@@ -1,25 +1,43 @@
 # 常驻会话与自动控制
 
-使用同一个状态目录启动常驻 Player。每场清理完毕并回到 `EnvironmentReady` 后，可用同一 PID 提交下一场。
+只想在独立窗口手操、连续切关？先按[两场快速上手](../guide/getting-started.md)操作。下文面向做本地 UI、接入 AI 配置助手或编写控制脚本的人。三者可以分开使用，手操和只读观察都不需要 `--enable-control`。
 
-```powershell
-./arkrogue.cmd serve --detach --enable-control
-./arkrogue.cmd start examples/rogue6-normal.json
-./arkrogue.cmd observe snapshot
-./arkrogue.cmd control pause
-./arkrogue.cmd control step --frames 1
-./arkrogue.cmd session end
-./arkrogue.cmd session status
-./arkrogue.cmd start examples/rogue6-box-special.json
-./arkrogue.cmd session end
-./arkrogue.cmd session quit
+## 自己做上层 UI
+
+桌面应用由本地主进程调用 CLI，网页应用由同机后端代为调用。`serve` 启动的是常驻 Player，不是给网页提供的 HTTP API；内部协调器的地址和会话令牌不要传给浏览器。UI 只需要选同一个数据目录，把启动时返回的 Player PID 和每场返回的会话编号记下来。
+
+| 用户动作 | 调用与界面响应 |
+| --- | --- |
+| 检查环境 | `status --json` 给出数据目录、启用的材料、Unity 是否就绪和已登记的会话；可在初始化前运行。`sessions` 列表用于发现进程，不能用其登记状态代替实时查询。 |
+| 选关、组队、预览 | 用 `catalog topic --json` 取得表单字段，`catalog stages --json`、`catalog operators --json` 等提供可选项。用 `draft` 生成规格，再读 `validate <规格文件> --json` 的 `valid`、`errors`、`warnings`、`summary`。存在阻断错误时不提交；`--strict` 下警告也会令校验退出码非零。 |
+| 打开或复用 Player | 没有目标会话时运行 `serve --detach`，从 `listening` 取 `pid` 和后台 `log`。调用 `session --pid <PID> status --json` 刷新会话，等 `state_name` 为 `EnvironmentReady` 才允许开战。 |
+| 开始一场 | `start <规格文件> --pid <PID>` 返回的 `result: accepted` 只表示受理。等待期间显示“准备中”；轮询同一 PID 的 `session status`，核对返回的 `session` 与本场一致、`state_name` 为 `Running` 后才显示“战斗中”。`state` 本身是数字。 |
+| 查看战况、换关 | `observe --pid <PID> snapshot --json` 只读。自然结算或 `session --pid <PID> end` 后，待 `EnvironmentReady` 再放行同主题的下一场；关闭常驻窗口用 `session --pid <PID> quit`。 |
+
+**调用示例：** 下面从便携包根目录运行一条只读命令。程序通过参数数组传值；路径含空格不需要手工加引号。复杂编队写进 JSON 文件，以同样的方式传文件路径，不拼接 shell 命令。
+
+```python
+import json
+import os
+from pathlib import Path
+import subprocess
+
+root = Path.cwd().resolve()  # 便携包所在目录
+env = os.environ.copy()
+env['PYTHONUTF8'] = '1'
+env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(root / 'src'), env.get('PYTHONPATH')]))
+argv = [str(root / 'python' / 'python.exe'), '-X', 'utf8', '-m', 'arkrogue']
+# 若此前显式选了 state，先向 argv 追加 ['--state', 原数据目录的绝对路径]。
+result = subprocess.run(argv + ['status', '--json'], cwd=root, env=env,
+                        capture_output=True, encoding='utf-8', check=True)
+print(json.loads(result.stdout)['unity_ready'])
 ```
 
-同一数据目录只有一个常驻 Player 时可以省略 PID。写指令超时后先读取状态，确认是否已经执行。
+**按命令解析输出。** `validate --json` 的报告在 stdout；`start --json` 校验拒绝时，完整报告在 stderr。正常的 `start` 在 stdout 返回一次提交结果；`run` 则按行输出 `ready`、`finished` 等事件。把 stderr 的摘要、准备消息和出错诊断单独保留，不用中文文本推算进度。超时可能发生在请求已被接收之后：先刷新原会话、核对场次并看后台日志，不要自动重发写操作。当前 CLI 没有面向 UI 的准备百分比、请求取消或按请求 ID 恢复接口。[命令与退出码](../guide/cli.md) · [生命周期响应字段](../../schemas/player/control-response.schema.json)
 
 ## 观察与控制
 
-脚本、Agent 和逐帧复现可用观察及控制命令。窗口手操可直接使用上文的快速上手流程。
+只看战况用 `observe`；需要程序主动暂停、步进或部署时，才在打开独立 Player 时加 `--enable-control`。以下示例用 `run` 前台运行一场：在第一个终端启动，从 `ready` 事件记下 PID，再在第二个终端发送其余命令。
 
 ```powershell
 ./arkrogue.cmd run examples/rogue6-relics-weather.json --enable-control --pause-on-start
@@ -103,6 +121,10 @@ arkrogue control [--pid <PID>] <动作> [动作参数...] [--json]
 
 ---
 
-### 配套 AI Agent Skill 安装与使用
+## 安装 AI Skill
 
-源码和便携包均包含配套技能。将整个 `skills/arkrogue` 目录复制到 Agent 客户端的 Skills 目录，保留 `references` 子目录。例如 Codex 可放在用户目录下的 `.codex/skills/arkrogue`。向 Agent 说明 ArkRogue 所在目录、已初始化的数据目录和想打的关卡。技能会一次列出本场待确认的项目和默认值，再展示校验结果供开战前确认。[ArkRogue Skill](../../skills/arkrogue/SKILL.md)
+把整个 [`skills/arkrogue/`](../../skills/arkrogue/) 放到所用 Agent 宿主的 Skills 目录，按宿主的方式加载。没有 Skill 加载入口时，也可以让 AI 直接阅读 [SKILL.md](../../skills/arkrogue/SKILL.md)。告诉它便携包位置、正在使用的数据目录，以及要打的关卡；不需要给它游戏账号或登录凭据。
+
+> 用维什戴尔三技能打 `ro6_n_1_2`。只生成并校验配置，影响本场结果的缺项先问我，不要开战。
+
+有本机 CLI 权限时，AI 可查目录、起草并校验规格；如果只要草案，结果应止于规格、实际校验摘要和警告。如果宿主不能执行本地命令，它只能给出待验证草案和你可以运行的校验命令。
