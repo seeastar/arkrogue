@@ -22,10 +22,16 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ark {
 namespace {
+
+const char* FailurePluginTypeName(std::string_view topic_id) noexcept {
+    if (topic_id == "rogue_6") return "UIRoguelikePluginRL06";
+    return nullptr;
+}
 
 using il2cpp::Class;
 using il2cpp::Object;
@@ -1737,8 +1743,9 @@ end)
         const auto active = [&](Object* panel) {
             return IsAlive(panel) && ReadBox<bool>(*runtime, Call(panel, "get_isActiveAndEnabled"));
         };
-        auto* plugin = Call(ui, "get_plugin");
-        if (IsAlive(plugin) && runtime->IsInstance(plugin, Type(ui_namespace, "UIRoguelikePluginRL06"))) {
+        const auto* plugin_type = FailurePluginTypeName(configuration.topic_id);
+        auto* plugin = plugin_type ? Call(ui, "get_plugin") : nullptr;
+        if (IsAlive(plugin) && runtime->IsInstance(plugin, Type(ui_namespace, plugin_type))) {
             auto* mask = runtime->GetField<Object*>(plugin, "m_failedPanel");
             if (active(mask)) {
                 auto* canvas = runtime->GetField<Object*>(mask, "m_canvasGroup");

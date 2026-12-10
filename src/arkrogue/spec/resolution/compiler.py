@@ -4,7 +4,7 @@ import json
 from arkrogue.spec.battle_configuration import ConfigurationError, digest, FROZEN_SCHEMA
 
 
-from arkrogue.spec.topics.registry import get_topic
+from arkrogue.spec.topics.registry import LEGACY_TOPIC_ID, get_topic
 
 
 def default_topic_options(topic_id):
@@ -14,7 +14,9 @@ def default_topic_options(topic_id):
 def expand_configuration(
     configuration, catalog, *, stage_details=None, allow_unknown_zone_visits=False
 ):
-    rules = get_topic(configuration.get("topic_id", catalog.data.get("topic_id")))
+    rules = get_topic(
+        configuration.get("topic_id", catalog.data.get("topic_id", LEGACY_TOPIC_ID))
+    )
     expanded, issues, projection = rules.expand(
         configuration,
         catalog,

@@ -57,7 +57,7 @@ def supports_binary(identity):
     return all(identity.get(key) == SUPPORTED_CLIENT[key] for key in ADAPTATION_FIELDS)
 
 
-def supports_release(identity):
+def supports_release(identity, *, topic_id=None):
     """A released runtime profile can consume compatible local hot updates."""
     from arkrogue.core.runtime_paths import PROGRAM, RELEASE
     import json
@@ -70,7 +70,11 @@ def supports_release(identity):
     return any(
         all(row.get(key) == identity.get(key) for key in ADAPTATION_FIELDS)
         and row.get("adapter_profile") == ADAPTER_PROFILE
-        and "rogue_6" in row.get("topics", [])
+        and (
+            bool(row.get("topics"))
+            if topic_id is None
+            else topic_id in (row.get("topics") or ())
+        )
         for row in release.get("supported_adaptations", [])
     )
 

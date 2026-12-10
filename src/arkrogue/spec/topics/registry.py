@@ -7,6 +7,9 @@ from arkrogue.core.contracts import TopicResources
 from arkrogue.core.errors import DomainError
 
 
+LEGACY_TOPIC_ID = "rogue_6"
+
+
 class TopicDefinition(Protocol):
     ID: str
     NAME: str
@@ -41,7 +44,7 @@ def unregister_topic(topic_id):
 
 
 def list_topics():
-    if "rogue_6" not in _topics:
+    if LEGACY_TOPIC_ID not in _topics:
         from .rogue_6 import topic
 
         _topics[topic.ID] = topic

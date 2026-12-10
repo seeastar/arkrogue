@@ -20,6 +20,7 @@ from arkrogue.core.runtime_paths import PROGRAM, DEPENDENCIES
 from arkrogue.core.state_access import inherited_lease, state_lease
 from arkrogue.materials.context import load_context
 from arkrogue.materials.catalog.data import catalogs_ready
+from arkrogue.materials.catalog.topics import registered_catalog_topic_ids
 from arkrogue.materials.inventory import (
     FixedFileSources,
     copy_verified,
@@ -60,7 +61,7 @@ class MaterialPreparation:
         identity,
         checkpoint,
         publish,
-        topic_ids=("rogue_6",),
+        topic_ids=None,
         reclaim=None,
         dependencies=DEPENDENCIES,
     ):
@@ -71,7 +72,9 @@ class MaterialPreparation:
         self.dependencies = dependencies
         self.reclaim = reclaim
         self.publish = publish
-        self.topic_ids = topic_ids
+        self.topic_ids = (
+            registered_catalog_topic_ids() if topic_ids is None else topic_ids
+        )
 
     def build_catalog(self, arguments):
         self.checkpoint()
@@ -328,10 +331,10 @@ class MaterialInstallation:
             ensure_catalog_index(self.layout, directory)
             return load_context(self.state, directory)
 
-    def ensure_catalogs(
-        self, directory, *, progress, checkpoint, topic_ids=("rogue_6",)
-    ):
+    def ensure_catalogs(self, directory, *, progress, checkpoint, topic_ids=None):
         """Rebuild missing catalogs from the already fixed materials."""
+        if topic_ids is None:
+            topic_ids = registered_catalog_topic_ids()
         with state_lease(self.state):
             catalog = self.layout.catalog(directory)
             common = self.layout.common_catalog(directory)

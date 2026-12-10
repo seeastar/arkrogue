@@ -53,6 +53,21 @@ def identity(api, handle):
     return info.volume, info.index_high, info.index_low
 
 
+def process_running(pid):
+    api = c.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    api.OpenProcess.restype = w.HANDLE
+    api.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    api.CloseHandle.argtypes = [w.HANDLE]
+    handle = api.OpenProcess(0x100000, False, pid)
+    if not handle:
+        return c.get_last_error() != 87
+    try:
+        return api.WaitForSingleObject(handle, 0) != 0
+    finally:
+        api.CloseHandle(handle)
+
+
 class StateLease:
     def __init__(self, root):
         self.root = Path(root).resolve()

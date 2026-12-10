@@ -43,6 +43,14 @@ from .catalog_views import catalog_rows as catalog_rows, stage_summary as stage_
 squad_description = battle_squad_description
 
 ID = "rogue_6"
+DEFAULT_STAGE_ID = "ro6_n_1_2"
+DEFAULT_INITIAL_STATE = {
+    "initialHp": 8,
+    "initialMaxHp": 8,
+    "initialShield": 0,
+    "initialGold": 8,
+    "initialPopulation": 6,
+}
 NAME = "沉沦者的黑流树海"
 
 

@@ -23,6 +23,22 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 `Running` 表示已开战。在独立窗口操作；本场结束并回到 `EnvironmentReady` 后，用同一个 `start` 命令换一份配置即可切关。全部打完用 `./arkrogue.cmd session quit` 退出。只打一场、不保留会话，可在没有常驻会话时改用 `./arkrogue.cmd run examples/rogue6-normal.json`。
 
+## 查询可用参数与编写配置
+
+用 `./arkrogue.cmd catalog topics` 查询可用主题，再用 `./arkrogue.cmd catalog topic --json` 查看主题 Schema、字段说明和扩展目录类别。主题 6 可用 `catalog exploration` 查询探索参数，用 `catalog scraps` 查询零件。只有一个可用主题时可以省略 `--topic`。
+
+~~~powershell
+./arkrogue.cmd catalog stages --query 猎犬病原
+./arkrogue.cmd catalog stage ro6_n_1_2
+./arkrogue.cmd catalog operators --query 维什戴尔
+./arkrogue.cmd catalog relics
+./arkrogue.cmd catalog squads
+./arkrogue.cmd draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
+./arkrogue.cmd validate battle.json
+~~~
+
+查询目录后，用 `draft` 生成并校验初稿。手动编辑 `battle.json` 后，再用 `validate` 检查生效配置。[战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)
+
 ## 接入自己的工具
 
 - [接入本地 UI](docs/integration/automation.md#自己做上层-ui)：桌面程序或网页的同机后端可以用 CLI 查目录、校验配置、启动战斗和显示状态。

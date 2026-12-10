@@ -30,3 +30,12 @@ CLI 和外部 Python 界面通过公开门面 `arkrogue.ArkRogue` 调用同一�
 | `records/` | 单场输入、结果和作战记录 |
 
 源码默认使用 `.local/`，便携版默认使用 `%LOCALAPPDATA%/ArkRogue`。显式 `--state` 优先。程序、官方客户端材料和 Unity 归档分别维护。
+
+## 多主题扩展点
+
+| 位置 | 新主题需要提供的内容 |
+| --- | --- |
+| `materials/catalog/topics/` | 注册关卡分组规则和扩展目录提取器。材料层从固定材料生成主题目录。 |
+| `spec/topics/` | 注册配置 Schema、字段说明、战斗编译规则和摘要。 |
+| `assets` | 在主题规格中声明资源清单，由应用门面传给资源引擎，用于准备主题和单场资产。 |
+| `player/native` | 按需为特殊失败面板登记主题及其插件类型。主题入场数据沿用 Player v1 的可选 `topic_entry` 字段。 |

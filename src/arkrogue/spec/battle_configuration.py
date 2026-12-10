@@ -404,15 +404,34 @@ def freeze_configuration(
     )[0]
 
 
-def default_configuration(
-    catalog: BattleCatalog, *, stage_id="ro6_n_1_2", topic_id="rogue_6"
-):
-    from arkrogue.spec.resolution.compiler import default_topic_options
+def default_configuration(catalog: BattleCatalog, *, stage_id=None, topic_id=None):
+    from arkrogue.spec.topics.registry import LEGACY_TOPIC_ID, get_topic
     from arkrogue.spec.topics.shared import empty_entry_state
+
+    data = catalog.data
+    topic = get_topic(
+        data.get("topic_id", LEGACY_TOPIC_ID) if topic_id is None else topic_id
+    )
+    if stage_id is None:
+        stage_id = getattr(topic, "DEFAULT_STAGE_ID", None)
+        if stage_id is None:
+            stage_id = next(iter(data["stages"]), None)
+    init = getattr(topic, "DEFAULT_INITIAL_STATE", None)
+    if init is None:
+        init = next(
+            (
+                row
+                for row in (data.get("theme_inputs", {}).get("init") or ())
+                if (row["modeId"], row["modeGrade"]) == (2, 0)
+            ),
+            None,
+        )
+    if init is None:
+        raise ValueError(f"主题目录缺少常规难度 0 的入场初始值：{topic.ID}")
 
     result = {
         "schema": ENTRY_SCHEMA,
-        "material_version": catalog.data["material_version"],
+        "material_version": data["material_version"],
         "stage_id": stage_id,
         "operators": [
             {
@@ -431,30 +450,19 @@ def default_configuration(
         ],
         "roguelike": {
             "seed": 1,
-            "hp": 8,
-            "max_hp": 8,
-            "shield": 0,
-            "gold": 8,
-            "remain_population": 6,
+            "hp": init["initialHp"],
+            "max_hp": init["initialMaxHp"] or init["initialHp"],
+            "shield": init["initialShield"],
+            "gold": init["initialGold"],
+            "remain_population": init["initialPopulation"],
             "relics": [],
             "squad": None,
             "entry": empty_entry_state(),
-            "topic_options": default_topic_options(topic_id),
+            "topic_options": topic.default_topic_options(),
         },
     }
-    if topic_id != "rogue_6":
-        result["topic_id"] = topic_id
-        init = next(
-            row
-            for row in catalog.data["theme_inputs"]["init"]
-            if (row["modeId"], row["modeGrade"]) == (2, 0)
-        )
-        result["roguelike"].update(
-            hp=init["initialHp"],
-            max_hp=init["initialMaxHp"] or init["initialHp"],
-            shield=init["initialShield"],
-            gold=init["initialGold"],
-            remain_population=init["initialPopulation"],
-        )
+    # Keep the original entry document shape for the legacy topic.
+    if topic.ID != LEGACY_TOPIC_ID:
+        result["topic_id"] = topic.ID
     validate_configuration(result, catalog)
     return result

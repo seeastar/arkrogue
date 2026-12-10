@@ -6,7 +6,7 @@
 
 | 改动或任务范围 | 先核对文档 / 定义 |
 | --- | --- |
-| 产品范围与对外入口 | [README](README.md) · [路线](ROADMAP.md) |
+| 产品范围与对外入口 | [README](README.md) |
 | 模块边界、数据流与目录布局 | [架构](ARCHITECTURE.md) |
 | CLI 与单场规格配置 | [配置格式](docs/guide/battle-spec.md) · [命令行参考](docs/guide/cli.md) · [规格 Schema](schemas/cli/battle-spec.schema.json) |
 | Player 协议、状态机与命名管道 | [Player v1 契约](docs/integration/protocol-v1.md) · [协议定义](schemas/player/protocol.json) |

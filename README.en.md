@@ -23,6 +23,22 @@ By default, `setup` checks common installation paths for the mainland official a
 
 When the state is `Running`, play in the standalone window. After the battle ends and the state returns to `EnvironmentReady`, use `start` with another configuration to switch stages. Use `./arkrogue.cmd session quit` when done. For a single battle without a resident session, use `./arkrogue.cmd run examples/rogue6-normal.json` instead, with no resident session open.
 
+## Discover parameters and build a setup
+
+Use `./arkrogue.cmd catalog topics` to list available themes, then `./arkrogue.cmd catalog topic --json` to see the theme schema, field descriptions, and extension catalogs. IS6 provides `catalog exploration` for exploration settings and `catalog scraps` for scraps. You can omit `--topic` when only one theme is available.
+
+~~~powershell
+./arkrogue.cmd catalog stages --query 猎犬病原
+./arkrogue.cmd catalog stage ro6_n_1_2
+./arkrogue.cmd catalog operators --query 维什戴尔
+./arkrogue.cmd catalog relics
+./arkrogue.cmd catalog squads
+./arkrogue.cmd draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
+./arkrogue.cmd validate battle.json
+~~~
+
+After looking up your choices, use `draft` to generate and validate a setup. Run `validate` again after editing `battle.json` to review the effective setup. [Battle configuration](docs/guide/battle-spec.md) · [CLI reference](docs/guide/cli.md)
+
 ## Connect your own tools
 
 - [Local UI integration](docs/integration/automation.md#自己做上层-ui): a desktop app or a local backend for a web UI can call the CLI to explore the catalog, validate a setup, start a battle, and display its state.
