@@ -264,7 +264,7 @@ class UpdateTests(TestCase):
                     {
                         **SUPPORTED_CLIENT,
                         "adapter_profile": ADAPTER_PROFILE,
-                        "topics": ["rogue_6"],
+                        "topics": ["second_topic"],
                     }
                 ]
             },
@@ -274,6 +274,10 @@ class UpdateTests(TestCase):
             patch("arkrogue.core.runtime_paths.PROGRAM", self.state),
         ):
             self.assertTrue(supports_release(self.new_identity))
+            self.assertTrue(
+                supports_release(self.new_identity, topic_id="second_topic")
+            )
+            self.assertFalse(supports_release(self.new_identity, topic_id="rogue_6"))
             self.assertFalse(
                 supports_release({**self.new_identity, "binary_pe_sha256": "unknown"})
             )

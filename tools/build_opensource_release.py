@@ -33,7 +33,6 @@ ROOT_FILES = {
     "pyproject.toml",
     "README.md",
     "README.en.md",
-    "ROADMAP.md",
     "THIRD_PARTY.md",
     "arkrogue.cmd",
     "arkr.cmd",

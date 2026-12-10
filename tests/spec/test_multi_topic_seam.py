@@ -1,16 +1,30 @@
 """Exercise the shared application and compiler with two independent topic catalogs."""
 
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 
 from arkrogue import ArkRogue
 from arkrogue.core.client_version import SUPPORTED_CLIENT
 from arkrogue.core.contracts import TopicResources, validate
+from arkrogue.materials.catalog.builder import build_topic_catalog
 from arkrogue.materials.catalog.data import Catalog
 from arkrogue.materials.catalog.store import catalog_reference
-from arkrogue.materials.catalog.stage_selection import select_stages
-from arkrogue.spec.battle_configuration import ENTRY_SCHEMA
+from arkrogue.materials.catalog.stage_selection import (
+    register_stage_selector,
+    select_stages,
+    unregister_stage_selector,
+)
+from arkrogue.materials.catalog.topic_extractors import (
+    extract_topic_extensions,
+    register_extractor,
+    unregister_extractor,
+)
+from arkrogue.materials.catalog.topics import registered_catalog_topic_ids
+from arkrogue.spec.battle_configuration import ENTRY_SCHEMA, default_configuration
 from arkrogue.spec.catalog_views import catalog_rows
 from arkrogue.spec.compiler import _operators
 from arkrogue.spec.topics.registry import register_topic, unregister_topic
@@ -53,6 +67,10 @@ class FakeTopic:
         if kind == "meters":
             return list(catalog.data["extensions"]["meters"].values())
         return catalog_rows(kind, catalog)
+
+    @staticmethod
+    def default_topic_options():
+        return {"meter": "meter_1"}
 
     @staticmethod
     def adapt_spec(spec, catalog, diagnostics, stage_details):
@@ -145,6 +163,98 @@ class MultiTopicSeamTests(TestCase):
             stages=self.stages,
             stage_selection=select_stages(FakeTopic.ID, self.stages),
             extensions={"meters": {"meter_1": {"id": "meter_1", "name": name}}},
+        )
+
+    def test_catalog_builder_dispatches_both_registered_topic_rules(self):
+        topic_id = FakeTopic.ID
+        builtin_topics = registered_catalog_topic_ids()
+        default_selection = select_stages(topic_id, self.stages)
+        stage_groups = {**default_selection, "layers": {"cross_layer": "自定义层"}}
+        extensions = {"meters": {"meter_1": {"id": "meter_1", "name": "充能计量器"}}}
+        raw_topic = {
+            "topics": {topic_id: {"id": topic_id}},
+            "details": {
+                topic_id: {
+                    "stages": self.stages,
+                    "items": {},
+                    "init": [],
+                    "difficulties": [],
+                    "charBuffData": {},
+                    "squadBuffData": {},
+                    "gameConst": {},
+                }
+            },
+            "modules": {topic_id: extensions},
+        }
+        reader = SimpleNamespace(
+            manifest={"hot_update_version": self.version},
+            sources={"manifest": {"sha256": "a" * 64}},
+        )
+
+        def group_stages(stages):
+            self.assertIs(stages, self.stages)
+            return stage_groups
+
+        with ExitStack() as cleanup:
+            register_stage_selector(topic_id, group_stages)
+            cleanup.callback(unregister_stage_selector, topic_id)
+            register_extractor(topic_id, lambda raw: raw["modules"][topic_id])
+            cleanup.callback(unregister_extractor, topic_id)
+            self.assertCountEqual(
+                registered_catalog_topic_ids(), (*builtin_topics, topic_id)
+            )
+            with patch(
+                "arkrogue.materials.catalog.builder.read_topic",
+                return_value=(raw_topic, {"selected_topic": topic_id}),
+            ) as read_topic:
+                catalog = build_topic_catalog(reader, topic_id)
+            read_topic.assert_called_once_with(reader, topic_id)
+            self.assertIs(catalog["stage_selection"], stage_groups)
+            self.assertIs(catalog["extensions"], extensions)
+
+        self.assertEqual(registered_catalog_topic_ids(), builtin_topics)
+        self.assertEqual(select_stages(topic_id, self.stages), default_selection)
+        self.assertEqual(extract_topic_extensions(topic_id, raw_topic), {})
+
+    def test_default_configuration_reads_the_selected_topic_initial_values(self):
+        catalog = fixture_catalog()
+        fixture_operator = catalog.data["operators"]["fixture_operator"]
+        catalog.data["skills"]["fixture_skill"] = {"levels": [{"name": "测试技能"}] * 7}
+        for operator_id in ("char_123_fang", "char_124_kroos"):
+            catalog.data["operators"][operator_id] = {
+                **fixture_operator,
+                "base_id": operator_id,
+                "max_levels": {"0": 30, "1": 55},
+                "skills": [{"skillId": "fixture_skill", "initialUnlockCond": None}],
+                "skill_limits": [
+                    {
+                        "skill_id": "fixture_skill",
+                        "max_skill_level": 7,
+                        "max_mastery": 0,
+                    }
+                ],
+            }
+        initial_values = {
+            "modeId": 2,
+            "modeGrade": 0,
+            "initialHp": 3,
+            "initialMaxHp": 0,
+            "initialShield": 2,
+            "initialGold": 12,
+            "initialPopulation": 4,
+        }
+        catalog.data["topic_id"] = FakeTopic.ID
+        catalog.data["theme_inputs"]["init"] = [initial_values]
+        result = default_configuration(catalog)
+        self.assertEqual(result["topic_id"], FakeTopic.ID)
+        self.assertEqual(result["stage_id"], "fixture_stage")
+        rogue = result["roguelike"]
+        self.assertEqual(
+            {
+                key: rogue[key]
+                for key in ("hp", "max_hp", "shield", "gold", "remain_population")
+            },
+            {"hp": 3, "max_hp": 3, "shield": 2, "gold": 12, "remain_population": 4},
         )
 
     def test_catalogs_load_independently_and_cache_checks_both_inputs(self):

@@ -1,6 +1,6 @@
 # ArkRogue
 
-ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战略战斗，当前支持主题 6「沉沦者的黑流树海」。用 `serve` 打开一次战斗窗口，再用 `start` 逐场提交同一主题的关卡。每场可以指定编队、练度、藏品和入场状态，手动操作或只读观察。
+ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战略单场战斗，当前支持主题 6「沉沦者的黑流树海」。项目面向固定输入条件（编队、练度、藏品与初始状态），用于探究与验证单关的低配通关方案、打法复盘与操作边界。用 `serve` 打开一次战斗窗口，再用 `start` 逐场提交同一主题的关卡，可手动验证或只读观察。
 
 [English](README.en.md) · [两场快速上手](docs/guide/getting-started.md) · [客户端兼容性](docs/guide/client-compatibility.md) · [战斗配置](docs/guide/battle-spec.md) · [文档导航](docs/README.md)
 
@@ -23,13 +23,29 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 `Running` 表示已开战。在独立窗口操作；本场结束并回到 `EnvironmentReady` 后，用同一个 `start` 命令换一份配置即可切关。全部打完用 `./arkrogue.cmd session quit` 退出。只打一场、不保留会话，可在没有常驻会话时改用 `./arkrogue.cmd run examples/rogue6-normal.json`。
 
+## 查询可用参数与编写配置
+
+用 `./arkrogue.cmd catalog topics` 查询可用主题，再用 `./arkrogue.cmd catalog topic --json` 查看主题 Schema、字段说明和扩展目录类别。主题 6 可用 `catalog exploration` 查询探索参数，用 `catalog scraps` 查询零件。只有一个可用主题时可以省略 `--topic`。
+
+~~~powershell
+./arkrogue.cmd catalog stages --query 猎犬病原
+./arkrogue.cmd catalog stage ro6_n_1_2
+./arkrogue.cmd catalog operators --query 维什戴尔
+./arkrogue.cmd catalog relics
+./arkrogue.cmd catalog squads
+./arkrogue.cmd draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
+./arkrogue.cmd validate battle.json
+~~~
+
+查询目录后，用 `draft` 生成并校验初稿。手动编辑 `battle.json` 后，再用 `validate` 检查生效配置。[战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)
+
 ## 接入自己的工具
 
 - [接入本地 UI](docs/integration/automation.md#自己做上层-ui)：桌面程序或网页的同机后端可以用 CLI 查目录、校验配置、启动战斗和显示状态。
 - [安装 AI Skill](docs/integration/automation.md#安装-ai-skill)：让 AI 按实际目录填配置。例如：「用维什戴尔三技能打 `ro6_n_1_2`。只生成并校验配置，关键缺项先问我，不要开战。」
 - [实验性作战轴](docs/development/battle-axis.md)用于独立验证预编的部署序列。需要含此功能的源码构建；上面链接的 `v0.1.0-alpha.1` 早于该功能。
 
-命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。它只读本机安装文件以及注册表中的键位偏好，不连接运行中的官方游戏进程。不包含完整肉鸽探索、主线或其他玩法，也不附带桌面管理界面。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
+命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。它对本机客户端目录只读不改写，仅读取注册表中的键位偏好，材料副本、缓存与记录均写入项目自己的数据目录；不连接运行中的官方游戏进程，也不产生官方账号进度。不包含完整肉鸽探索、主线或其他玩法，也不附带桌面管理界面。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
 
 ## 从源码构建
 
@@ -45,4 +61,10 @@ python -m arkrogue catalog topics
 
 默认从 `.local/installation/minhook/minhook-1.3.4` 读取 MinHook 源码，使用默认路径时可省略 `-MinHookDir`。便携包中可使用 `dependencies/sources/minhook-1.3.4`。默认输出为 `.local/installation/player/ArkRoguePlayer.exe`，可用 `-Python` 与 `-OutputDir` 分别指定 Python 解释器和输出目录。完整便携包和材料读取依赖准备方式见[构建说明](docs/development/build-and-release.md)。
 
-项目代码使用 AGPL-3.0-or-later，附加许可和依赖来源见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [THIRD_PARTY.md](THIRD_PARTY.md)。
+## 许可与声明
+
+本项目自有代码采用 **AGPL-3.0-or-later**，并附带 AGPL 第 7 条附加许可，详见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+本项目为独立社区研究工具，免费公开，不是鹰角网络的官方产品，维护者不通过本项目开展商业运营。集成战略的核心体验在于完整的局外探索与构筑；本项目仅用于单关固定条件下的低配通关探究与打法验证，不实现也不计划实现完整肉鸽探索、主线或其他游戏模式，不能替代官方游戏游玩。
+
+本仓库及发布包不包含《明日方舟》客户端、游戏资源或数据快照。请仅使用合法获取的客户端，勿分发本地提取的游戏数据。本项目许可仅覆盖自有代码，不授予《明日方舟》或 Unity 的任何权利；任何结合游戏内容进行的商业使用或违反权利人条款的行为，须由使用者自行承担全部责任。权利人如有移除或合规相关请求，请通过 [GitHub Issues](https://github.com/seeastar/arkrogue/issues) 或 [NOTICE](NOTICE) 中的渠道联系维护者核查处理。

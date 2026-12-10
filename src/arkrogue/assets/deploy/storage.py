@@ -3,15 +3,13 @@
 from arkrogue.core.files import register_temporary as register_temporary
 from arkrogue.core.layout import ResourceLayout, os_path
 import json
-import ctypes as c
-from ctypes import wintypes as w
 import os
 import re
 from pathlib import Path, PurePosixPath
 
 from arkrogue.core.client_version import material_version_key, manifest_client_version
 from arkrogue.assets.conversion.store import MUTABLE_MANIFEST, atomic_json
-from arkrogue.core.state_access import state_lease
+from arkrogue.core.state_access import process_running, state_lease
 
 
 VERSION_DIR_PATTERN = re.compile(
@@ -43,21 +41,6 @@ def distinct_targets(paths):
         for path in unique
         if not any(p.as_posix() in unique for p in PurePosixPath(path).parents)
     ]
-
-
-def process_running(pid):
-    api = c.WinDLL("kernel32", use_last_error=True)
-    api.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
-    api.OpenProcess.restype = w.HANDLE
-    api.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
-    api.CloseHandle.argtypes = [w.HANDLE]
-    handle = api.OpenProcess(0x100000, False, pid)
-    if not handle:
-        return c.get_last_error() != 87
-    try:
-        return api.WaitForSingleObject(handle, 0) != 0
-    finally:
-        api.CloseHandle(handle)
 
 
 def temporary_staging(state):
