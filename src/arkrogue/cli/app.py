@@ -140,6 +140,23 @@ def _parser():
     _validation_flags(start, battle=True)
     add_session_commands(commands)
     add_axis_commands(commands)
+    ui = commands.add_parser("ui", help="启动本地浏览器可视化配置与开战界面")
+    ui.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="监听地址（仅限本机回环，默认 127.0.0.1）",
+    )
+    ui.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="监听端口（默认 0，自动分配空闲端口）",
+    )
+    ui.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="启动服务但不自动打开系统浏览器",
+    )
     return parser
 
 
@@ -269,6 +286,15 @@ def main(argv=None):
                     state=paths.state, progress=progress
                 ),
                 publish=_publish,
+            )
+        if args.command == "ui":
+            from arkrogue.ui import run_ui_server
+
+            return run_ui_server(
+                state=paths.state,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_browser,
             )
         service = service_type(state=paths.state, progress=progress)
         if args.command == "setup":

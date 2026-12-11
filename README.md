@@ -41,6 +41,7 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 ## 接入自己的工具
 
+- [浏览器配置界面](docs/guide/web-ui.md)：运行 `./arkrogue.cmd ui` 或双击 `arkrogue-ui.cmd`，在本机浏览器中可视化手选关卡、干员、藏品与主题参数，并通过常驻 `serve` 会话开战与切关。
 - [接入本地 UI](docs/integration/automation.md#自己做上层-ui)：桌面程序或网页的同机后端可以用 CLI 查目录、校验配置、启动战斗和显示状态。
 - [安装 AI Skill](docs/integration/automation.md#安装-ai-skill)：让 AI 按实际目录填配置。例如：「用维什戴尔三技能打 `ro6_n_1_2`。只生成并校验配置，关键缺项先问我，不要开战。」
 - [实验性作战轴](docs/development/battle-axis.md)用于独立验证预编的部署序列。需要含此功能的源码构建；上面链接的 `v0.1.0-alpha.1` 早于该功能。

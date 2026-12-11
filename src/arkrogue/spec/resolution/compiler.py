@@ -48,8 +48,16 @@ def compile_configuration(
         allow_unknown_zone_visits=allow_unknown_zone_visits,
     )
     if issues:
+        issue_path = "/topic"
+        first = issues[0] if isinstance(issues[0], str) else ""
+        if "normal_zone_visits" in first:
+            issue_path = "/topic/exploration/normal_zone_visits"
+        elif "zone_into_visits" in first:
+            issue_path = "/topic/exploration/zone_into_visits"
+        elif "wind_direction" in first:
+            issue_path = "/topic/wind_direction"
         raise ConfigurationError(
-            "不能冻结战斗输入；" + "；".join(issues), issues=issues, path="/topic"
+            "不能冻结战斗输入；" + "；".join(issues), issues=issues, path=issue_path
         )
     snapshot = {
         "schema": FROZEN_SCHEMA,

@@ -21,9 +21,13 @@ from arkrogue.spec.topics.rogue_6.validation import (
     inventory_value_required,
 )
 from arkrogue.spec.stage_selection import resolve_stage_selection
-from .stages import final_stage_id
+from .stages import RELIC_STAGE_RULES, final_stage_id
 from .relic_rules import relic_rules as relic_rules
-from .summary import summarize as summarize, battle_squad_description
+from .summary import (
+    battle_squad_description,
+    relic_estimated_effect as relic_estimated_effect,
+    summarize as summarize,
+)
 
 from arkrogue.spec.diagnostics import issue, pointer
 
@@ -398,6 +402,34 @@ def _effect_warnings(spec, catalog, config, compiled):
     warnings = []
     topic = spec.get("topic", {})
     exploration = topic.get("exploration", {})
+    requested_stage = resolve_stage_selection(catalog.data, config["stage_selection"])[
+        "stage_id"
+    ]
+    actual_stage = compiled[0]["stage"]["id"]
+    if requested_stage != actual_stage:
+        relics_table = catalog_collection(catalog.data, "relics")
+        stages_table = catalog_collection(catalog.data, "stages")
+        actual_name = stages_table.get(actual_stage, {}).get("name", actual_stage)
+        for relic_id, base, target in RELIC_STAGE_RULES:
+            relic_name = relics_table.get(relic_id, {}).get("name", relic_id)
+            if requested_stage == target and actual_stage == base:
+                warnings.append(
+                    issue(
+                        "/stage",
+                        "cli.stage_variant_relic_missing",
+                        f"所选变体关卡需要携带「{relic_name}」，未携带时实际将进入基础关「{actual_name}」。",
+                    )
+                )
+                break
+            if requested_stage == base and actual_stage == target:
+                warnings.append(
+                    issue(
+                        "/stage",
+                        "cli.stage_variant_relic_active",
+                        f"已携带「{relic_name}」，实际将自动进入变体关「{actual_name}」。",
+                    )
+                )
+                break
     if not exploration.get("in_weather"):
         if "main_weather_id" in exploration:
             warnings.append(
@@ -572,16 +604,22 @@ _FIELDS = (
         "累计进入普通区域次数",
         "探索",
         None,
-        None,
+        "含本次进入，用于计算随经过普通区域递增的难度强化（黑潭不计）。",
     ),
     (
         "/topic/exploration/zone_into_visits",
         "获得藏品后进入区域次数",
         "探索",
         None,
-        None,
+        "仅携带“进入区域触发加成”类藏品（如襁褓巨龙）时需要填写。",
     ),
-    ("/topic/exploration/region_kind", "区域类型", "探索", None, None),
+    (
+        "/topic/exploration/region_kind",
+        "区域类型",
+        "探索",
+        None,
+        "普通区域或特殊/传送区域（如黑潭）；选择区域后自动对应。",
+    ),
     (
         "/topic/exploration/main_weather_id",
         "实托邦理念",
@@ -596,8 +634,20 @@ _FIELDS = (
         "exploration.sub_weathers",
         None,
     ),
-    ("/topic/exploration/in_weather", "天气覆盖", "天气", None, None),
-    ("/topic/exploration/is_weather_source", "位于天气源", "天气", None, None),
+    (
+        "/topic/exploration/in_weather",
+        "天气覆盖",
+        "天气",
+        None,
+        "当前节点处于实托邦覆盖范围内时开启。",
+    ),
+    (
+        "/topic/exploration/is_weather_source",
+        "位于天气源",
+        "天气",
+        None,
+        "当前节点为实托邦源点时开启（需同时勾选天气覆盖）。",
+    ),
     ("/topic/exploration/variations", "乌托邦", "探索", "exploration.variations", None),
     (
         "/topic/exploration/developments",

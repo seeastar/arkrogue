@@ -3,6 +3,7 @@
 ## 使用者
 
 - [快速上手](guide/getting-started.md)：准备本机环境，用同一常驻 Player 连打两场。
+- [浏览器配置界面](guide/web-ui.md)：用 `arkrogue ui` 或 `arkrogue-ui.cmd` 在本地浏览器手选配置并复用常驻窗口开战。
 - [客户端与材料兼容](guide/client-compatibility.md)：官服 / B 服路径探测、适配基线、热更后的材料复用。
 - [命令手册](guide/cli.md)包含参数、退出码和故障定位。
 - [战斗规格](guide/battle-spec.md)解释关卡、编队和入场字段。

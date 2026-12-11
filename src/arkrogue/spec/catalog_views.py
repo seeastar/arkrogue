@@ -63,7 +63,12 @@ def catalog_rows(kind, catalog, *, rules=None, squad_description=None):
     if kind == "relics":
         inputs = relic_inputs(catalog, rules=rules)
         return [
-            {"id": key, "name": row["name"], "inputs": inputs[key]}
+            {
+                "id": key,
+                "name": row["name"],
+                "description": plain(row.get("usage")),
+                "inputs": inputs[key],
+            }
             for key, row in data["relics"].items()
         ]
     if kind == "squads":

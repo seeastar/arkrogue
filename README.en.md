@@ -41,6 +41,7 @@ After looking up your choices, use `draft` to generate and validate a setup. Run
 
 ## Connect your own tools
 
+- [Browser Web UI](docs/guide/web-ui.md): run `./arkrogue.cmd ui` or `arkrogue-ui.cmd` to configure stages, operators, relics, and theme options visually in a local browser and launch battles through a resident `serve` session.
 - [Local UI integration](docs/integration/automation.md#自己做上层-ui): a desktop app or a local backend for a web UI can call the CLI to explore the catalog, validate a setup, start a battle, and display its state.
 - [Install the AI Skill](docs/integration/automation.md#安装-ai-skill) to draft a setup using your catalog. For example: “Prepare and validate `ro6_n_1_2` with Wiš’adel (维什戴尔) using skill 3. Ask about missing details that affect the battle. Do not start it.”
 - [Experimental battle timelines](docs/development/battle-axis.md) verify authored deployment sequences separately from a resident session. These require a source build that includes the feature; the linked `v0.1.0-alpha.1` package predates it.

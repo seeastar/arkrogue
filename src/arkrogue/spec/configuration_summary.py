@@ -73,8 +73,15 @@ def configuration_summary(configuration, catalog, *, compiled=None):
         rules=getattr(topic, "relic_rules", None),
         relic_ids=(row["id"] for row in rogue["relics"]),
     )
+    estimate_relic = getattr(topic, "relic_estimated_effect", None)
     for selected in rogue["relics"]:
         item = catalog_collection(catalog.data, "relics")[selected["id"]]
+        relic_meta = input_descriptions[selected["id"]]
+        estimated = (
+            estimate_relic(item, relic_meta, rogue)
+            if callable(estimate_relic)
+            else None
+        )
         sources.append(
             {
                 "category": "藏品",
@@ -84,11 +91,12 @@ def configuration_summary(configuration, catalog, *, compiled=None):
                 **(
                     {
                         "layer": selected["layer"],
-                        "counter_label": input_descriptions[selected["id"]]["counter"],
+                        "counter_label": relic_meta["counter"],
                     }
-                    if input_descriptions[selected["id"]].get("counter")
+                    if relic_meta.get("counter")
                     else {}
                 ),
+                **({"estimated_effect": estimated} if estimated else {}),
                 "targets": [],
             }
         )
