@@ -23,6 +23,11 @@ try {
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
         throw "Unity build failed (exit $($build.ExitCode))"
     }
+    Get-ChildItem -LiteralPath $output -Directory -Recurse | Where-Object {
+        $_.Name -like '*_BackUpThisFolder_ButDontShipItWithYourGame' -or
+        $_.Name -like '*_BurstDebugInformation_DoNotShip'
+    } | Sort-Object { $_.FullName.Length } -Descending | Remove-Item -Recurse -Force
+    Get-ChildItem -LiteralPath $output -File -Recurse -Filter '*.pdb' | Remove-Item -Force
     $files = @(Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName | ForEach-Object {
         [ordered]@{
             path = $_.FullName.Substring($output.TrimEnd('\', '/').Length + 1).Replace('\', '/')

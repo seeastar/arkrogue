@@ -37,6 +37,10 @@ try {
     try {
         $seen = @{}
         foreach ($row in $receipt.files) {
+            if ($row.path -match '(^|/)[^/]*(_BackUpThisFolder_ButDontShipItWithYourGame|_BurstDebugInformation_DoNotShip)(/|$)' -or
+                $row.path -like '*.pdb') {
+                throw "Forbidden debug or backup file in Built Player: $($row.path)"
+            }
             $file = (Resolve-Path -LiteralPath (Join-Path $source $row.path)).Path
             if (-not $file.StartsWith($source + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or $seen.ContainsKey($file) -or
                 (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $row.sha256) {

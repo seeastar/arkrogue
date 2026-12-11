@@ -26,7 +26,7 @@
   "unity_runtime_archive": {
     "tag": "unity-runtime-v1",
     "url": "https://github.com/seeastar/arkrogue/releases/download/unity-runtime-v1/arkrogue-unity-runtime-2021.3.39f1-windows-x86_64.zip",
-    "sha256": "137f79f7431133a983b55af1b29dffa9bf7b2468f8f300cd4b7ab7ce7681fec8",
+    "sha256": "1eacb6ab465f7dc0cc1ff72121dee33f1d7c3a9ab0643d08eddf020746e1add8",
     "files": {
       "UnityPlayer.dll": "39ed3fd4fd1a86c34bf964c64b41671af487ead7e0041107e52c9345bad9a432",
       "baselib.dll": "6cc91ce9edee0629d2d88646d3a2571e02e81e1d729119daa484717975ede48f"
