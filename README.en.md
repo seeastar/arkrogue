@@ -2,11 +2,19 @@
 
 ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. The supported theme is IS6. Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
 
-[中文](README.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
+[中文](README.md) · [Web UI](docs/guide/web-ui.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
+
+## Use the browser UI
+
+ArkRogue includes a zero-dependency local browser UI for visually selecting stages, operator stats, squads, relics, and theme options, with live validation, resident session controls, and standard JSON import/export.
+
+Install the Microsoft Visual C++ x64 runtime and let your local Arknights PC client finish its hot update. Extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2), run `./arkrogue.cmd setup` once, then double-click `arkrogue-ui.cmd` or run `./arkrogue.cmd ui` to open the interface in your browser. See [Browser Web UI](docs/guide/web-ui.md) for details.
+
+![ArkRogue Browser Web UI](docs/assets/web-ui.jpg)
 
 ## Start a resident session
 
-Install the Microsoft Visual C++ x64 runtime and let your local Arknights PC client finish its hot update. Extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2) and open PowerShell in that directory. Run these commands in order:
+If you prefer using the CLI directly, open PowerShell in the extracted package directory and run these commands in order:
 
 ~~~powershell
 ./arkrogue.cmd setup
@@ -41,12 +49,11 @@ After looking up your choices, use `draft` to generate and validate a setup. Run
 
 ## Connect your own tools
 
-- [Browser Web UI](docs/guide/web-ui.md): run `./arkrogue.cmd ui` or `arkrogue-ui.cmd` to configure stages, operators, relics, and theme options visually in a local browser and launch battles through a resident `serve` session.
 - [Local UI integration](docs/integration/automation.md#自己做上层-ui): a desktop app or a local backend for a web UI can call the CLI to explore the catalog, validate a setup, start a battle, and display its state.
 - [Install the AI Skill](docs/integration/automation.md#安装-ai-skill) to draft a setup using your catalog. For example: “Prepare and validate `ro6_n_1_2` with Wiš’adel (维什戴尔) using skill 3. Ask about missing details that affect the battle. Do not start it.”
 - [Experimental battle timelines](docs/development/battle-axis.md) verify authored deployment sequences separately from a resident session.
 
-The CLI is available as `arkrogue` or `arkr`. It also accepts a frozen `arkrogue-battle-input-v1` document. It reads the local client directory without modifying it, reads key preferences from the Windows registry, and writes copies, caches, and records only to its own state directory; it neither connects to the running official game nor affects official account progress. It does not simulate an entire IS run, support story stages or other game modes, or include a desktop management UI. [Player API](docs/integration/protocol-v1.md) · [Specification schema](schemas/cli/battle-spec.schema.json) · [Architecture](ARCHITECTURE.md)
+The CLI is available as `arkrogue` or `arkr`. It also accepts a frozen `arkrogue-battle-input-v1` document. It reads the local client directory without modifying it, reads key preferences from the Windows registry, and writes copies, caches, and records only to its own state directory; it neither connects to the running official game nor affects official account progress. It does not simulate an entire IS run, support story stages or other game modes, or ship a standalone desktop app (the built-in UI is served in a local browser). [Player API](docs/integration/protocol-v1.md) · [Specification schema](schemas/cli/battle-spec.schema.json) · [Architecture](ARCHITECTURE.md)
 
 ## Building from source
 

@@ -27,6 +27,7 @@ FORBIDDEN_DIRECTORIES = {
 }
 FORBIDDEN_FILES = {"agents.local.md", "claude.local.md"}
 CRLF_SUFFIXES = {".bat", ".cmd"}
+DOC_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 UTF8_BOM = b"\xef\xbb\xbf"
 UTF8_BOM_ALLOWED_FILES = {"src/arkrogue/player/native/licenses/minhook.txt"}
 FORBIDDEN_PATTERNS = {
@@ -254,6 +255,12 @@ def check_tree(root=ROOT):
         limit = 256 * 1024 if relative.suffix.lower() == ".json" else 512 * 1024
         if path.stat().st_size > limit:
             problems.append(f"文件超过 {limit // 1024} KiB：{name}")
+            continue
+        if (
+            len(relative.parts) >= 3
+            and relative.parts[:2] == ("docs", "assets")
+            and relative.suffix.lower() in DOC_IMAGE_SUFFIXES
+        ):
             continue
         raw = path.read_bytes()
         try:

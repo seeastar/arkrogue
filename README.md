@@ -2,11 +2,19 @@
 
 ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战略单场战斗，当前支持主题 6「沉沦者的黑流树海」。项目面向固定输入条件（编队、练度、藏品与初始状态），用于探究与验证单关的低配通关方案、打法复盘与操作边界。用 `serve` 打开一次战斗窗口，再用 `start` 逐场提交同一主题的关卡，可手动验证或只读观察。
 
-[English](README.en.md) · [两场快速上手](docs/guide/getting-started.md) · [客户端兼容性](docs/guide/client-compatibility.md) · [战斗配置](docs/guide/battle-spec.md) · [文档导航](docs/README.md)
+[English](README.en.md) · [浏览器界面](docs/guide/web-ui.md) · [两场快速上手](docs/guide/getting-started.md) · [客户端兼容性](docs/guide/client-compatibility.md) · [战斗配置](docs/guide/battle-spec.md) · [文档导航](docs/README.md)
+
+## 使用浏览器界面
+
+ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选关卡、干员练度、分队、藏品与主题参数，提供实时校验、常驻战斗窗口启停以及标准 JSON 配置的导入导出。
+
+准备已完成热更新的本机 PC 客户端和 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2) 后先执行一次 `./arkrogue.cmd setup`，再双击 `arkrogue-ui.cmd` 或运行 `./arkrogue.cmd ui` 即可在浏览器中打开。详细说明见 [浏览器配置界面](docs/guide/web-ui.md)。
+
+![ArkRogue 浏览器配置界面](docs/assets/web-ui.jpg)
 
 ## 开始一场常驻会话
 
-准备已完成热更新的本机 PC 客户端和 Microsoft Visual C++ x64 运行组件。解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2)，在包目录打开 PowerShell，逐步执行：
+如果偏好直接通过命令行操作，在便携包目录打开 PowerShell，逐步执行：
 
 ~~~powershell
 ./arkrogue.cmd setup
@@ -41,12 +49,11 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 ## 接入自己的工具
 
-- [浏览器配置界面](docs/guide/web-ui.md)：运行 `./arkrogue.cmd ui` 或双击 `arkrogue-ui.cmd`，在本机浏览器中可视化手选关卡、干员、藏品与主题参数，并通过常驻 `serve` 会话开战与切关。
 - [接入本地 UI](docs/integration/automation.md#自己做上层-ui)：桌面程序或网页的同机后端可以用 CLI 查目录、校验配置、启动战斗和显示状态。
 - [安装 AI Skill](docs/integration/automation.md#安装-ai-skill)：让 AI 按实际目录填配置。例如：「用维什戴尔三技能打 `ro6_n_1_2`。只生成并校验配置，关键缺项先问我，不要开战。」
 - [实验性作战轴](docs/development/battle-axis.md)用于独立验证预编的部署序列。
 
-命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。它对本机客户端目录只读不改写，仅读取注册表中的键位偏好，材料副本、缓存与记录均写入项目自己的数据目录；不连接运行中的官方游戏进程，也不产生官方账号进度。不包含完整肉鸽探索、主线或其他玩法，也不附带桌面管理界面。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
+命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。它对本机客户端目录只读不改写，仅读取注册表中的键位偏好，材料副本、缓存与记录均写入项目自己的数据目录；不连接运行中的官方游戏进程，也不产生官方账号进度。不包含完整肉鸽探索、主线或其他玩法；界面通过本机浏览器提供，不附带独立桌面客户端。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
 
 ## 从源码构建
 
