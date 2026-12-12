@@ -185,6 +185,29 @@ class UiController:
         response["rejected"] = rejected
         return response
 
+    def preview_operator_attributes(self, payload):
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise ValueError("请求体必须为 JSON 对象")
+        operators = payload.get("operators", [])
+        if not isinstance(operators, list):
+            raise ValueError("operators 必须为数组")
+        defaults = payload.get("defaults")
+        if defaults is not None and not isinstance(defaults, dict):
+            raise ValueError("defaults 必须为 JSON 对象")
+        topic_id = payload.get("topic_id")
+        if topic_id is not None and (
+            not isinstance(topic_id, str) or not topic_id.strip()
+        ):
+            raise ValueError("topic_id 必须为非空字符串")
+        with self._lock:
+            return self._service.preview_operator_attributes(
+                operators,
+                topic_id=topic_id.strip() if topic_id else None,
+                defaults=defaults,
+            )
+
     def serve(self, payload):
         if payload is None:
             payload = {}

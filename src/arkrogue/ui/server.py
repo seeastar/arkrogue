@@ -241,6 +241,9 @@ class _UiRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/validate":
                 self._send_json(200, controller.validate_spec(payload))
                 return
+            if path == "/api/operator-attributes":
+                self._send_json(200, controller.preview_operator_attributes(payload))
+                return
             if path == "/api/serve":
                 self._send_json(200, controller.serve(payload))
                 return

@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from arkrogue.app import ArkRogue, _preview_single_operator
 from arkrogue.cli.app import _parser
 from arkrogue.ui.server import TOKEN_PLACEHOLDER, create_ui_server
 
@@ -110,6 +112,29 @@ class _StubService:
     def validate(self, spec):
         self.calls.append(("validate", spec))
         return dict(self.validation_result)
+
+    def preview_operator_attributes(self, operators, *, topic_id=None, defaults=None):
+        self.calls.append(
+            ("preview_operator_attributes", operators, topic_id, defaults)
+        )
+        return {
+            "operators": [
+                {
+                    "id": op.get("id") if isinstance(op, dict) else op,
+                    "attributes": {
+                        "maxHp": 2543,
+                        "atk": 861,
+                        "def": 168,
+                        "magicResistance": 20.0,
+                        "cost": 14,
+                        "blockCnt": 1,
+                        "attackSpeed": 100.0,
+                        "respawnTime": 70,
+                    },
+                }
+                for op in operators
+            ]
+        }
 
     def start(self, spec=None, *, frozen=None, pid=None):
         self.calls.append(("start", frozen, pid))
@@ -293,6 +318,285 @@ class UiServerTests(unittest.TestCase):
         payload = json.loads(raw)
         self.assertFalse(payload["rejected"])
         self.assertEqual(payload["accepted"]["session"], 7)
+
+    def test_operator_attributes_route_validates_and_forwards(self):
+        status, _, _ = self._request(
+            "/api/operator-attributes",
+            method="POST",
+            body={"operators": []},
+        )
+        self.assertEqual(status, 403)
+
+        status, _, _ = self._request(
+            "/api/operator-attributes",
+            method="POST",
+            body={"operators": "bad"},
+            token=self.token,
+        )
+        self.assertEqual(status, 400)
+
+        status, _, _ = self._request(
+            "/api/operator-attributes",
+            method="POST",
+            body={"operators": [], "defaults": "bad"},
+            token=self.token,
+        )
+        self.assertEqual(status, 400)
+
+        status, _, raw = self._request(
+            "/api/operator-attributes",
+            method="POST",
+            body={
+                "topic_id": "rogue_6",
+                "defaults": {"elite": "max", "trust": 200},
+                "operators": [{"id": "char_test"}],
+            },
+            token=self.token,
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(raw)
+        self.assertEqual(payload["operators"][0]["id"], "char_test")
+        self.assertEqual(payload["operators"][0]["attributes"]["atk"], 861)
+        call = next(
+            c for c in self.service.calls if c[0] == "preview_operator_attributes"
+        )
+        self.assertEqual(call[2], "rogue_6")
+        self.assertEqual(call[3], {"elite": "max", "trust": 200})
+
+    def test_preview_single_operator_merges_defaults_overrides_and_issues(self):
+        class _Catalog:
+            sha256 = "stub-sha"
+            data = {
+                "operators": {
+                    "char_test": {
+                        "id": "char_test",
+                        "base_id": "char_test",
+                        "name": "测试干员",
+                        "description": "测试说明",
+                        "max_levels": {"0": 50, "1": 80, "2": 90},
+                        "max_potential": 6,
+                        "skills": [],
+                        "skill_limits": [],
+                        "module_ids": ["mod_test"],
+                        "talents": [],
+                        "template_ids": ["char_test"],
+                        "phases": [
+                            {
+                                "attributesKeyFrames": [
+                                    {
+                                        "level": 1,
+                                        "data": {
+                                            "maxHp": 800,
+                                            "atk": 300,
+                                            "def": 100,
+                                            "magicResistance": 10.0,
+                                            "cost": 12,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                    {
+                                        "level": 50,
+                                        "data": {
+                                            "maxHp": 1200,
+                                            "atk": 450,
+                                            "def": 130,
+                                            "magicResistance": 10.0,
+                                            "cost": 12,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                ]
+                            },
+                            {
+                                "attributesKeyFrames": [
+                                    {
+                                        "level": 1,
+                                        "data": {
+                                            "maxHp": 1200,
+                                            "atk": 450,
+                                            "def": 130,
+                                            "magicResistance": 15.0,
+                                            "cost": 14,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                    {
+                                        "level": 80,
+                                        "data": {
+                                            "maxHp": 1800,
+                                            "atk": 650,
+                                            "def": 150,
+                                            "magicResistance": 15.0,
+                                            "cost": 14,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                ]
+                            },
+                            {
+                                "attributesKeyFrames": [
+                                    {
+                                        "level": 1,
+                                        "data": {
+                                            "maxHp": 1800,
+                                            "atk": 650,
+                                            "def": 150,
+                                            "magicResistance": 20.0,
+                                            "cost": 14,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                    {
+                                        "level": 90,
+                                        "data": {
+                                            "maxHp": 2400,
+                                            "atk": 800,
+                                            "def": 160,
+                                            "magicResistance": 20.0,
+                                            "cost": 14,
+                                            "blockCnt": 1,
+                                            "attackSpeed": 100.0,
+                                            "respawnTime": 70,
+                                        },
+                                    },
+                                ]
+                            },
+                        ],
+                        "favorKeyFrames": [
+                            {
+                                "level": 0,
+                                "data": {
+                                    "maxHp": 0,
+                                    "atk": 0,
+                                    "def": 0,
+                                    "magicResistance": 0.0,
+                                    "cost": 0,
+                                    "blockCnt": 0,
+                                    "attackSpeed": 0.0,
+                                    "respawnTime": 0,
+                                },
+                            },
+                            {
+                                "level": 50,
+                                "data": {
+                                    "maxHp": 200,
+                                    "atk": 50,
+                                    "def": 10,
+                                    "magicResistance": 0.0,
+                                    "cost": 0,
+                                    "blockCnt": 0,
+                                    "attackSpeed": 0.0,
+                                    "respawnTime": 0,
+                                },
+                            },
+                        ],
+                        "potentialRanks": [
+                            {"buff": {"attributes": {"attributeModifiers": []}}},
+                            {
+                                "buff": {
+                                    "attributes": {
+                                        "attributeModifiers": [
+                                            {
+                                                "attributeType": 1,
+                                                "value": 25.0,
+                                                "formulaItem": 0,
+                                                "loadFromBlackboard": False,
+                                                "fetchBaseValueFromSourceEntity": False,
+                                            }
+                                        ]
+                                    }
+                                }
+                            },
+                        ],
+                    }
+                },
+                "templates": {},
+                "skills": {},
+                "modules": {
+                    "mod_test": {
+                        "id": "mod_test",
+                        "name": "测试模组",
+                        "selectable": True,
+                        "unlock_phase": 2,
+                        "unlock_level": 60,
+                        "max_level": 1,
+                        "raw": {"isSpecialEquip": False},
+                        "battle_data": {
+                            "phases": [
+                                {
+                                    "equipLevel": 1,
+                                    "attributeBlackboard": [
+                                        {"key": "atk", "value": 40},
+                                        {"key": "max_hp", "value": 100},
+                                    ],
+                                    "parts": [],
+                                }
+                            ]
+                        },
+                    }
+                },
+                "favor": {
+                    "by_percent": {
+                        "0": {"battle_phase": 0},
+                        "200": {"battle_phase": 50},
+                    }
+                },
+            }
+
+        catalog = _Catalog()
+        defaults = {
+            "elite": "max",
+            "level": "max",
+            "potential": 1,
+            "trust": 200,
+            "module": "max",
+        }
+        with patch("arkrogue.spec.descriptions._candidate_reason", return_value=None):
+            res_default = _preview_single_operator(
+                {"id": "char_test"}, defaults, catalog
+            )
+            self.assertEqual(res_default["attributes"]["maxHp"], 2700)
+            self.assertEqual(res_default["attributes"]["atk"], 890)
+
+            res_override = _preview_single_operator(
+                {
+                    "id": "char_test",
+                    "elite": 1,
+                    "level": 80,
+                    "trust": 0,
+                    "potential": 3,
+                },
+                defaults,
+                catalog,
+            )
+            self.assertEqual(res_override["attributes"]["maxHp"], 1800)
+            self.assertEqual(res_override["attributes"]["atk"], 675)
+            self.assertNotIn("issue", res_override["attributes"])
+
+            res_bad_lv = _preview_single_operator(
+                {"id": "char_test", "level": 999}, defaults, catalog
+            )
+            self.assertIn("issue", res_bad_lv["attributes"])
+
+            res_unknown = _preview_single_operator(
+                {"id": "char_missing"}, defaults, catalog
+            )
+            self.assertIn("issue", res_unknown["attributes"])
+
+        rogue = object.__new__(ArkRogue)
+        self.assertEqual(rogue.preview_operator_attributes([]), {"operators": []})
+        with self.assertRaises(ValueError):
+            rogue.preview_operator_attributes("bad")
 
     def test_cli_ui_parser(self):
         args = _parser().parse_args(["ui", "--port", "18765", "--no-browser"])

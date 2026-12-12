@@ -70,6 +70,12 @@ export const api = {
       body: { spec, strict },
     });
   },
+  previewOperatorAttributes({ topic_id, defaults, operators } = {}) {
+    return request("/api/operator-attributes", {
+      method: "POST",
+      body: { topic_id, defaults, operators },
+    });
+  },
   startServe(options = {}) {
     return request("/api/serve", {
       method: "POST",

@@ -44,19 +44,73 @@ function formatDefaultModule(val) {
   return val === "max" ? "自动最高常规模组" : "不装备";
 }
 
-function describeEffectiveOperator(op, defaults, activeMeta) {
+function getEffectiveElite(op, defaults, activeMeta) {
   const maxElite = resolveMaxElite(activeMeta?.max_levels);
-  const effElite =
-    op.elite === "" || op.elite == null
-      ? defaults.elite === "max"
-        ? maxElite
-        : Math.min(Number(defaults.elite), maxElite)
-      : op.elite === "max"
-        ? maxElite
-        : Number(op.elite);
+  if (op.elite === "" || op.elite == null) {
+    return defaults.elite === "max" || defaults.elite == null || defaults.elite === ""
+      ? maxElite
+      : Math.min(Number(defaults.elite), maxElite);
+  }
+  return op.elite === "max" ? maxElite : Number(op.elite);
+}
 
+function getSkillUnlockPhase(skill) {
+  return skill?.unlock_condition?.phase ?? 0;
+}
+
+function formatAttrValue(val) {
+  if (val == null) return "—";
+  return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(1)));
+}
+
+function renderAttributesBarContent(barEl, entry) {
+  clear(barEl);
+  barEl.className = "op-attributes-bar";
+  const attr = entry?.attributes;
+  if (!attr) {
+    barEl.classList.add("is-muted");
+    barEl.textContent = "基础面板计算中…";
+    return;
+  }
+  const hasNumbers = attr.maxHp != null;
+  if (!hasNumbers && attr.issue) {
+    barEl.classList.add("is-issue");
+    barEl.textContent = `面板暂不可用：${attr.issue}`;
+    return;
+  }
+  if (hasNumbers) {
+    const items = [
+      `生命 ${formatAttrValue(attr.maxHp)}`,
+      `攻击 ${formatAttrValue(attr.atk)}`,
+      `防御 ${formatAttrValue(attr.def)}`,
+      `法抗 ${formatAttrValue(attr.magicResistance)}`,
+      `费用 ${formatAttrValue(attr.cost)}`,
+      `阻挡 ${formatAttrValue(attr.blockCnt)}`,
+      `再部署 ${formatAttrValue(attr.respawnTime)}s`,
+      `攻速 ${formatAttrValue(attr.attackSpeed)}`,
+    ];
+    barEl.append(
+      el("span", {
+        className: "op-attributes-values",
+        text: items.join(" · "),
+      })
+    );
+    if (attr.issue) {
+      barEl.append(
+        el("span", {
+          className: "op-attributes-note",
+          text: attr.issue,
+        })
+      );
+    }
+  }
+}
+
+function describeEffectiveOperator(op, defaults, activeMeta) {
+  const effElite = getEffectiveElite(op, defaults, activeMeta);
   const maxLv = resolveMaxLevelForElite(activeMeta?.max_levels, effElite) ?? 90;
   const rawLv = op.level === "" || op.level == null ? defaults.level : op.level;
+  const effNumLv = rawLv === "max" || rawLv == null || rawLv === "" ? maxLv : Number(rawLv);
   const effLv = rawLv === "max" || rawLv == null || rawLv === "" ? `${maxLv}级(满)` : `${rawLv}级`;
 
   const skills = activeMeta?.skills || [];
@@ -70,16 +124,36 @@ function describeEffectiveOperator(op, defaults, activeMeta) {
     op.mastery === "" || op.mastery == null ? defaults.mastery ?? 0 : op.mastery;
   const effPot =
     op.potential === "" || op.potential == null ? defaults.potential ?? 1 : op.potential;
+  const effTrust =
+    op.trust === "" || op.trust == null ? defaults.trust ?? 200 : op.trust;
 
-  let modText = formatDefaultModule(defaults.module);
+  const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false);
+  const resolveAutoModuleText = () => {
+    const unlocked = modules.some(
+      (m) =>
+        effElite > (m.unlock_phase ?? 0) ||
+        (effElite === (m.unlock_phase ?? 0) && effNumLv >= (m.unlock_level ?? 1))
+    );
+    if (unlocked) return "自动最高常规模组";
+    if (modules.length === 0) return "无可用模组";
+    if (effElite < 2) return `无可用模组（精${effElite}未解锁）`;
+    return "无可用模组（等级未解锁）";
+  };
+
+  let modText =
+    op.moduleMode === "default"
+      ? defaults.module === "max"
+        ? resolveAutoModuleText()
+        : "不装备"
+      : formatDefaultModule(defaults.module);
   if (op.moduleMode === "none") modText = "无模组";
-  else if (op.moduleMode === "max") modText = "自动最高常规模组";
+  else if (op.moduleMode === "max") modText = resolveAutoModuleText();
   else if (op.moduleMode === "custom" && op.moduleId) {
     const m = (activeMeta?.modules || []).find((row) => row.id === op.moduleId);
     modText = `${m ? m.name : op.moduleId} ${op.moduleLevel || 1}级`;
   }
 
-  return `当前生效：精${effElite} ${effLv} · ${skillText}（${effSkillLv}级/专${effMastery}） · 潜能${effPot} · ${modText}`;
+  return `当前生效：精${effElite} ${effLv} · ${skillText}（${effSkillLv}级/专${effMastery}） · 潜能${effPot} · 信赖${effTrust}% · ${modText}`;
 }
 
 function renderOperatorPickList(ui, ctx) {
@@ -117,7 +191,7 @@ function renderOperatorPickList(ui, ctx) {
 }
 
 function renderDefaultsAndSelected(ui, ctx) {
-  const { operatorsCatalog, form, onFormChange } = ctx;
+  const { operatorsCatalog, form, operatorAttributes, onFormChange } = ctx;
   const defaults = form.defaults;
   const defaultLevelIsMax = defaults.level === "max" || defaults.level === "" || defaults.level == null;
 
@@ -294,7 +368,15 @@ function renderDefaultsAndSelected(ui, ctx) {
     const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false);
     const templates = baseMeta?.templates || [];
     const maxElite = resolveMaxElite(activeMeta?.max_levels);
+    const effElite = getEffectiveElite(op, defaults, activeMeta);
     const opLevelIsMax = op.level === "max";
+
+    const attrBar = el("div", {
+      className: "op-attributes-bar",
+      dataset: { opAttrIndex: String(index) },
+      title: "含精英化、等级、信赖度、潜能与模组属性；不含分队、藏品等局内加成",
+    });
+    renderAttributesBarContent(attrBar, operatorAttributes?.[index]);
 
     const card = el(
       "div",
@@ -334,6 +416,9 @@ function renderDefaultsAndSelected(ui, ctx) {
             text: "移除",
             onClick: () => {
               form.operators.splice(index, 1);
+              if (Array.isArray(operatorAttributes)) {
+                operatorAttributes.splice(index, 1);
+              }
               onFormChange();
             },
           })
@@ -342,7 +427,8 @@ function renderDefaultsAndSelected(ui, ctx) {
       el("div", {
         className: "op-effective-summary",
         text: describeEffectiveOperator(op, defaults, activeMeta),
-      })
+      }),
+      attrBar
     );
 
     const grid = el("div", { className: "form-grid" });
@@ -393,13 +479,17 @@ function renderDefaultsAndSelected(ui, ctx) {
                 onFormChange();
               },
             },
-            skills.map((s) =>
-              el("option", {
+            skills.map((s) => {
+              const unlockPhase = getSkillUnlockPhase(s);
+              return el("option", {
                 value: s.index,
                 selected: Number(op.skill || skills[0].index) === s.index,
-                text: `${s.index}技能 · ${s.name}`,
-              })
-            )
+                text:
+                  unlockPhase > effElite
+                    ? `${s.index}技能 · ${s.name}（需精${unlockPhase}）`
+                    : `${s.index}技能 · ${s.name}`,
+              });
+            })
           )
         )
       );
@@ -420,6 +510,25 @@ function renderDefaultsAndSelected(ui, ctx) {
                   : e.target.value === "max"
                     ? "max"
                     : Number(e.target.value);
+              const nextElite = getEffectiveElite(op, defaults, activeMeta);
+              if (skills.length > 0) {
+                const currentSkillIdx = Number(op.skill || skills[0].index);
+                const currentSkill = skills.find((s) => s.index === currentSkillIdx);
+                if (currentSkill && getSkillUnlockPhase(currentSkill) > nextElite) {
+                  const unlocked = skills.filter((s) => getSkillUnlockPhase(s) <= nextElite);
+                  if (unlocked.length > 0) {
+                    op.skill = unlocked[unlocked.length - 1].index;
+                  }
+                }
+              }
+              if (
+                nextElite < 2 &&
+                op.mastery !== "" &&
+                op.mastery != null &&
+                Number(op.mastery) > 0
+              ) {
+                op.mastery = 0;
+              }
               onFormChange();
             },
           },
@@ -476,6 +585,22 @@ function renderDefaultsAndSelected(ui, ctx) {
       ),
       el(
         "label",
+        { className: "field", dataset: { specPath: `/operators/${index}/skill_level` } },
+        el("span", { text: "技能等级" }),
+        el("input", {
+          type: "number",
+          min: 1,
+          max: 7,
+          placeholder: `默认（${defaults.skill_level ?? 7}级）`,
+          value: op.skill_level ?? "",
+          onChange: (e) => {
+            op.skill_level = e.target.value === "" ? "" : Number(e.target.value);
+            onFormChange();
+          },
+        })
+      ),
+      el(
+        "label",
         { className: "field", dataset: { specPath: `/operators/${index}/mastery` } },
         el("span", { text: "专精等级" }),
         el("input", {
@@ -502,6 +627,22 @@ function renderDefaultsAndSelected(ui, ctx) {
           value: op.potential ?? "",
           onChange: (e) => {
             op.potential = e.target.value === "" ? "" : Number(e.target.value);
+            onFormChange();
+          },
+        })
+      ),
+      el(
+        "label",
+        { className: "field", dataset: { specPath: `/operators/${index}/trust` } },
+        el("span", { text: "信赖度" }),
+        el("input", {
+          type: "number",
+          min: 0,
+          max: 200,
+          placeholder: `默认（${defaults.trust ?? 200}%）`,
+          value: op.trust ?? "",
+          onChange: (e) => {
+            op.trust = e.target.value === "" ? "" : Number(e.target.value);
             onFormChange();
           },
         })
@@ -621,4 +762,14 @@ export function renderSquadBuilder(container, ctx) {
   }
   renderDefaultsAndSelected(ui, ctx);
   renderOperatorPickList(ui, ctx);
+}
+
+export function updateOperatorAttributesView(container, operatorAttributes) {
+  const ui = container?._squadUi;
+  if (!ui) return;
+  const bars = ui.selectedList.querySelectorAll("[data-op-attr-index]");
+  for (const bar of bars) {
+    const idx = Number(bar.dataset.opAttrIndex);
+    renderAttributesBarContent(bar, operatorAttributes?.[idx]);
+  }
 }

@@ -4,6 +4,13 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 [English](README.en.md) · [浏览器界面](docs/guide/web-ui.md) · [两场快速上手](docs/guide/getting-started.md) · [客户端兼容性](docs/guide/client-compatibility.md) · [战斗配置](docs/guide/battle-spec.md) · [文档导航](docs/README.md)
 
+> [!NOTE]
+> **运行边界与安全说明**
+> - **只读客户端**：仅以只读方式读取本机《明日方舟》PC 客户端文件与注册表键位偏好，绝不修改官方客户端目录。
+> - **不碰官方进程与内存**：在独立 Player 进程中离线运行单场战斗，不注入、不附加、不读写任何运行中的官方游戏进程或内存。
+> - **不碰账号与网络进度**：无需登录游戏账号，不连接官方游戏服务器，也不会读写或影响任何官方账号进度。
+> - **数据隔离**：提取的材料副本、缓存与战斗记录均写入本项目独立的数据目录。
+
 ## 使用浏览器界面
 
 ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选关卡、干员练度、分队、藏品与主题参数，提供实时校验、常驻战斗窗口启停以及标准 JSON 配置的导入导出。
@@ -53,7 +60,7 @@ ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选�
 - [安装 AI Skill](docs/integration/automation.md#安装-ai-skill)：让 AI 按实际目录填配置。例如：「用维什戴尔三技能打 `ro6_n_1_2`。只生成并校验配置，关键缺项先问我，不要开战。」
 - [实验性作战轴](docs/development/battle-axis.md)用于独立验证预编的部署序列。
 
-命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。它对本机客户端目录只读不改写，仅读取注册表中的键位偏好，材料副本、缓存与记录均写入项目自己的数据目录；不连接运行中的官方游戏进程，也不产生官方账号进度。不包含完整肉鸽探索、主线或其他玩法；界面通过本机浏览器提供，不附带独立桌面客户端。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
+命令名为 `arkrogue`，简写为 `arkr`。CLI 也接受冻结的单场输入 `arkrogue-battle-input-v1`。项目仅覆盖集成战略单场战斗，不包含完整肉鸽探索、主线或其他玩法；界面通过本机浏览器提供，不附带独立桌面客户端。[Player 接口](docs/integration/protocol-v1.md) · [规格定义](schemas/cli/battle-spec.schema.json) · [架构](ARCHITECTURE.md)
 
 ## 从源码构建
 

@@ -319,6 +319,24 @@ class ArkRogue:
             rows = _filter_rows(rows, query, limit)
         return rows if isinstance(data, IndexedCatalogView) else copy.deepcopy(rows)
 
+    def preview_operator_attributes(self, operators, *, topic_id=None, defaults=None):
+        """Return display attributes for each operator independently of stage validation."""
+        if not isinstance(operators, list):
+            raise ValueError("operators 必须为列表")
+        if defaults is not None and not isinstance(defaults, dict):
+            raise ValueError("defaults 必须为对象")
+        if not operators:
+            return {"operators": []}
+        version = self._version()
+        topic = self._topic(topic_id, version=version)
+        catalog = self._catalogs.catalog(version, topic_id=topic.ID, read_only=True)
+        return {
+            "operators": [
+                _preview_single_operator(row, defaults or {}, catalog)
+                for row in operators
+            ]
+        }
+
     def draft_spec(
         self,
         topic_id=None,
@@ -773,6 +791,124 @@ def _check_frozen_schema(value):
             code="cli.frozen_schema",
             path="/schema",
         )
+
+
+def _preview_single_operator(row, defaults, catalog):
+    from arkrogue.spec.battle_configuration import (
+        ConfigurationError,
+        catalog_collection,
+    )
+    from arkrogue.spec.compiler import _unlocked, resolve_name
+    from arkrogue.spec.descriptions import operator_details
+    from arkrogue.spec.operator_profiles import default_operator, entry_for
+
+    if isinstance(row, str):
+        row = {"id": row}
+    if not isinstance(row, dict):
+        return {"id": None, "attributes": {"issue": "干员配置必须为对象"}}
+    raw_id = row.get("id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return {"id": raw_id, "attributes": {"issue": "请先选择干员"}}
+    try:
+        key = resolve_name(
+            raw_id, catalog_collection(catalog.data, "operators"), "/operators/id"
+        )
+        template = row.get("template") if "template" in row else row.get("template_id")
+        if template == "":
+            template = None
+        entry = entry_for(catalog, key, template)
+        base = default_operator(catalog, key, template)
+
+        raw_phase = (
+            row["elite"]
+            if row.get("elite") is not None
+            else defaults.get("elite", "max")
+        )
+        if raw_phase == "max":
+            phase = base["phase"]
+        elif type(raw_phase) is int:
+            phase = raw_phase
+        else:
+            raise ValueError("精英化参数无效")
+        if str(phase) not in entry["max_levels"]:
+            raise ValueError("该干员没有所选精英化阶段")
+
+        raw_level = (
+            row["level"]
+            if row.get("level") is not None
+            else defaults.get("level", "max")
+        )
+        if raw_level == "max":
+            level = entry["max_levels"][str(phase)]
+        elif type(raw_level) is int:
+            level = raw_level
+        else:
+            raise ValueError("等级参数无效")
+
+        potential = (
+            row["potential"]
+            if row.get("potential") is not None
+            else defaults.get("potential", base["potential"])
+        )
+        if type(potential) is not int:
+            raise ValueError("潜能参数无效")
+
+        trust = (
+            row["trust"]
+            if row.get("trust") is not None
+            else defaults.get("trust", base["trust"])
+        )
+        if type(trust) is not int:
+            raise ValueError("信赖度参数无效")
+
+        raw_module = row["module"] if "module" in row else defaults.get("module")
+        if raw_module in (None, 0):
+            module = None
+        elif raw_module == "max":
+            modules_map = catalog_collection(catalog.data, "modules")
+            module = None
+            for module_id in entry["module_ids"]:
+                choice = modules_map[module_id]
+                if (
+                    choice["selectable"]
+                    and not choice["raw"]["isSpecialEquip"]
+                    and _unlocked(
+                        {
+                            "phase": choice["unlock_phase"],
+                            "level": choice["unlock_level"],
+                        },
+                        {"phase": phase, "level": level},
+                    )
+                ):
+                    module = {"id": module_id, "level": choice["max_level"]}
+                    break
+        elif (
+            isinstance(raw_module, dict)
+            and "id" in raw_module
+            and "level" in raw_module
+        ):
+            module = {"id": raw_module["id"], "level": raw_module["level"]}
+        else:
+            raise ValueError("模组参数无效")
+
+        operator = {
+            "id": key,
+            "template_id": template,
+            "phase": phase,
+            "level": level,
+            "potential": potential,
+            "trust": trust,
+            "skill_index": 1 if entry.get("skills") else None,
+            "skill_level": 1,
+            "mastery": 0,
+            "module": module,
+        }
+        return {
+            "id": raw_id,
+            "attributes": operator_details(operator, catalog)["attributes"],
+        }
+    except (ConfigurationError, ValueError) as error:
+        return {"id": raw_id, "attributes": {"issue": str(error)}}
 
 
 def prepare_battle_input(

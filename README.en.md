@@ -4,6 +4,13 @@ ArkRogue runs single Arknights Integrated Strategies battles in a standalone Pla
 
 [中文](README.md) · [Web UI](docs/guide/web-ui.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
 
+> [!NOTE]
+> **Isolation and Safety Boundaries**
+> - **Read-only client access**: Reads local Arknights PC client files and Windows registry key preferences strictly read-only, without modifying the official client directory.
+> - **No official process or memory access**: Runs single battles offline in a standalone Player process; never injects into, attaches to, or reads/writes any running official game process or memory.
+> - **No account or server interaction**: Requires no game login, never connects to official game servers, and never reads, writes, or affects official account progress.
+> - **Data isolation**: Extracted material copies, caches, and battle records are written solely to this project's separate state directory.
+
 ## Use the browser UI
 
 ArkRogue includes a zero-dependency local browser UI for visually selecting stages, operator stats, squads, relics, and theme options, with live validation, resident session controls, and standard JSON import/export.
@@ -53,7 +60,7 @@ After looking up your choices, use `draft` to generate and validate a setup. Run
 - [Install the AI Skill](docs/integration/automation.md#安装-ai-skill) to draft a setup using your catalog. For example: “Prepare and validate `ro6_n_1_2` with Wiš’adel (维什戴尔) using skill 3. Ask about missing details that affect the battle. Do not start it.”
 - [Experimental battle timelines](docs/development/battle-axis.md) verify authored deployment sequences separately from a resident session.
 
-The CLI is available as `arkrogue` or `arkr`. It also accepts a frozen `arkrogue-battle-input-v1` document. It reads the local client directory without modifying it, reads key preferences from the Windows registry, and writes copies, caches, and records only to its own state directory; it neither connects to the running official game nor affects official account progress. It does not simulate an entire IS run, support story stages or other game modes, or ship a standalone desktop app (the built-in UI is served in a local browser). [Player API](docs/integration/protocol-v1.md) · [Specification schema](schemas/cli/battle-spec.schema.json) · [Architecture](ARCHITECTURE.md)
+The CLI is available as `arkrogue` or `arkr`. It also accepts a frozen `arkrogue-battle-input-v1` document. It does not simulate an entire IS run, support story stages or other game modes, or ship a standalone desktop app (the built-in UI is served in a local browser). [Player API](docs/integration/protocol-v1.md) · [Specification schema](schemas/cli/battle-spec.schema.json) · [Architecture](ARCHITECTURE.md)
 
 ## Building from source
 
