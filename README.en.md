@@ -15,7 +15,7 @@ ArkRogue runs single Arknights Integrated Strategies battles in a standalone Pla
 
 ArkRogue includes a zero-dependency local browser UI for visually selecting stages, operator stats, squads, relics, and theme options, with live validation, resident session controls, and standard JSON import/export.
 
-Install the Microsoft Visual C++ x64 runtime and let your local Arknights PC client finish its hot update. Extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2), run `./arkrogue.cmd setup` once, then double-click `arkrogue-ui.cmd` or run `./arkrogue.cmd ui` to open the interface in your browser. See [Browser Web UI](docs/guide/web-ui.md) for details.
+Install the Microsoft Visual C++ x64 runtime and let your local Arknights PC client finish its hot update. Extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.3), run `./arkrogue.cmd setup` once, then double-click `arkrogue-ui.cmd` or run `./arkrogue.cmd ui` to open the interface in your browser. See [Browser Web UI](docs/guide/web-ui.md) for details.
 
 ![ArkRogue Browser Web UI](docs/assets/web-ui.jpg)
 

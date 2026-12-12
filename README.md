@@ -15,7 +15,7 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选关卡、干员练度、分队、藏品与主题参数，提供实时校验、常驻战斗窗口启停以及标准 JSON 配置的导入导出。
 
-准备已完成热更新的本机 PC 客户端和 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.2) 后先执行一次 `./arkrogue.cmd setup`，再双击 `arkrogue-ui.cmd` 或运行 `./arkrogue.cmd ui` 即可在浏览器中打开。详细说明见 [浏览器配置界面](docs/guide/web-ui.md)。
+准备已完成热更新的本机 PC 客户端和 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.3) 后先执行一次 `./arkrogue.cmd setup`，再双击 `arkrogue-ui.cmd` 或运行 `./arkrogue.cmd ui` 即可在浏览器中打开。详细说明见 [浏览器配置界面](docs/guide/web-ui.md)。
 
 ![ArkRogue 浏览器配置界面](docs/assets/web-ui.jpg)
 
