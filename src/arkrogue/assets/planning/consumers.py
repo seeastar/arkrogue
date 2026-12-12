@@ -4,12 +4,74 @@ ACTION_PREFIX = "Torappu.Battle.Action.Nodes+"
 SPLIT_DAMAGE = ACTION_PREFIX + "SplitDamageByMultiAttack"
 EMIT_PROJECTILE_FROM_PROJECTILE = ACTION_PREFIX + "EmitProjectileFromProjectile"
 CREATE_BUFF_WITH_OVERRIDE_EFFECT = ACTION_PREFIX + "CreateBuffWithOverrideEffect"
+
+FIXED_COMPONENT_RESOURCES: dict[str, tuple[tuple[str, str], ...]] = {
+    # OnSkillStart calls GetEnvSystemManagerByKey with creation enabled.
+    "Torappu.Battle.OxiFireRainSlotBehaviour": (
+        ("environment", "env_051_oxi_fire_rain_slot"),
+    ),
+    # GatherHudPluginTypes appends the shared trap cost HUD plugin.
+    "Torappu.Battle.CastSkillWithCost": (
+        (
+            "asset",
+            "arts/ui/[uc]battlecommon/ui_battle_plugin/hudplugins/trap_panel_cost",
+        ),
+    ),
+    "Torappu.Battle.CastSkillForTrapGarage": (
+        (
+            "asset",
+            "arts/ui/[uc]battlecommon/ui_battle_plugin/hudplugins/trap_panel_cost",
+        ),
+    ),
+}
+FIXED_ACTION_RESOURCES: dict[str, tuple[tuple[str, str], ...]] = {}
+FEVER_ENVIRONMENT_KEY = "env_033_fever"
+ENVIRONMENT_COMPONENT_FIELDS = {
+    # DoAttach reads the serialized key before calling GetEnvSystemByKey.
+    "Torappu.Battle.Abilities.WangVisualStoneCtrlAbility": (
+        "_envSystemId",
+        "env_043_stone_trigger",
+    ),
+    # The manager accessors use the key stored on each component.
+    "Torappu.Battle.FeverCommonBehaviour": ("_feverKey", FEVER_ENVIRONMENT_KEY),
+    "Torappu.Battle.FeverValidator": ("_feverKey", FEVER_ENVIRONMENT_KEY),
+}
+ENVIRONMENT_COMPONENT_FIELD_NAMES = frozenset(
+    field for field, _ in ENVIRONMENT_COMPONENT_FIELDS.values()
+)
+# These actions pass their _feverKey field to GetEnvSystemManagerByKey.
+ENVIRONMENT_ACTIONS = frozenset(
+    ACTION_PREFIX + name
+    for name in (
+        "AddFeverBySourceIfNotFull",
+        "TryActiveFeverIfFull",
+        "IsInFever",
+        "IsFeverFull",
+        "CalculateFeverSpShowBuffRemainingProgress",
+        "EnsureFeverSystem",
+    )
+)
+
 BLACKBOARD_RESOURCE_ACTIONS = {
     ACTION_PREFIX + "CreateEffect",
     ACTION_PREFIX + "EmitProjectile",
     EMIT_PROJECTILE_FROM_PROJECTILE,
     ACTION_PREFIX + "BlockDamage",
 }
+CONSUMED_ACTION_TYPES = frozenset(
+    {
+        *FIXED_ACTION_RESOURCES,
+        *ENVIRONMENT_ACTIONS,
+        SPLIT_DAMAGE,
+        CREATE_BUFF_WITH_OVERRIDE_EFFECT,
+        ACTION_PREFIX + "TrapGarageSummonEnemy",
+        ACTION_PREFIX + "SpawnTokenOnRangeTileWithCondition",
+        ACTION_PREFIX + "SpawnTokenOnTargetTile",
+        ACTION_PREFIX + "SpawnTokenOnTargetTileWithCondition",
+        ACTION_PREFIX + "AddOrRemoveRuntimeUIPlugin",
+        ACTION_PREFIX + "TriggerEnvSystem",
+    }
+)
 CARD_EFFECT_PLUGIN_COMPONENTS = {
     "Torappu.Battle.PeriodModifySharedDataBbTalent",
     "Torappu.Battle.Abilities.Angel2CharacterMenuRelativeAbility",
@@ -100,6 +162,17 @@ def action_resources(node, blackboard=None) -> list[tuple[str, object]]:
     if not isinstance(name, str):
         return []
     name = name.split(",", 1)[0]
+    return [
+        *FIXED_ACTION_RESOURCES.get(name, ()),
+        *_action_field_resources(name, node, blackboard),
+    ]
+
+
+def _action_field_resources(name, node, blackboard=None) -> list[tuple[str, object]]:
+    if name in ENVIRONMENT_ACTIONS:
+        return _named_resource(
+            "environment", node.get("_feverKey", FEVER_ENVIRONMENT_KEY)
+        )
     if name == SPLIT_DAMAGE:
         damage = node.get("_damageConfig")
         if not isinstance(damage, dict):
@@ -195,6 +268,10 @@ def action_resources(node, blackboard=None) -> list[tuple[str, object]]:
                 ("issue", "SpawnTokenOnTargetTile的卡牌、黑板或直接编号来源尚未映射")
             ]
         return _token_instance(node.get("_tokenToSpawn"), "SpawnTokenOnTargetTile")
+    if name == ACTION_PREFIX + "TriggerEnvSystem":
+        if node.get("_tryRuntimeLoad") in (True, 1):
+            return _named_resource("environment", node.get("_envKey"))
+        return []
     return []
 
 
@@ -212,7 +289,17 @@ def _effect_options_resources(data, fields):
 
 
 def component_resources(class_name, data) -> list[tuple[str, object]]:
-    """Read only fields consumed by the exact resolved MonoScript class."""
+    """Read resources consumed by the exact resolved MonoScript class."""
+    return [
+        *FIXED_COMPONENT_RESOURCES.get(class_name, ()),
+        *_component_field_resources(class_name, data),
+    ]
+
+
+def _component_field_resources(class_name, data):
+    if class_name in ENVIRONMENT_COMPONENT_FIELDS:
+        field, default = ENVIRONMENT_COMPONENT_FIELDS[class_name]
+        return _named_resource("environment", data.get(field, default))
     array_fields = PROJECTILE_ARRAY_FIELDS.get(class_name, ())
     scalar_fields = PROJECTILE_SCALAR_FIELDS.get(class_name, ())
     if array_fields or scalar_fields:
@@ -274,6 +361,19 @@ def component_resources(class_name, data) -> list[tuple[str, object]]:
         # GatherEffects68537 consumes declared candidates; effectBBKey is a key.
         result = _named_resource("effect", settings.get("effectKey"))
         for key in settings.get("extraLoadKeys") or []:
+            result.extend(_named_resource("effect", key))
+        return result
+    if class_name == "Torappu.Battle.Act44SideBattleManager":
+        # _CreateDeployCardBuff binds _cardBuffEffectPluginKey; _ControlScreenEffect loads _screenEffectKey.
+        return _named_resource(
+            "card_effect_plugin", data.get("_cardBuffEffectPluginKey")
+        ) + _named_resource("effect", data.get("_screenEffectKey"))
+    if class_name == "Torappu.Battle.Act46SideBattleManager":
+        # GatherEffects and _PlayAvalancheFx load _avalancheFxKeys, edge line, and SP effects.
+        result = _named_resource(
+            "effect", data.get("_edgeLineRendererEffectKey")
+        ) + _named_resource("effect", data.get("_addSpEffectKey"))
+        for key in data.get("_avalancheFxKeys") or []:
             result.extend(_named_resource("effect", key))
         return result
     return []

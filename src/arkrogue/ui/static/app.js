@@ -1,5 +1,11 @@
 import { api } from "./api.js";
-import { buildSpec, createEmptyState, loadSpecIntoState } from "./state.js";
+import {
+  buildSpec,
+  createEmptyState,
+  generateRandomSeed,
+  isValidSeedValue,
+  loadSpecIntoState,
+} from "./state.js";
 import { renderSessionBar } from "./components/session-bar.js";
 import { renderStagePicker, renderTopicSwitcher } from "./components/stage-picker.js";
 import { renderSquadBuilder } from "./components/squad-builder.js";
@@ -393,6 +399,7 @@ function renderAdvancedRegion() {
     },
     onFormChange: () => {
       renderAdvancedRegion();
+      renderValidationRegion();
       scheduleValidate(false);
     },
   });
@@ -411,6 +418,28 @@ function renderAll() {
   renderValidationRegion();
 }
 
+function getClientValidationErrors(form) {
+  const errors = [];
+  if (form.manualSeed && !isValidSeedValue(form.seed)) {
+    errors.push({
+      path: "/seed",
+      message: "已勾选「手动选择种子」，请填写 0 ~ 2147483646 之间的整数种子。",
+    });
+  }
+  return errors;
+}
+
+function applyClientValidation(validation, form) {
+  const clientErrors = getClientValidationErrors(form);
+  if (clientErrors.length === 0) return validation;
+  return {
+    ...validation,
+    valid: false,
+    rejected: true,
+    errors: [...(validation?.errors || []), ...clientErrors],
+  };
+}
+
 function scheduleValidate(immediate = false) {
   clearTimeout(validateTimer);
   if (!appState.form.stageId || appState.form.operators.length === 0) {
@@ -424,9 +453,10 @@ function scheduleValidate(immediate = false) {
     renderValidationRegion();
     try {
       const spec = buildSpec(appState.form);
-      appState.validation = await api.validateSpec(spec, {
+      const result = await api.validateSpec(spec, {
         strict: appState.strictMode,
       });
+      appState.validation = applyClientValidation(result, appState.form);
     } catch (error) {
       appState.validation = {
         valid: false,
@@ -649,25 +679,43 @@ async function handleServeSubmit() {
 
 async function handleStartBattle() {
   if (!appState.activePid) return;
+  const clientErrors = getClientValidationErrors(appState.form);
+  if (clientErrors.length > 0) {
+    appState.validation = applyClientValidation(
+      appState.validation || { valid: true, rejected: false, errors: [], warnings: [], hints: [] },
+      appState.form
+    );
+    setBanner(clientErrors[0].message, "error");
+    renderValidationRegion();
+    return;
+  }
   appState.startingBattle = true;
   setBanner("正在校验并向常驻窗口提交本场战斗…", "warn");
   renderValidationRegion();
   try {
     const spec = buildSpec(appState.form);
+    const isManualSeed = Boolean(appState.form.manualSeed);
+    if (!isManualSeed) {
+      spec.seed = generateRandomSeed();
+    }
+    const seedLabel = isManualSeed ? `固定种子 ${spec.seed}` : `随机种子 ${spec.seed}`;
     const res = await api.startBattle({
       spec,
       pid: appState.activePid,
       strict: appState.strictMode,
     });
-    appState.validation = res.validation;
+    appState.validation = applyClientValidation(res.validation, appState.form);
     appState.pendingSessionNo = res.accepted?.session ?? null;
-    setBanner(`已受理提交（场次 ${appState.pendingSessionNo ?? "?"}），正在准备关卡资源…`, "ok");
+    setBanner(
+      `已受理提交（场次 ${appState.pendingSessionNo ?? "?"}，${seedLabel}），正在准备关卡资源…`,
+      "ok"
+    );
     await pollSessionStatus();
   } catch (error) {
     appState.startingBattle = false;
     appState.pendingSessionNo = null;
     if (error.status === 422 && error.payload?.validation) {
-      appState.validation = error.payload.validation;
+      appState.validation = applyClientValidation(error.payload.validation, appState.form);
       setBanner("战前校验未通过，请查看右侧诊断详情。", "error");
     } else {
       setBanner(`提交开战失败：${error.message}`, "error");

@@ -15,6 +15,10 @@ from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA
 
 from arkrogue.core.client_version import VERSION
 from arkrogue.core.errors import DomainError
+from arkrogue.assets.planning.consumers import (
+    FIXED_ACTION_RESOURCES,
+    FIXED_COMPONENT_RESOURCES,
+)
 from arkrogue.assets.planning.planner import (
     Materials,
     ObjectReader,
@@ -130,6 +134,13 @@ class ResourcePlanningTests(unittest.TestCase):
                 },
             ),
             ("Torappu.Battle.Effects.PauseAnotherEffect", {"_effect": "existing"}),
+            (
+                "Torappu.Battle.WangStoneTriggerManager",
+                {
+                    "_triggeredEffectShowStatus": "onTriggerEffectShow",
+                    "_triggeredLineEffectKey": "wang_stone_line",
+                },
+            ),
         ]
         objects = Mock()
         objects.graph.return_value = [
@@ -153,7 +164,202 @@ class ResourcePlanningTests(unittest.TestCase):
                 ("effect", "default"),
                 ("effect", "left"),
                 ("effect", "right"),
+                ("effect", "wang_stone_line"),
             ],
+        )
+
+    def test_skill_scan_routes_the_fire_rain_system_from_its_fieldless_component(self):
+        source = "battle/prefabs/[uc]skills/skchr_oxi_3"
+        asset = {"original_path": "dyn/" + source + ".prefab"}
+        behaviour = {"m_Name": "", "m_Script": {"m_FileID": 1, "m_PathID": 10}}
+        objects = Mock()
+        objects.graph.return_value = [
+            (1, "MonoBehaviour", behaviour),
+            (2, "MonoBehaviour", behaviour),
+        ]
+        objects.component_class.side_effect = [
+            "Torappu.Battle.OxiFireRainSlotBehaviour",
+            "Torappu.Battle.OtherBehaviour",
+        ]
+        planner = Planner({}, {}, None, None, objects, Path("unused"), "unused")
+        planner.roots[source] = asset
+        planner.pending.append(source)
+        planner.add = Mock()
+
+        planner.scan()
+
+        self.assertFalse(planner.issues)
+        planner.add.assert_called_once_with(
+            "battle/prefabs/[uc]envsystems/env_051_oxi_fire_rain_slot", source
+        )
+
+    def test_character_scan_merges_fixed_resources_and_serialized_fields(self):
+        source = "battle/prefabs/characters/char_2027_wang"
+        behavior = "Torappu.Battle.Abilities.WangVisualStoneCtrlAbility"
+        objects = Mock()
+        objects.graph.return_value = [
+            (
+                1,
+                "MonoBehaviour",
+                {
+                    "m_Script": {"m_FileID": 1, "m_PathID": 10},
+                    "_envSystemId": "configured_stone_trigger",
+                },
+            ),
+        ]
+        objects.component_class.return_value = behavior
+        planner = Planner({}, {}, None, None, objects, Path("unused"), "unused")
+
+        with patch.dict(
+            FIXED_COMPONENT_RESOURCES, {behavior: (("effect", "test_effect"),)}
+        ):
+            result = planner.scan_asset(source, {}, False)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(
+            result["references"],
+            [
+                ["effect", "test_effect", source],
+                ["environment", "configured_stone_trigger", source],
+            ],
+        )
+
+    def test_fever_actions_use_serialized_key_or_constructor_default(self):
+        planner = Planner({}, {}, None, None, Mock(), Path("unused"), "unused")
+        planner.add = Mock()
+        ensure = "Torappu.Battle.Action.Nodes+EnsureFeverSystem, Assembly-CSharp"
+        planner.consume_templates(
+            [
+                {"$type": ensure},
+                {
+                    "$type": "Torappu.Battle.Action.Nodes+TryActiveFeverIfFull",
+                    "_feverKey": "configured_fever",
+                },
+                {"$type": ensure, "_feverKey": ""},
+            ],
+            "fever template",
+        )
+
+        self.assertEqual(
+            planner.add.call_args_list,
+            [
+                call("battle/prefabs/[uc]envsystems/env_033_fever", "fever template"),
+                call(
+                    "battle/prefabs/[uc]envsystems/configured_fever", "fever template"
+                ),
+            ],
+        )
+
+    def test_cast_skill_with_cost_selects_trap_panel_cost_hud_plugin(self):
+        source = "battle/prefabs/[uc]skills/skchr_catap2_1"
+        behaviour = {"m_Name": "", "m_Script": {"m_FileID": 1, "m_PathID": 10}}
+        objects = Mock()
+        objects.graph.return_value = [
+            (1, "MonoBehaviour", behaviour),
+            (2, "MonoBehaviour", behaviour),
+        ]
+        objects.component_class.side_effect = [
+            "Torappu.Battle.CastSkillWithCost",
+            "Torappu.Battle.CastSkillForTrapGarage",
+        ]
+        planner = Planner({}, {}, None, None, objects, Path("unused"), "unused")
+        planner.roots[source] = {"original_path": "dyn/" + source + ".prefab"}
+        planner.pending.append(source)
+        planner.add = Mock()
+
+        planner.scan()
+
+        self.assertFalse(planner.issues)
+        self.assertEqual(
+            planner.add.call_args_list,
+            [
+                call(
+                    "arts/ui/[uc]battlecommon/ui_battle_plugin/hudplugins/trap_panel_cost",
+                    source,
+                ),
+                call(
+                    "arts/ui/[uc]battlecommon/ui_battle_plugin/hudplugins/trap_panel_cost",
+                    source,
+                ),
+            ],
+        )
+
+    def test_event_managers_use_component_resources(self):
+        source = "battle/prefabs/[uc]envsystems/env_act44side_level_ctrl"
+        rows = [
+            (
+                "Torappu.Battle.Act44SideBattleManager",
+                {
+                    "_cardBuffEffectPluginKey": "plugin_act44side_rushtime_effect",
+                    "_screenEffectKey": "map_064_screen_01",
+                },
+            ),
+            (
+                "Torappu.Battle.Act46SideBattleManager",
+                {
+                    "_edgeLineRendererEffectKey": "map_067_xian_01",
+                    "_addSpEffectKey": "trap_xdice1_start_02",
+                    "_avalancheFxKeys": ["map_067_xue_01_1", ""],
+                },
+            ),
+        ]
+        objects = Mock()
+        objects.graph.return_value = [
+            (
+                idx,
+                "MonoBehaviour",
+                {"m_Script": {"m_FileID": 1, "m_PathID": 10}, **data},
+            )
+            for idx, (_, data) in enumerate(rows, 1)
+        ]
+        objects.component_class.side_effect = [name for name, _ in rows]
+        planner = Planner({}, {}, None, None, objects, Path("unused"), "unused")
+
+        result = planner.scan_asset(source, {}, False)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(
+            [(kind, target) for kind, target, _ in result["references"]],
+            [
+                ("card_effect_plugin", "plugin_act44side_rushtime_effect"),
+                ("effect", "map_064_screen_01"),
+                ("effect", "map_067_xian_01"),
+                ("effect", "trap_xdice1_start_02"),
+                ("effect", "map_067_xue_01_1"),
+            ],
+        )
+
+    def test_trigger_env_and_fixed_actions_follow_runtime_conditions(self):
+        planner = Planner({}, {}, None, None, Mock(), Path("unused"), "unused")
+        planner.add = Mock()
+        fixed_action = "Torappu.Battle.Action.Nodes+FixedTestAction"
+
+        with patch.dict(
+            FIXED_ACTION_RESOURCES, {fixed_action: (("effect", "fixed_fx"),)}
+        ):
+            planner.consume_templates(
+                [
+                    {
+                        "$type": "Torappu.Battle.Action.Nodes+TriggerEnvSystem",
+                        "_envKey": "env_043_stone_trigger",
+                        "_tryRuntimeLoad": False,
+                    },
+                    {
+                        "$type": "Torappu.Battle.Action.Nodes+TriggerEnvSystem",
+                        "_envKey": "env_043_stone_trigger",
+                        "_tryRuntimeLoad": True,
+                    },
+                ],
+                "action template",
+            )
+            from arkrogue.assets.planning.consumers import action_resources
+
+            self.assertEqual(
+                action_resources({"$type": fixed_action}), [("effect", "fixed_fx")]
+            )
+
+        planner.add.assert_called_once_with(
+            "battle/prefabs/[uc]envsystems/env_043_stone_trigger", "action template"
         )
 
     def test_asset_scan_selects_projectiles_from_typed_arrays(self):
@@ -4437,6 +4643,46 @@ class ResourcePlanningTests(unittest.TestCase):
         source["sha256"] = "changed"
         self.assertEqual(list(reader.graph(asset))[0][2]["version"], "changed")
         self.assertEqual(calls, ["first", "changed"])
+
+    def test_component_owner_lookup_tracks_the_loaded_bundle(self):
+        index = SimpleNamespace(bundles={1: {"name": "first"}, 2: {"name": "second"}})
+        materials = SimpleNamespace(bundle=lambda name: {"path": name})
+        mono = SimpleNamespace(name="MonoBehaviour")
+        bundles = {
+            b"first": SimpleNamespace(
+                objects=[
+                    SimpleNamespace(path_id=5, type=mono, assets_file="First"),
+                    SimpleNamespace(path_id=9, type=mono, assets_file="First"),
+                    SimpleNamespace(path_id=9, type=mono, assets_file="Other"),
+                ],
+            ),
+            b"second": SimpleNamespace(
+                objects=[SimpleNamespace(path_id=5, type=mono, assets_file="Second")],
+            ),
+        }
+
+        def resolve(owner, pointer, bundle_id):
+            return {"resolved": {"data": {"m_Namespace": "Test", "m_ClassName": owner}}}
+
+        reader = ObjectReader(
+            SimpleNamespace(load=bundles.__getitem__),
+            index,
+            materials,
+        )
+        reader.scripts = SimpleNamespace(resolve=resolve)
+        data = {"m_Script": {"m_FileID": 1, "m_PathID": 11}}
+        with patch.object(Path, "read_bytes", lambda path: path.name.encode()):
+            self.assertEqual(
+                reader.component_class({"bundle_id": 1}, 5, data), "Test.First"
+            )
+            with self.assertRaisesRegex(ValueError, "不能唯一定位"):
+                reader.component_class({"bundle_id": 1}, 9, data)
+            self.assertEqual(
+                reader.component_class({"bundle_id": 2}, 5, data), "Test.Second"
+            )
+            self.assertEqual(
+                reader.component_class({"bundle_id": 1}, 5, data), "Test.First"
+            )
 
     def test_reference_facts_survive_reopen_and_require_matching_identity(self):
         with temporary_directory() as temporary:

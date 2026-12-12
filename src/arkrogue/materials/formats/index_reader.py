@@ -533,6 +533,7 @@ class ObjectReader:
         self.cache = cache if cache is not None else OrderedDict()
         self.loaded_name = None
         self.loaded = None
+        self._component_owners = None
         self._bundles = OrderedDict() if retain_bundles else None
         self._bundle_bytes = 0
 
@@ -541,14 +542,18 @@ class ObjectReader:
 
     def component_class(self, asset, path_id, data):
         self.load(asset)
-        owners = [
-            obj.assets_file
-            for obj in self.loaded.objects
-            if obj.path_id == path_id and obj.type.name == "MonoBehaviour"
-        ]
-        if len(owners) != 1:
+        if self._component_owners is None:
+            owners = {}
+            for obj in self.loaded.objects:
+                if obj.type.name == "MonoBehaviour":
+                    owners[obj.path_id] = (
+                        None if obj.path_id in owners else obj.assets_file
+                    )
+            self._component_owners = owners
+        owner = self._component_owners.get(path_id)
+        if owner is None:
             raise ValueError("资源组件的序列化文件不能唯一定位")
-        script = self.scripts.resolve(owners[0], data["m_Script"], asset["bundle_id"])
+        script = self.scripts.resolve(owner, data["m_Script"], asset["bundle_id"])
         if script["resolved"] is None:
             raise ValueError("资源组件的MonoScript引用未解析")
         definition = script["resolved"]["data"]
@@ -573,6 +578,7 @@ class ObjectReader:
             if self._bundles is not None:
                 self._retain_bundle(name, loaded)
         self.loaded_name, self.loaded = name, loaded
+        self._component_owners = None
 
     def _retain_bundle(self, name, loaded):
         # UnityPy retains a decoded reader for each file inside the bundle.

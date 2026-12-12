@@ -1,3 +1,20 @@
+export const SEED_MAX = 2147483646;
+
+export function isValidSeedValue(value) {
+  if (value === "" || value == null) return false;
+  const num = Number(value);
+  return Number.isInteger(num) && num >= 0 && num <= SEED_MAX;
+}
+
+export function generateRandomSeed() {
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0] % (SEED_MAX + 1);
+  }
+  return Math.floor(Math.random() * (SEED_MAX + 1));
+}
+
 export function createEmptyState(topicId = "rogue_6") {
   return {
     topicId,
@@ -26,7 +43,8 @@ export function createEmptyState(topicId = "rogue_6") {
       char_buffs: [],
       random_targets: [],
     },
-    seed: 1,
+    manualSeed: false,
+    seed: "",
     boxLayout: [],
     specialEnemies: [],
   };
@@ -188,7 +206,7 @@ export function buildSpec(form) {
     spec.entry = entry;
   }
 
-  if (form.seed !== "" && form.seed != null && !Number.isNaN(Number(form.seed))) {
+  if (form.manualSeed && isValidSeedValue(form.seed)) {
     spec.seed = Number(form.seed);
   }
 
@@ -311,7 +329,13 @@ export function loadSpecIntoState(rawSpec) {
     };
   }
 
-  state.seed = rawSpec.seed ?? 1;
+  if (rawSpec.seed != null && rawSpec.seed !== "") {
+    state.manualSeed = true;
+    state.seed = rawSpec.seed;
+  } else {
+    state.manualSeed = false;
+    state.seed = "";
+  }
   state.boxLayout =
     rawSpec.box_layout && Array.isArray(rawSpec.box_layout.boxes)
       ? structuredClone(rawSpec.box_layout.boxes)

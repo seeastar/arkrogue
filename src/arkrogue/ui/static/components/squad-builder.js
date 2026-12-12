@@ -13,6 +13,25 @@ function resolveTemplateMeta(meta, templateId) {
   return meta;
 }
 
+function resolveMaxElite(maxLevels) {
+  if (Array.isArray(maxLevels) && maxLevels.length > 0) {
+    return maxLevels.length - 1;
+  }
+  if (maxLevels && typeof maxLevels === "object") {
+    const phases = Object.keys(maxLevels).map(Number).filter((phase) => Number.isInteger(phase) && phase >= 0);
+    if (phases.length > 0) return Math.max(...phases);
+  }
+  return 2;
+}
+
+function resolveMaxLevelForElite(maxLevels, elite) {
+  if (Array.isArray(maxLevels)) return maxLevels[elite];
+  if (maxLevels && typeof maxLevels === "object") {
+    return maxLevels[String(elite)] ?? maxLevels[elite];
+  }
+  return undefined;
+}
+
 function formatDefaultElite(val) {
   return val === "max" || val == null || val === "" ? "最高精英" : `精${val}`;
 }
@@ -26,7 +45,7 @@ function formatDefaultModule(val) {
 }
 
 function describeEffectiveOperator(op, defaults, activeMeta) {
-  const maxElite = activeMeta?.max_levels ? activeMeta.max_levels.length - 1 : 2;
+  const maxElite = resolveMaxElite(activeMeta?.max_levels);
   const effElite =
     op.elite === "" || op.elite == null
       ? defaults.elite === "max"
@@ -36,7 +55,7 @@ function describeEffectiveOperator(op, defaults, activeMeta) {
         ? maxElite
         : Number(op.elite);
 
-  const maxLv = activeMeta?.max_levels?.[effElite] ?? 90;
+  const maxLv = resolveMaxLevelForElite(activeMeta?.max_levels, effElite) ?? 90;
   const rawLv = op.level === "" || op.level == null ? defaults.level : op.level;
   const effLv = rawLv === "max" || rawLv == null || rawLv === "" ? `${maxLv}级(满)` : `${rawLv}级`;
 
@@ -274,7 +293,7 @@ function renderDefaultsAndSelected(ui, ctx) {
     const skills = activeMeta?.skills || [];
     const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false);
     const templates = baseMeta?.templates || [];
-    const maxElite = activeMeta?.max_levels ? activeMeta.max_levels.length - 1 : 2;
+    const maxElite = resolveMaxElite(activeMeta?.max_levels);
     const opLevelIsMax = op.level === "max";
 
     const card = el(
@@ -415,7 +434,7 @@ function renderDefaultsAndSelected(ui, ctx) {
               el("option", {
                 value: String(e),
                 selected: op.elite === e,
-                text: `精${e}（上限 ${activeMeta?.max_levels?.[e] ?? "?"} 级）`,
+                text: `精${e}（上限 ${resolveMaxLevelForElite(activeMeta?.max_levels, e) ?? "?"} 级）`,
               })
             ),
           ]

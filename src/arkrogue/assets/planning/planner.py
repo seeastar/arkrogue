@@ -18,11 +18,12 @@ from arkrogue.assets.planning.mode_spec import (
 from arkrogue.assets.planning.consumers import (
     BLACKBOARD_RESOURCE_ACTIONS,
     CARD_EFFECT_PLUGIN_COMPONENTS,
+    CONSUMED_ACTION_TYPES,
     CREATE_BUFF_WITH_OVERRIDE_EFFECT,
     EMIT_PROJECTILE_FROM_PROJECTILE,
+    ENVIRONMENT_COMPONENT_FIELD_NAMES,
     PROJECTILE_ARRAY_FIELD_NAMES,
     PROJECTILE_SCALAR_FIELD_NAMES,
-    SPLIT_DAMAGE,
     SPINE_EFFECT_OPTION_FIELDS,
     VIGIL_WOLF_OPTION_FIELDS,
     action_nodes,
@@ -766,7 +767,10 @@ class Planner(
                     # Only selected action IDs use the holder's command blackboards.
                     continue
                 component_class = None
-                if any(
+                script = data.get("m_Script")
+                if (
+                    not scene and isinstance(script, dict) and script.get("m_PathID")
+                ) or any(
                     field in data
                     for field in (
                         "_projectileBuffs",
@@ -777,6 +781,10 @@ class Planner(
                         "_replaceEffectPairs",
                         "_fakeProjectileConfigs",
                         "_effect",
+                        "_triggeredEffectShowStatus",
+                        "_cardBuffEffectPluginKey",
+                        "_avalancheFxKeys",
+                        *ENVIRONMENT_COMPONENT_FIELD_NAMES,
                         *PROJECTILE_ARRAY_FIELD_NAMES,
                         *PROJECTILE_SCALAR_FIELD_NAMES,
                         "_additionalProjectiles",
@@ -905,15 +913,7 @@ class Planner(
                             value, "peak_performance.effect", reason, emit
                         )
                 self.buff_blackboard_resources(value, reason, emit)
-            if action_type in {
-                SPLIT_DAMAGE,
-                CREATE_BUFF_WITH_OVERRIDE_EFFECT,
-                "Torappu.Battle.Action.Nodes+TrapGarageSummonEnemy",
-                "Torappu.Battle.Action.Nodes+SpawnTokenOnRangeTileWithCondition",
-                "Torappu.Battle.Action.Nodes+SpawnTokenOnTargetTile",
-                "Torappu.Battle.Action.Nodes+SpawnTokenOnTargetTileWithCondition",
-                "Torappu.Battle.Action.Nodes+AddOrRemoveRuntimeUIPlugin",
-            }:
+            if action_type in CONSUMED_ACTION_TYPES:
                 self.emit_consumers(action_resources(value), reason, emit)
             for field, item in value.items():
                 self.consume_templates(
@@ -971,9 +971,25 @@ class Planner(
         field_path = re.sub(r"\[\d+\]", "", field).lower()
         leaf = field_path.rsplit(".", 1)[-1]
         if (
-            component_class in CARD_EFFECT_PLUGIN_COMPONENTS
-            and field_path == "._cardeffectpluginname"
-        ) or is_explicit_effect_option_path(component_class, field_path):
+            (
+                component_class in CARD_EFFECT_PLUGIN_COMPONENTS
+                and field_path == "._cardeffectpluginname"
+            )
+            or (
+                component_class == "Torappu.Battle.Act44SideBattleManager"
+                and field_path in {"._cardbuffeffectpluginkey", "._screeneffectkey"}
+            )
+            or (
+                component_class == "Torappu.Battle.Act46SideBattleManager"
+                and field_path
+                in {
+                    "._avalanchefxkeys",
+                    "._edgelinerenderereffectkey",
+                    "._addspeffectkey",
+                }
+            )
+            or is_explicit_effect_option_path(component_class, field_path)
+        ):
             # 这些字段已由对应组件的资源收集规则处理。
             return
         if (
@@ -987,6 +1003,13 @@ class Planner(
             and field_path == "._deckeffectbuffkey"
         ):
             # _DoApplyPunishCardBuff 以此键结束卡牌增益。
+            return
+        if (
+            component_class == "Torappu.Battle.WangStoneTriggerManager"
+            and field_path == "._triggeredeffectshowstatus"
+        ):
+            # OnEnvChanged receives this status while _PlayTriggeredLineEffect
+            # loads the separate _triggeredLineEffectKey.
             return
         if component_class == "Torappu.Battle.CharacterSkinHooker":
             if field_path == "._replaceeffectpairs.toeffect":

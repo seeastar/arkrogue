@@ -49,10 +49,16 @@ def relic_estimated_effect(item, relic_input, rogue):
         return None
     buffs = item.get("buffs") or ()
     entry = rogue.get("entry") or {}
-    scraps = (rogue.get("topic_entry") or {}).get("scraps") or {}
+    topic_entry = rogue.get("topic_entry") or {}
+    scraps = topic_entry.get("scrap_inventory")
+    if scraps is None:
+        scraps = topic_entry.get("scraps") or {}
 
     if relic_input.get("state_driven"):
-        gold = int(entry.get("gold") or 0)
+        gold = rogue.get("gold")
+        if gold is None:
+            gold = entry.get("gold") or 0
+        gold = int(gold)
         step = _step_from_blackboard(buffs)
         if step:
             stacks = int(gold // step)

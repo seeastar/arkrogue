@@ -1,4 +1,5 @@
 import { clear, el } from "./dom.js";
+import { isValidSeedValue } from "../state.js";
 
 function renderDiagnosticItems(items, cls, prefix, onJumpToPath) {
   return (items || []).map((item) => {
@@ -144,6 +145,11 @@ function buildPreBattleCard(validation, form, stages) {
     : stageEntry?.name || "未选择关卡";
 
   const entrySummary = `生命 ${form.entry.hp}/${form.entry.max_hp} · 护盾 ${form.entry.shield || 0} · 源石锭 ${form.entry.gold ?? 0} · 希望 ${form.entry.remain_population ?? 0}`;
+  const seedSummary = form.manualSeed
+    ? isValidSeedValue(form.seed)
+      ? `固定种子（${Number(form.seed)}）`
+      : "固定种子（待填写）"
+    : "随机种子（开战时自动生成）";
 
   const kv = el(
     "dl",
@@ -155,7 +161,9 @@ function buildPreBattleCard(validation, form, stages) {
       text: `${form.operators.length} 名干员 · ${form.relics.length} 件藏品`,
     }),
     el("dt", { text: "入场资源" }),
-    el("dd", { text: entrySummary })
+    el("dd", { text: entrySummary }),
+    el("dt", { text: "随机种子" }),
+    el("dd", { text: seedSummary })
   );
 
   const effectList = el("div", { className: "effect-list" });

@@ -763,22 +763,52 @@ export function renderAdvancedPanel(container, ctx) {
       )
     ),
     el(
-      "label",
+      "div",
       {
-        className: "field",
-        title: "固定随机种子可复现同条件下的随机事件。",
+        className: "field field-seed",
+        title: "留空默认每次开战自动随机生成；勾选「手动选择种子」后按固定种子进场。",
         dataset: { specPath: "/seed" },
       },
-      el("span", { text: "随机种子" }),
-      el("input", {
-        type: "number",
-        min: 0,
-        max: 2147483646,
-        value: form.seed ?? 1,
-        onChange: (e) => {
-          form.seed = e.target.value === "" ? "" : Number(e.target.value);
-          onFormChange();
-        },
+      el("span", { text: form.manualSeed ? "随机种子（必填）" : "随机种子" }),
+      el(
+        "div",
+        { className: "seed-input-row" },
+        el("input", {
+          type: "number",
+          min: 0,
+          max: 2147483646,
+          step: 1,
+          disabled: !form.manualSeed,
+          required: Boolean(form.manualSeed),
+          placeholder: form.manualSeed ? "请输入固定种子（必填）" : "留空默认随机生成",
+          value: form.manualSeed ? (form.seed ?? "") : "",
+          onChange: (e) => {
+            form.seed = e.target.value === "" ? "" : Number(e.target.value);
+            onFormChange();
+          },
+        }),
+        el(
+          "label",
+          { className: "check-row seed-manual-toggle" },
+          el("input", {
+            type: "checkbox",
+            checked: Boolean(form.manualSeed),
+            onChange: (e) => {
+              form.manualSeed = e.target.checked;
+              if (!form.manualSeed) {
+                form.seed = "";
+              }
+              onFormChange();
+            },
+          }),
+          el("span", { text: "手动选择种子" })
+        )
+      ),
+      el("span", {
+        className: "field-help",
+        text: form.manualSeed
+          ? "已启用固定种子，请填写 0 ~ 2147483646 之间的整数。"
+          : "未勾选时留空，每次开战自动随机生成。",
       })
     )
   );

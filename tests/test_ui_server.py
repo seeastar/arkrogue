@@ -316,8 +316,9 @@ class UiServerTests(unittest.TestCase):
             ]
         }
         rogue = {
-            "entry": {"gold": 23},
-            "topic_entry": {"scraps": {"count": 4, "limit": 6, "value": 15}},
+            "gold": 23,
+            "entry": {"gold": 99},
+            "topic_entry": {"scrap_inventory": {"count": 4, "limit": 6, "value": 15}},
         }
         gold_est = relic_estimated_effect(chalice, {"state_driven": True}, rogue)
         self.assertIn("23 源石锭", gold_est)
@@ -333,6 +334,25 @@ class UiServerTests(unittest.TestCase):
         free_est = relic_estimated_effect(red_relic, {"inventory": "free"}, rogue)
         self.assertIn("空余格数 2", free_est)
         self.assertIn("+10%", free_est)
+
+        value_est = relic_estimated_effect(chalice, {"inventory": "value"}, rogue)
+        self.assertIn("零件估值 15", value_est)
+        self.assertIn("+21", value_est)
+        self.assertIn(
+            "0 源石锭",
+            relic_estimated_effect(
+                chalice, {"state_driven": True}, {**rogue, "gold": 0}
+            ),
+        )
+
+        legacy = {"entry": {"gold": 23}, "topic_entry": {"scraps": {"count": 4}}}
+        self.assertIn(
+            "23 源石锭", relic_estimated_effect(chalice, {"state_driven": True}, legacy)
+        )
+        self.assertIn(
+            "零件总数 4",
+            relic_estimated_effect(red_relic, {"inventory": "count"}, legacy),
+        )
 
 
 if __name__ == "__main__":
