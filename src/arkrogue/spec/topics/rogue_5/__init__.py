@@ -1,0 +1,1 @@
+"""Sui single-battle adapter."""

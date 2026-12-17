@@ -1,35 +1,113 @@
 import { clear, el } from "./dom.js";
 
+function formatLevelVariantName(levelId, index) {
+  if (!index) return "原版地图";
+  const lower = String(levelId || "").toLowerCase();
+  const dlcMatch = /\/(dlc\d+)\//.exec(lower) || /_(dlc\d+)$/.exec(lower);
+  if (dlcMatch) {
+    return `${dlcMatch[1].toUpperCase()} 改版图`;
+  }
+  return `改版地图 ${index}`;
+}
+
+export function resolveEffectiveSuiVariant(stage, topic) {
+  if (!stage) return 0;
+  const manual = topic?.variant != null && topic.variant !== "";
+  if (manual) return Number(topic.variant);
+  const grade = Number(topic?.exploration?.grade ?? 0);
+  const rules = Array.isArray(stage.auto_variant_rules) ? stage.auto_variant_rules : [];
+  let resolved = 0;
+  for (const rule of rules) {
+    if (grade >= Number(rule.min_grade)) {
+      resolved = Number(rule.variant) || 0;
+    }
+  }
+  return resolved;
+}
+
+export function resolveSuiMapDisplay(stage, topic, validation) {
+  if (!stage) return null;
+  const levels = stage.level_variants || [];
+  const manual = topic?.variant != null && topic.variant !== "";
+  const summary = validation?.summary;
+  let variant = resolveEffectiveSuiVariant(stage, topic);
+  let levelId = levels[variant] || "";
+  if (summary?.stage?.id === stage.stage_id && summary.stage.level_id) {
+    levelId = summary.stage.level_id;
+    if (typeof summary.variant === "number") variant = summary.variant;
+  }
+  const kindLabel = formatLevelVariantName(levelId, variant);
+  const modeLabel = manual ? "手动指定" : "按难度自动";
+  return `${kindLabel}（${modeLabel}）`;
+}
+
 function variantDisplayInfo(group, altVariant) {
   const sample = group.entries.find((e) => e.variant === altVariant);
-  const requiredRelic = sample?.required_relic || null;
+  const requiredRelics = Array.isArray(sample?.required_relics)
+    ? sample.required_relics
+    : sample?.required_relic
+      ? [sample.required_relic]
+      : [];
+  const customLabel = sample?.variant_label || null;
   if (altVariant === "unstable_constant") {
     return {
       label: sample?.name || "失恒常量",
       hint: "5 层结局 BOSS 变体地图，勾选即切换。",
-      requiredRelic: null,
+      requiredRelics: [],
     };
   }
-  if (requiredRelic) {
-    const rName = requiredRelic.name || requiredRelic.id;
+  if (requiredRelics.length > 0) {
+    const names = requiredRelics.map((r) => r.name || r.id).join("、");
     if (altVariant === "afterglow") {
       return {
-        label: `DLC1 异化（需携带「${rName}」）`,
-        hint: `原版中由结局藏品「${rName}」触发替换。`,
-        requiredRelic,
+        label: `DLC1 异化（需携带「${names}」）`,
+        hint: `原版中由结局藏品「${names}」触发替换。`,
+        requiredRelics,
       };
     }
+    const baseLabel = customLabel || `${sample?.name || group.name} · 藏品变体`;
     return {
-      label: `${sample?.name || group.name} · 藏品变体（需携带「${rName}」）`,
-      hint: `原版中由结局藏品「${rName}」触发替换。`,
-      requiredRelic,
+      label: `${baseLabel}（需携带「${names}」）`,
+      hint: `原版中由结局藏品「${names}」触发替换。`,
+      requiredRelics,
+    };
+  }
+  if (customLabel) {
+    return {
+      label: customLabel,
+      hint: `切换为该关的「${customLabel}」版本（${sample?.stage_id || altVariant}）。`,
+      requiredRelics: [],
     };
   }
   if (altVariant === "afterglow") {
     return {
       label: "DLC1 改版图",
       hint: "DLC1 扩展新增的改版地图，可按需搭配结局藏品控制探险者隐藏装置。",
-      requiredRelic: null,
+      requiredRelics: [],
+    };
+  }
+  const dlcWithLetter = /^(dlc\d+)_([a-z])$/i.exec(altVariant);
+  if (dlcWithLetter) {
+    return {
+      label: `${dlcWithLetter[1].toUpperCase()} 变体 ${dlcWithLetter[2].toUpperCase()}`,
+      hint: `同关卡下的 ${dlcWithLetter[1].toUpperCase()} 变体配置（${sample?.stage_id || altVariant}）。`,
+      requiredRelics: [],
+    };
+  }
+  const dlcOnly = /^(dlc\d+)$/i.exec(altVariant);
+  if (dlcOnly) {
+    return {
+      label: `${dlcOnly[1].toUpperCase()} 改版`,
+      hint: `同关卡下的 ${dlcOnly[1].toUpperCase()} 改版配置（${sample?.stage_id || altVariant}）。`,
+      requiredRelics: [],
+    };
+  }
+  const altLetter = /^alt_([a-z])$/i.exec(altVariant);
+  if (altLetter) {
+    return {
+      label: `变体 ${altLetter[1].toUpperCase()}`,
+      hint: `同关卡下的另一变体配置（${sample?.stage_id || altVariant}）。`,
+      requiredRelics: [],
     };
   }
   if (
@@ -39,28 +117,28 @@ function variantDisplayInfo(group, altVariant) {
     )
   ) {
     return {
-      label: `追猎 (${sample.stage_id || altVariant})`,
+      label: "追猎",
       hint: `切换为该关的追猎版本（${sample.stage_id || altVariant}）。`,
-      requiredRelic: null,
+      requiredRelics: [],
     };
   }
   const suffixMatch = /_([a-z])$/i.exec(altVariant);
   if (suffixMatch) {
     const letter = suffixMatch[1].toUpperCase();
     return {
-      label: `版本 ${letter}（同事件不同阶段配置）`,
+      label: `版本 ${letter}`,
       hint: `同事件名下的另一阶段/难度配置（${sample?.stage_id || altVariant}）。`,
-      requiredRelic: null,
+      requiredRelics: [],
     };
   }
   const title =
     sample?.name && sample.name !== group.name
       ? sample.name
-      : `${group.name} 变体 (${altVariant})`;
+      : "变体地图";
   return {
     label: title,
     hint: `同关卡组下的另一张变体地图（${sample?.stage_id || altVariant}）。`,
-    requiredRelic: null,
+    requiredRelics: [],
   };
 }
 
@@ -215,6 +293,73 @@ function buildExclusiveGroupNumbers(boxCandidates) {
   return new Map(groupKeys.map((key, idx) => [key, idx + 1]));
 }
 
+function renderVariantDiffBox(variantDiff) {
+  if (!variantDiff || typeof variantDiff !== "object") return null;
+  const rows = [];
+  if (variantDiff.terrain_changed) {
+    rows.push(el("div", { text: "地形：与原版地图存在地块布局差异" }));
+  }
+  if (Array.isArray(variantDiff.enemies_added) && variantDiff.enemies_added.length > 0) {
+    const names = variantDiff.enemies_added.map((e) => e.name || e.id).join("、");
+    rows.push(el("div", { text: `新增敌人：${names}` }));
+  }
+  if (Array.isArray(variantDiff.enemies_removed) && variantDiff.enemies_removed.length > 0) {
+    const names = variantDiff.enemies_removed.map((e) => e.name || e.id).join("、");
+    rows.push(el("div", { text: `移除敌人：${names}` }));
+  }
+  if (Array.isArray(variantDiff.enemies_changed) && variantDiff.enemies_changed.length > 0) {
+    const items = variantDiff.enemies_changed
+      .map((e) =>
+        e.from_level !== e.to_level
+          ? `${e.name || e.id}（Lv.${e.from_level ?? "?"}→${e.to_level ?? "?"}）`
+          : `${e.name || e.id}（属性/条件调整）`
+      )
+      .join("、");
+    rows.push(el("div", { text: `调整敌人：${items}` }));
+  }
+  if (
+    Array.isArray(variantDiff.spawn_counts_changed) &&
+    variantDiff.spawn_counts_changed.length > 0
+  ) {
+    const items = variantDiff.spawn_counts_changed
+      .map((e) => `${e.name || e.id}（${e.from_count}→${e.to_count}）`)
+      .join("、");
+    rows.push(el("div", { text: `出怪数量变化：${items}` }));
+  }
+  if (Array.isArray(variantDiff.devices_added) && variantDiff.devices_added.length > 0) {
+    const items = variantDiff.devices_added
+      .map((d) => (d.count > 1 ? `${d.name} ×${d.count}` : d.name))
+      .join("、");
+    rows.push(el("div", { text: `新增装置：${items}` }));
+  }
+  if (Array.isArray(variantDiff.devices_removed) && variantDiff.devices_removed.length > 0) {
+    const items = variantDiff.devices_removed
+      .map((d) => (d.count > 1 ? `${d.name} ×${d.count}` : d.name))
+      .join("、");
+    rows.push(el("div", { text: `移除装置：${items}` }));
+  }
+  if (Array.isArray(variantDiff.hidden_groups_added) && variantDiff.hidden_groups_added.length > 0) {
+    rows.push(
+      el("div", { text: `新增隐藏组：${variantDiff.hidden_groups_added.join("、")}` })
+    );
+  }
+  if (
+    Array.isArray(variantDiff.hidden_groups_removed) &&
+    variantDiff.hidden_groups_removed.length > 0
+  ) {
+    rows.push(
+      el("div", { text: `移除隐藏组：${variantDiff.hidden_groups_removed.join("、")}` })
+    );
+  }
+  if (rows.length === 0) return null;
+  return el(
+    "div",
+    { className: "info-note", style: "margin-top:8px;" },
+    el("div", { style: "font-weight:600;margin-bottom:4px;", text: "较原版地图变化" }),
+    ...rows
+  );
+}
+
 function renderMiniMap(
   mapPreview,
   boxCandidates,
@@ -347,8 +492,10 @@ function renderStageDetails(ui, ctx) {
     selectedStageId,
     stageDetail,
     stageLoading,
+    validation,
     form,
     onSelectStage,
+    onVariant,
     onAddRelicById,
     onSelectExclusiveRelic,
     onFormChange,
@@ -429,13 +576,14 @@ function renderStageDetails(ui, ctx) {
         )
       );
 
-      if (info.requiredRelic) {
-        const relicId = info.requiredRelic.id;
-        const relicName = info.requiredRelic.name || relicId;
-        const hasRelic = form.relics.some(
-          (r) => r.id === relicId || r.id === relicName
+      if (info.requiredRelics && info.requiredRelics.length > 0) {
+        const missing = info.requiredRelics.filter(
+          (req) =>
+            !form.relics.some((r) => r.id === req.id || r.id === (req.name || req.id))
         );
-        if (curVariant === altVariant && !hasRelic) {
+        const allNames = info.requiredRelics.map((r) => r.name || r.id).join("、");
+        if (curVariant === altVariant && missing.length > 0) {
+          const missingNames = missing.map((r) => r.name || r.id).join("、");
           bindingNotices.push(
             el(
               "div",
@@ -444,17 +592,21 @@ function renderStageDetails(ui, ctx) {
                 style: "justify-content:space-between;margin-top:8px;",
               },
               el("span", {
-                text: `已选「${info.label}」，但尚未携带「${relicName}」，实际进战会被原版逻辑切回基础关。`,
+                text: `已选「${info.label}」，但尚未携带「${missingNames}」，请同时携带「${allNames}」以匹配原版加强条件。`,
               }),
               el("button", {
                 type: "button",
                 className: "btn btn-sm btn-secondary",
-                text: `+ 一键添加「${relicName}」`,
-                onClick: () => onAddRelicById && onAddRelicById(relicId),
+                text: `+ 一键添加「${missingNames}」`,
+                onClick: () => {
+                  if (onAddRelicById) {
+                    for (const req of missing) onAddRelicById(req.id);
+                  }
+                },
               })
             )
           );
-        } else if (curVariant !== altVariant && hasRelic) {
+        } else if (curVariant !== altVariant && missing.length === 0) {
           const match =
             group.entries.find(
               (row) =>
@@ -470,13 +622,13 @@ function renderStageDetails(ui, ctx) {
                 style: "justify-content:space-between;margin-top:8px;",
               },
               el("span", {
-                text: `你已携带「${relicName}」，实际进战将自动进入变体地图。`,
+                text: `你已同时携带「${allNames}」，原版将进入加强变体地图。`,
               }),
               match
                 ? el("button", {
                     type: "button",
                     className: "btn btn-sm btn-ghost",
-                    text: "切换到变体预览",
+                    text: "切换到加强态预览",
                     onClick: () => onSelectStage(match.stage_id),
                   })
                 : null
@@ -550,6 +702,69 @@ function renderStageDetails(ui, ctx) {
     );
   }
 
+  const endingHints = stageDetail?.hints?.ending_relic_hints;
+  if (
+    endingHints &&
+    ((endingHints.recommended && endingHints.recommended.length > 0) ||
+      (endingHints.optional && endingHints.optional.length > 0))
+  ) {
+    const heldSet = new Set(form.relics.map((r) => r.id));
+    const renderHintRows = (items) =>
+      (items || []).map((relic) => {
+        const held = heldSet.has(relic.id);
+        return el(
+          "div",
+          {
+            className: "row-inline",
+            style: "justify-content:space-between;margin-top:6px;gap:8px;",
+          },
+          el("span", {
+            text: `「${relic.name}」：${relic.reason || relic.usage || ""}`,
+            title: relic.usage || "",
+          }),
+          held
+            ? el("span", { className: "badge badge-ok", text: "已携带" })
+            : el("button", {
+                type: "button",
+                className: "btn btn-sm btn-secondary",
+                text: `+ 添加「${relic.name}」`,
+                onClick: () => {
+                  if (onAddRelicById) onAddRelicById(relic.id);
+                },
+              })
+        );
+      });
+    const sections = [];
+    if (endingHints.recommended && endingHints.recommended.length > 0) {
+      sections.push(
+        el("div", {
+          style: "font-weight:600;",
+          text: "原版结局必经藏品（建议携带以还原实战条件，不强制拦截）：",
+        }),
+        ...renderHintRows(endingHints.recommended)
+      );
+    }
+    if (endingHints.optional && endingHints.optional.length > 0) {
+      sections.push(
+        el("div", {
+          style: sections.length > 0 ? "font-weight:600;margin-top:10px;" : "font-weight:600;",
+          text: "可选关联藏品（机制削弱 / 主动加难）：",
+        }),
+        ...renderHintRows(endingHints.optional)
+      );
+    }
+    bindingNotices.push(
+      el(
+        "div",
+        {
+          className: "info-note",
+          style: "margin-top:8px;",
+        },
+        ...sections
+      )
+    );
+  }
+
   if (stageDetail?.hints?.has_hunting_variant) {
     modeChecks.push(
       el(
@@ -564,6 +779,47 @@ function renderStageDetails(ui, ctx) {
           },
         }),
         el("span", { text: "追猎" })
+      )
+    );
+  }
+
+  if (form.topicId === "rogue_5" && currentEntry?.level_variants?.length > 1) {
+    const currentVariant = form.topic?.variant == null ? "auto" : String(form.topic.variant);
+    const activeMapText = resolveSuiMapDisplay(currentEntry, form.topic, validation);
+    modeChecks.push(
+      el(
+        "label",
+        { className: "row-inline", style: "gap:8px;", dataset: { specPath: "/topic/variant" } },
+        el("span", { className: "muted", text: "地图版本" }),
+        el(
+          "select",
+          {
+            className: "compact-select",
+            onChange: (e) => {
+              if (onVariant) {
+                onVariant(e.target.value === "auto" ? null : Number(e.target.value));
+              }
+            },
+          },
+          [
+            ["auto", "按难度自动", "未手动指定时由请君入园难度自动决定"],
+            ...currentEntry.level_variants.map((level, i) => [
+              String(i),
+              formatLevelVariantName(level, i),
+              level,
+            ]),
+          ].map(([val, text, title]) =>
+            el("option", { value: val, text, title, selected: val === currentVariant })
+          )
+        ),
+        activeMapText
+          ? el("span", {
+              className: "muted",
+              style: "font-size:12px;",
+              dataset: { suiActiveMap: "1" },
+              text: `当前生效：${activeMapText}`,
+            })
+          : null
       )
     );
   }
@@ -607,17 +863,38 @@ function renderStageDetails(ui, ctx) {
     }
   }
 
-  if (
-    boxCandidates.length === 0 &&
-    specialEvents.length === 0 &&
-    randomSpawnGroups.length === 0
-  ) {
-    ui.detailBox.append(
+  const hasInteractiveOptions =
+    boxCandidates.length > 0 || specialEvents.length > 0 || randomSpawnGroups.length > 0;
+  const variantDiffBox = renderVariantDiffBox(stageDetail.variant_diff);
+
+  if (!hasInteractiveOptions) {
+    const previewCard = el(
+      "div",
+      { className: "sub-card" },
+      el("div", { className: "sub-card-title", text: "地图预览" })
+    );
+    const plainMap = renderMiniMap(
+      stageDetail.map_preview,
+      [],
+      new Map(),
+      () => false,
+      () => {},
+      null
+    );
+    if (plainMap) {
+      previewCard.append(plainMap);
+    }
+    if (variantDiffBox) {
+      previewCard.append(variantDiffBox);
+    }
+    previewCard.append(
       el("div", {
-        className: "sub-card muted",
+        className: "muted",
+        style: plainMap || variantDiffBox ? "margin-top:8px;" : "",
         text: "本关无可选地图宝箱、随机特殊敌人或随机出怪槽位。",
       })
     );
+    ui.detailBox.append(previewCard);
     return;
   }
 
@@ -626,6 +903,9 @@ function renderStageDetails(ui, ctx) {
     { className: "sub-card" },
     el("div", { className: "sub-card-title", text: "地图宝箱、特殊敌人与随机出怪" })
   );
+  if (variantDiffBox) {
+    card.append(variantDiffBox);
+  }
 
   if (boxCandidates.length > 0) {
     const isBoxSelected = (cand) =>
@@ -749,6 +1029,20 @@ function renderStageDetails(ui, ctx) {
     );
   }
 
+  if (boxCandidates.length === 0 && stageDetail.map_preview) {
+    const topMiniMap = renderMiniMap(
+      stageDetail.map_preview,
+      [],
+      new Map(),
+      () => false,
+      () => {},
+      selectedSpawnPositions
+    );
+    if (topMiniMap) {
+      card.append(el("div", { style: "margin-top:4px;" }, topMiniMap));
+    }
+  }
+
   if (specialEvents.length > 0) {
     const allIds = specialEvents.map((ev) => ev.id);
     const evHeader = el(
@@ -787,11 +1081,11 @@ function renderStageDetails(ui, ctx) {
       { className: "chip-list" },
       specialEvents.map((ev) => {
         const eventId = ev.id;
-        const label = `${ev.enemy_name || ev.enemy_id || eventId} (${eventId})`;
+        const label = ev.enemy_name || ev.enemy_id || eventId;
         const active = form.specialEnemies.includes(eventId);
         return el(
           "label",
-          { className: "chip check-row" },
+          { className: "chip check-row", title: `事件编号：${eventId}` },
           el("input", {
             type: "checkbox",
             checked: active,
@@ -929,18 +1223,6 @@ function renderStageDetails(ui, ctx) {
 
     const spawnGrid = el("div", {}, ...waveBlocks);
 
-    const spawnMiniMap =
-      boxCandidates.length === 0
-        ? renderMiniMap(
-            stageDetail.map_preview,
-            [],
-            new Map(),
-            () => false,
-            () => {},
-            selectedSpawnPositions
-          )
-        : null;
-
     const resetBtn =
       selectedCount > 0
         ? el("button", {
@@ -971,7 +1253,6 @@ function renderStageDetails(ui, ctx) {
         resetBtn
           ? el("div", { className: "row-inline", style: "justify-content:flex-end;" }, resetBtn)
           : null,
-        spawnMiniMap,
         spawnGrid
       )
     );
@@ -1015,6 +1296,9 @@ export function renderStagePicker(container, ctx) {
     searchInput.addEventListener("compositionend", () => {
       composing = false;
       applyFilter();
+    });
+    searchInput.addEventListener("blur", () => {
+      composing = false;
     });
     searchInput.addEventListener("input", () => {
       if (!composing) applyFilter();

@@ -1,101 +1,10 @@
 """Describe the Black Forest effects shown in battle previews."""
 
 from arkrogue.spec.descriptions import plain
+from ..effect_estimates import estimate_relic_effect
 from .triggered_scraps import SCRAPS
 
-
-_BB_STAT_LABELS = (
-    ("attack_speed", "攻击速度", False),
-    ("atk", "攻击力", True),
-    ("def", "防御力", True),
-    ("max_hp", "生命值", True),
-)
-
-
-def _format_scaled_blackboard(buffs, stacks):
-    parts = []
-    for buff in buffs or ():
-        bb = {
-            row.get("key"): row.get("value")
-            for row in (buff.get("blackboard") or ())
-            if isinstance(row, dict) and isinstance(row.get("value"), (int, float))
-        }
-        for key, label, is_percent in _BB_STAT_LABELS:
-            if key in bb and bb[key]:
-                val = bb[key] * stacks
-                if is_percent and abs(bb[key]) <= 2:
-                    parts.append(f"{label} {val * 100:+g}%")
-                else:
-                    parts.append(f"{label} {val:+g}")
-    return "、".join(parts)
-
-
-def _step_from_blackboard(buffs):
-    for buff in buffs or ():
-        for row in buff.get("blackboard") or ():
-            if (
-                isinstance(row, dict)
-                and row.get("key") in {"count", "step", "gold", "unit", "value"}
-                and isinstance(row.get("value"), (int, float))
-                and row["value"] > 0
-            ):
-                return row["value"]
-    return None
-
-
-def relic_estimated_effect(item, relic_input, rogue):
-    """Estimate dynamic relic bonus from settled entry state and original blackboard."""
-    if not isinstance(relic_input, dict):
-        return None
-    buffs = item.get("buffs") or ()
-    entry = rogue.get("entry") or {}
-    topic_entry = rogue.get("topic_entry") or {}
-    scraps = topic_entry.get("scrap_inventory")
-    if scraps is None:
-        scraps = topic_entry.get("scraps") or {}
-
-    if relic_input.get("state_driven"):
-        gold = rogue.get("gold")
-        if gold is None:
-            gold = entry.get("gold") or 0
-        gold = int(gold)
-        step = _step_from_blackboard(buffs)
-        if step:
-            stacks = int(gold // step)
-            bonus = _format_scaled_blackboard(buffs, stacks)
-            if bonus:
-                return f"当前 {gold} 源石锭（{stacks} 档）→ 预计 {bonus}"
-        return f"按当前入场源石锭（{gold}）实时结算"
-
-    inventory = relic_input.get("inventory")
-    if inventory == "count":
-        count = int(scraps.get("count") or 0)
-        bonus = _format_scaled_blackboard(buffs, count)
-        return (
-            f"当前零件总数 {count} → 预计 {bonus}"
-            if bonus
-            else f"按当前零件总数（{count}）实时结算"
-        )
-    if inventory == "free":
-        limit = int(scraps.get("limit") or 0)
-        count = int(scraps.get("count") or 0)
-        free = max(0, limit - count)
-        bonus = _format_scaled_blackboard(buffs, free)
-        return (
-            f"当前零件空余格数 {free} → 预计 {bonus}"
-            if bonus
-            else f"按当前零件空余格数（{free}）实时结算"
-        )
-    if inventory == "value":
-        value = int(scraps.get("value") or 0)
-        step = _step_from_blackboard(buffs)
-        if step:
-            stacks = int(value // step)
-            bonus = _format_scaled_blackboard(buffs, stacks)
-            if bonus:
-                return f"当前零件估值 {value}（{stacks} 档）→ 预计 {bonus}"
-        return f"按当前零件总估值（{value}）实时结算"
-    return None
+relic_estimated_effect = estimate_relic_effect
 
 
 def battle_squad_description(key, fallback=""):

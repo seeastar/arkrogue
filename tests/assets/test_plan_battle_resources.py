@@ -3902,6 +3902,31 @@ class ResourcePlanningTests(unittest.TestCase):
                     self.assertFalse(planner.feature_classifications)
                     self.assertIn("不在本场敌人引用", planner.issues[0]["reason"])
 
+    def test_summon_override_requires_branch_in_selected_map(self):
+        from arkrogue.spec.topics.effects import enemy_blackboard
+
+        feature = enemy_blackboard(
+            "enemy_2123_dyjsww",
+            "branch_id",
+            "dyjsww_summon_hard",
+            skill="SummonBranchEnemy",
+        )
+        for branch in ("dyjsww_summon", "dyjsww_summon_hard"):
+            with self.subTest(branch=branch):
+                planner = Planner({}, {}, None, None, None, Path("unused"), "unused")
+                planner.level_data = {"branches": {branch: {"phases": []}}}
+                planner.features([{"id": "entry", "features": [feature]}])
+                if branch == "dyjsww_summon_hard":
+                    self.assertFalse(planner.issues)
+                    self.assertEqual(
+                        planner.feature_classifications[0]["target_branch"], branch
+                    )
+                else:
+                    self.assertFalse(planner.feature_classifications)
+                    self.assertIn(
+                        "缺少召唤分支：dyjsww_summon_hard", planner.issues[0]["reason"]
+                    )
+
     def test_enemy_blackboard_override_missing_required_keys_is_noop(self):
         records = [
             {

@@ -24,21 +24,29 @@ function renderRelicPickList(ui, ctx) {
     ui.pickList.append(el("div", { className: "empty-note", text: "无匹配藏品" }));
     return;
   }
+  const selectedCounts = new Map();
+  for (const item of form.relics || []) {
+    selectedCounts.set(item.id, (selectedCounts.get(item.id) || 0) + 1);
+  }
   for (const relic of filtered.slice(0, 80)) {
     const tags = relicHintTags(relic);
+    const count = selectedCounts.get(relic.id) || 0;
     ui.pickList.append(
       el(
         "button",
         {
           type: "button",
-          className: "pick-item",
+          className: `pick-item${count > 0 ? " is-selected" : ""}`,
           title: `${relic.name} (${relic.id})${relic.description ? `\n${relic.description}` : ""}`,
           onClick: () => {
             form.relics.push({ id: relic.id, layer: "" });
             onFormChange();
           },
         },
-        el("span", { className: "pick-item-title", text: `+ ${relic.name}` }),
+        el("span", {
+          className: "pick-item-title",
+          text: count > 0 ? `+ ${relic.name}（已选 ×${count}）` : `+ ${relic.name}`,
+        }),
         relic.description
           ? el("span", { className: "pick-item-desc", text: relic.description })
           : null,
@@ -50,10 +58,27 @@ function renderRelicPickList(ui, ctx) {
   }
 }
 
+function formatSquadOptionLabel(squad, nameCounts) {
+  const count = nameCounts.get(squad.name) || 0;
+  if (count <= 1) return squad.name;
+  const levelMap = { 0: "初始", 1: "一阶", 2: "二阶", 3: "三阶" };
+  const levelTag =
+    squad.band_level != null && levelMap[squad.band_level]
+      ? `（${levelMap[squad.band_level]}）`
+      : "";
+  const desc = String(squad.description || "").replace(/\s+/g, " ").trim();
+  const brief = desc.length > 34 ? `${desc.slice(0, 34)}…` : desc;
+  return brief ? `${squad.name}${levelTag} — ${brief}` : `${squad.name}${levelTag} (${squad.id})`;
+}
+
 function renderSquadAndSelectedRelics(ui, ctx) {
   const { squads, relicsCatalog, form, onFormChange } = ctx;
 
   clear(ui.squadBox);
+  const nameCounts = new Map();
+  for (const s of squads || []) {
+    nameCounts.set(s.name, (nameCounts.get(s.name) || 0) + 1);
+  }
   const selectedSquad = (squads || []).find((s) => s.id === form.squad);
   ui.squadBox.append(
     el(
@@ -77,7 +102,8 @@ function renderSquadAndSelectedRelics(ui, ctx) {
               el("option", {
                 value: s.id,
                 selected: form.squad === s.id,
-                text: s.name,
+                title: s.description || s.id,
+                text: formatSquadOptionLabel(s, nameCounts),
               })
             ),
           ]
@@ -97,7 +123,13 @@ function renderSquadAndSelectedRelics(ui, ctx) {
   form.relics.forEach((item, idx) => {
     const meta = (relicsCatalog || []).find((r) => r.id === item.id || r.name === item.id);
     const counterDesc = meta?.inputs?.counter || null;
+    const layerMax = meta?.inputs?.layer_max ?? null;
     const showLayerInput = Boolean(counterDesc) || (item.layer !== "" && item.layer != null);
+    const layerTitle = counterDesc
+      ? layerMax != null
+        ? `${counterDesc}（0–${layerMax}，留空默认 1）`
+        : `${counterDesc}（留空默认 1）`
+      : "藏品层数（留空默认 1）";
     const tags = relicHintTags(meta);
 
     ui.selectedChips.append(
@@ -118,9 +150,10 @@ function renderSquadAndSelectedRelics(ui, ctx) {
           ? el("input", {
               type: "number",
               min: 0,
-              placeholder: "层数",
+              ...(layerMax != null ? { max: layerMax } : {}),
+              placeholder: layerMax != null ? `0–${layerMax}` : "层数",
               dataset: { specPath: `/relics/${idx}/layer` },
-              title: counterDesc ? `${counterDesc}（留空默认 1）` : "藏品层数（留空默认 1）",
+              title: layerTitle,
               value: item.layer ?? "",
               onChange: (e) => {
                 item.layer = e.target.value === "" ? "" : Number(e.target.value);
@@ -169,6 +202,9 @@ export function renderRelicsPanel(container, ctx) {
     searchInput.addEventListener("compositionend", () => {
       composing = false;
       applyFilter();
+    });
+    searchInput.addEventListener("blur", () => {
+      composing = false;
     });
     searchInput.addEventListener("input", () => {
       if (!composing) applyFilter();

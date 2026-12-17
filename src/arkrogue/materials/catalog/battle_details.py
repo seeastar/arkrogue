@@ -204,6 +204,7 @@ class BattleDetails:
         self.enemy_rows = {}
         self.handbook = None
         self.tokens = None
+        self.characters = None
         from arkrogue.materials.formats.index_reader import (
             ResourceIndex,
             Materials,
@@ -230,15 +231,27 @@ class BattleDetails:
             self.enemies.close()
         if self.tokens is not None:
             self.tokens.close()
+        if self.characters is not None:
+            self.characters.close()
         self.reader.close()
         self.index.connection.close()
+
+    def _level(self, key):
+        identity, sep, variant = key.partition("@")
+        stage = self.stages[identity]
+        if not sep:
+            return stage
+        replacements = stage.get("levelReplaceIds") or []
+        if not variant.isdecimal() or not 1 <= int(variant) <= len(replacements):
+            raise ValueError("所选关卡没有此地图变体")
+        return {**stage, "levelId": replacements[int(variant) - 1]}
 
     def source_stamps(self, key):
         from pathlib import Path
         from arkrogue.core.layout import os_path
         from arkrogue.materials.verification import file_identity
 
-        stage = self.stages[key]
+        stage = self._level(key)
         asset = self.index.asset("gamedata/levels/" + stage["levelId"].lower())
         bundle = self.index.bundles[asset["bundle_id"]]["name"]
         source = self.objects.materials.bundle(bundle)
@@ -286,7 +299,7 @@ class BattleDetails:
     def stage(self, key, *, preview=False):
         from arkrogue.materials.formats.signed_assets import verify_signature
 
-        stage = self.stages[key]
+        stage = self._level(key)
         logical = "gamedata/levels/" + stage["levelId"].lower()
         raw = self.objects.text(self.index.asset(logical))
         source = {"logical_name": logical}
@@ -483,6 +496,16 @@ class BattleDetails:
                     if token_row
                     else (self.operators.get(identity) or {})
                 )
+                if not data.get("name"):
+                    if self.characters is None:
+                        self.characters, _ = self.reader.keyed_table(
+                            "gamedata/excel/character_table"
+                        )
+                    char_row = self.characters.read_entry_by_key(
+                        "Torappu.CharacterData", None, "key", identity
+                    )
+                    if char_row and isinstance(char_row.get("value"), dict):
+                        data = char_row["value"]
                 devices.append(
                     {
                         "id": identity,
@@ -494,7 +517,7 @@ class BattleDetails:
                     }
                 )
         return {
-            "id": key,
+            "id": key.partition("@")[0],
             "name": stage["name"],
             "description": stage.get("description"),
             "enemies": rows,

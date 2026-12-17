@@ -1,6 +1,5 @@
 """Black Forest specification fields and battle diagnostics."""
 
-from collections import Counter
 from functools import cache
 from arkrogue.spec.battle_configuration import catalog_collection
 
@@ -8,7 +7,8 @@ import copy
 import json
 from pathlib import Path
 
-from arkrogue.core.contracts import TopicResources
+from arkrogue.spec.topics.resources import battle_resources
+from arkrogue.spec.topics.selection import _selections, _entry_targets
 
 from arkrogue.spec.topics.rogue_6.box_layout import compile_boxes
 from arkrogue.spec.battle_configuration import ENTRY_SCHEMA
@@ -24,6 +24,7 @@ from arkrogue.spec.stage_selection import resolve_stage_selection
 from .stages import (
     EXPLORER_RELIC_SPECS,
     RELIC_STAGE_RULES,
+    ending_relic_hints,
     explorer_relic_options,
     final_stage_id,
 )
@@ -38,10 +39,8 @@ from arkrogue.spec.diagnostics import issue, pointer
 
 
 from arkrogue.spec.compiler import (
-    resolve_name,
     resolve_stage,
     _operators,
-    _selection,
     has_hunting_variant,
 )
 from .validation import default_topic_options as default_topic_options
@@ -63,26 +62,7 @@ DEFAULT_INITIAL_STATE = {
 NAME = "沉沦者的黑流树海"
 
 
-def _duel_roots(topic):
-    directory = f"ui/rogueliketopic/topics/{topic}/roguelikeduel/"
-    return tuple(
-        directory + name
-        for name in (
-            "roguelike_duel_ui_plugin",
-            "roguelike_duel_camera_plugin",
-            "panel_battle_start",
-            "panel_battle_result",
-        )
-    ) + ("ui/rogueliketopic/topics/rogue_4/roguelikeduel/roguelike_duel_camera_plugin",)
-
-
-resources = TopicResources(
-    (
-        "ui/rogueliketopic/topics/rogue_battle_topic_holder",
-        "ui/rogueliketopic/topics/rogue_6/rogue_plugin",
-    ),
-    _duel_roots(ID),
-)
+resources = battle_resources(ID)
 
 
 def _exploration(value, catalog, diagnostics):
@@ -131,161 +111,6 @@ def _exploration(value, catalog, diagnostics):
         ),
     )
     return settings
-
-
-def _selections(spec, catalog, diagnostics):
-    data = catalog.data
-    squad = None
-    if spec.get("squad") is not None and diagnostics.usable("/squad"):
-        squad = diagnostics.check(
-            "/squad",
-            lambda: _selection(
-                spec["squad"], catalog_collection(data, "squads"), "/squad"
-            ),
-        )
-        if squad is not None:
-            diagnostics.check(
-                "/squad",
-                lambda: shared._item(
-                    squad,
-                    catalog_collection(data, "squads"),
-                    "configuration.roguelike.squad",
-                    squad=True,
-                ),
-            )
-    relics = []
-    if diagnostics.usable("/relics", subtree=False):
-        for index, value in enumerate(spec.get("relics", [])):
-            path = f"/relics/{index}"
-            if diagnostics.usable(path):
-                choice = diagnostics.check(
-                    path,
-                    lambda: _selection(value, catalog_collection(data, "relics"), path),
-                )
-                if choice is not None:
-                    relics.append(choice)
-    return squad, relics
-
-
-def _targets(
-    rows, path, definitions, field, catalog, diagnostics, *, name_fields=("name",)
-):
-    targets = []
-    for index, row in enumerate(rows):
-        item_path = f"{path}/{index}"
-        if not diagnostics.usable(item_path):
-            continue
-        errors_before = len(diagnostics.errors)
-        key = diagnostics.check(
-            item_path,
-            lambda: resolve_name(
-                row[field],
-                definitions,
-                item_path + "/" + field,
-                name_fields=name_fields,
-            ),
-        )
-        operators = []
-        for slot, value in enumerate(row["operators"]):
-            target_path = f"{item_path}/operators/{slot}"
-            operators.append(
-                diagnostics.check(
-                    target_path,
-                    lambda: resolve_name(
-                        value,
-                        catalog_collection(catalog.data, "operators"),
-                        target_path,
-                    ),
-                )
-            )
-        if len(diagnostics.errors) == errors_before:
-            targets.append((index, {field: key, "operators": operators}))
-    return targets
-
-
-def _entry_targets(
-    spec, entry, options, catalog, battle_operators, relics, diagnostics
-):
-    data = catalog.data
-    value = spec.get("entry", {})
-    if not isinstance(value, dict):
-        value = {}
-    valid_roster = isinstance(spec.get("operators"), list) and len(
-        battle_operators
-    ) == len(spec["operators"])
-    relics_complete = isinstance(spec.get("relics", []), list) and len(relics) == len(
-        spec.get("relics", [])
-    )
-    selected = [
-        {**relic, "features": catalog_collection(data, "relics")[relic["id"]]["buffs"]}
-        for relic in relics
-    ]
-    emergency_path = "/emergency_operators"
-    if diagnostics.usable(emergency_path, subtree=False):
-        slots = Counter(row["base_id"] for row in battle_operators)
-        for index, value_id in enumerate(spec.get("emergency_operators", [])):
-            path = f"{emergency_path}/{index}"
-            if not diagnostics.usable(path):
-                continue
-            key = diagnostics.check(
-                path,
-                lambda: resolve_name(
-                    value_id, catalog_collection(data, "operators"), path
-                ),
-            )
-            if key is not None:
-                options["emergency_operators"].append(key)
-                if valid_roster and slots[key] <= 0:
-                    diagnostics.add(
-                        path, "该干员不在出战编队中，或标记次数超过实际编队人数"
-                    )
-                slots[key] -= 1
-    for field, key, definitions, name_fields in (
-        (
-            "char_buffs",
-            "id",
-            data["theme_inputs"]["charBuffData"],
-            ("name", "outerName"),
-        ),
-        ("random_targets", "relic_id", catalog_collection(data, "relics"), ("name",)),
-    ):
-        path = f"/entry/{field}"
-        if not diagnostics.usable(path, subtree=False):
-            continue
-        rows = _targets(
-            value.get(field, []),
-            path,
-            definitions,
-            key,
-            catalog,
-            diagnostics,
-            name_fields=name_fields,
-        )
-        seen = set()
-        for index, row in rows:
-            item_path = f"{path}/{index}"
-            identifier = row[key]
-            if identifier in seen:
-                diagnostics.add(
-                    item_path + "/" + key, "重复配置，请合并同一来源的受益干员"
-                )
-            seen.add(identifier)
-            entry[field].append(row)
-            if valid_roster and (field == "char_buffs" or relics_complete):
-                if field == "char_buffs":
-                    diagnostics.check(
-                        item_path,
-                        lambda: shared._entry_char_buffs(
-                            [row], battle_operators, catalog, start_index=index
-                        ),
-                    )
-                else:
-                    diagnostics.check(
-                        item_path,
-                        lambda: shared._entry_random_targets(
-                            [row], battle_operators, selected, start_index=index
-                        ),
-                    )
 
 
 def _rogue_six(spec, catalog, diagnostics, stage_details):
@@ -591,6 +416,10 @@ def stage_hints(catalog, selection, details):
     explorer_relics = explorer_relic_options(catalog, details)
     if explorer_relics:
         hints["explorer_relics"] = explorer_relics
+    stage_id = resolve_stage_selection(catalog, selection)["stage_id"]
+    ending_hints = ending_relic_hints(catalog, stage_id)
+    if ending_hints:
+        hints["ending_relic_hints"] = ending_hints
     return hints
 
 
@@ -822,6 +651,7 @@ def describe():
             "special_enemies",
             "random_spawns",
         ],
+        "operator_flags": ["emergency_operators"],
         "catalog_extensions": ["exploration", "scraps"],
         "topic_schema": copy.deepcopy(_topic_schema()),
         "fields": [

@@ -2,6 +2,8 @@
 
 `arkrogue-spec-v1` 是 ArkRogue 的自包含单场集成战略配置 JSON 格式。机器校验定义见 [battle-spec.schema.json](../../schemas/cli/battle-spec.schema.json)，完整可运行示例见 [examples/](../../examples)。
 
+主题 5 使用同一套公共配置。请参阅[界园参数与支持范围](../development/topics/rogue-5.md)和[难度 9 示例](../../examples/rogue5-normal.json)。
+
 ---
 
 ## 一、最小可运行示例

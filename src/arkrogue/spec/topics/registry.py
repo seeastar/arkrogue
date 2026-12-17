@@ -47,7 +47,10 @@ def list_topics():
     if LEGACY_TOPIC_ID not in _topics:
         from .rogue_6 import topic
 
+        from .rogue_5 import topic as sui
+
         _topics[topic.ID] = topic
+        _topics[sui.ID] = sui
     return tuple(_topics.values())
 
 

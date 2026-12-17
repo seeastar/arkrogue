@@ -97,7 +97,6 @@ class UiController:
                 and not full
                 and isinstance(data, dict)
                 and not data.get("map_preview")
-                and (data.get("box_candidates") or data.get("random_spawn_groups"))
             ):
                 try:
                     full_stage = self._service.query_catalog(

@@ -546,6 +546,59 @@
                 "DOWN",
                 "LEFT"
               ]
+            },
+            "extra_buffs": {
+              "type": "array",
+              "maxItems": 512,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "layer"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "layer": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                }
+              }
+            },
+            "candle_holders": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 256
+            },
+            "zone_type": {
+              "enum": [
+                "NORMAL",
+                "SP"
+              ]
+            },
+            "sp_zone_node_type": {
+              "enum": [
+                "NORMAL",
+                "SKY"
+              ]
+            },
+            "fail_protect": {
+              "type": "boolean"
+            },
+            "battle_fail_display": {
+              "enum": [
+                "NORMAL",
+                "FAIL_R5_SKY"
+              ]
             }
           }
         },

@@ -190,6 +190,10 @@ def summarize_frozen_input(snapshot):
     rogue = snapshot["roguelike"]
     entry, generated = rogue.get("entry", {}), rogue.get("generated_effects", {})
     references = [("藏品", row["id"]) for row in rogue["relics"]]
+    references.extend(
+        ("附加效果", f"{item['id']} ×{item['layer']}")
+        for item in rogue.get("topic_entry", {}).get("extra_buffs", [])
+    )
     if rogue["squad"]:
         references.insert(0, ("分队", rogue["squad"]["id"]))
     references.extend(("既有增益", row["id"]) for row in entry.get("char_buffs", []))
@@ -206,6 +210,11 @@ def summarize_frozen_input(snapshot):
         for index, row in enumerate(snapshot.get("rune_packages", []), 1)
     )
     return {
+        **(
+            {"rules": generated["provenance"]}
+            if any("verification" in row for row in generated.get("provenance", []))
+            else {}
+        ),
         "stage": snapshot["stage"],
         "operators": [
             {"id": row["id"], "name": row["id"]} for row in snapshot["operators"]

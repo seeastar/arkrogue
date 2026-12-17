@@ -29,6 +29,7 @@ namespace ark {
 namespace {
 
 const char* FailurePluginTypeName(std::string_view topic_id) noexcept {
+    if (topic_id == "rogue_5") return "UIRoguelikePluginRL05";
     if (topic_id == "rogue_6") return "UIRoguelikePluginRL06";
     return nullptr;
 }
@@ -1031,6 +1032,21 @@ end)
         if (configuration.squad) AddRelic(list, detail, *configuration.squad, true);
     }
 
+    void PopulateExtraBuffs(Object* input) {
+        if (configuration.topic_entry.extra_buffs.empty()) return;
+        auto* definitions = runtime->GetField<Object*>(RoguelikeTopicDetail(), "relics");
+        auto* list = runtime->GetField<Object*>(input, "extraBuffs");
+        for (const auto& extra : configuration.topic_entry.extra_buffs) {
+            auto* definition = Keep(Call(definitions, "get_Item", {String(extra.id)}));
+            if (!definition) throw std::runtime_error("Missing original extra buff: " + extra.id);
+            auto* buff = New(Type("Torappu", "RoguelikeTopicExtraBuffData"), false);
+            SetText(buff, "id", extra.id);
+            SetReference(buff, "buffs", runtime->GetField<Object*>(definition, "buffs"));
+            runtime->SetField(buff, "layer", extra.layer);
+            Call(list, "Add", {buff});
+        }
+    }
+
     Object* CreateBlackboard(const std::vector<BlackboardValueInput>& values, bool resolve_named_direction = true) {
         auto* result = New(Type("Torappu", "Blackboard"));
         auto* pair_type = Type("Torappu", "Blackboard+DataPair");
@@ -1248,6 +1264,23 @@ end)
                 runtime->SetField(meta, "scrapInventoryValue", *inventory->value);
             }
         }
+        const auto& topic = configuration.topic_entry;
+        if (!topic.zone_type.empty()) {
+            runtime->SetField(meta, "zoneType", Enum("Torappu", "PlayerRoguelikeZoneType", topic.zone_type));
+        }
+        if (!topic.sp_zone_node_type.empty()) {
+            runtime->SetField(meta, "spZoneNodeType", Enum("Torappu", "RoguelikeSpZoneNodeType", topic.sp_zone_node_type));
+        }
+        if (!topic.battle_fail_display.empty()) {
+            runtime->SetField(meta, "battleFailDisplay", Enum("Torappu", "RoguelikeBattleFailDisplay", topic.battle_fail_display));
+        }
+        if (topic.fail_protect) runtime->SetField(meta, "isFailProtect", *topic.fail_protect);
+        if (!topic.candle_holders.empty()) {
+            auto* holders = runtime->GetField<Object*>(meta, "hasCandleHolderBuffCharDict");
+            std::map<std::string, std::int32_t> counts;
+            for (const auto& id : topic.candle_holders) ++counts[id];
+            for (auto& [id, count] : counts) Call(holders, "Add", {String(id), &count});
+        }
         auto* emergency = runtime->GetField<Object*>(meta, "employCharDict");
         std::map<std::string, std::int32_t> emergency_counts;
         for (const auto& id : configuration.entry.emergency_operators) {
@@ -1363,6 +1396,7 @@ end)
         EmptyCollection(result, "relicBuffs");
         EmptyCollection(result, "extraBuffs");
         PopulateRelics(result);
+        PopulateExtraBuffs(result);
         if (configuration.generated_effects) {
             PopulateOuterBuffs(result, configuration.generated_effects->outer_buffs,
                                !configuration.generated_effects->original_entry);

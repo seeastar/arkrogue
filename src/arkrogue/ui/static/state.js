@@ -34,11 +34,11 @@ export function createEmptyState(topicId = "rogue_6") {
     relics: [],
     topic: {},
     entry: {
-      hp: 8,
-      max_hp: 8,
-      shield: 0,
-      gold: 8,
-      remain_population: 6,
+      hp: topicId === "rogue_5" ? "" : 8,
+      max_hp: topicId === "rogue_5" ? "" : 8,
+      shield: topicId === "rogue_5" ? "" : 0,
+      gold: topicId === "rogue_5" ? "" : 8,
+      remain_population: topicId === "rogue_5" ? "" : 6,
       initial_cost: "",
       char_buffs: [],
       random_targets: [],
@@ -157,14 +157,23 @@ export function buildSpec(form) {
   }
 
   const emergency = [];
+  const candleHolders = [];
   for (const op of form.operators) {
     if (op.emergency) emergency.push(op.id);
+    if (op.candleHolder) candleHolders.push(op.id);
   }
-  if (emergency.length > 0) {
+  if (form.topicId !== "rogue_5" && emergency.length > 0) {
     spec.emergency_operators = emergency;
   }
 
   const topicCopy = structuredClone(form.topic || {});
+  if (form.topicId === "rogue_5") {
+    if (candleHolders.length > 0) {
+      topicCopy.candle = { ...(topicCopy.candle || {}), holders: candleHolders };
+    } else if (topicCopy.candle) {
+      delete topicCopy.candle.holders;
+    }
+  }
   if (topicCopy.scraps) {
     const items = topicCopy.scraps.items || {};
     const nonEmptyItems = {};
@@ -189,6 +198,17 @@ export function buildSpec(form) {
     }
   }
   const cleanedTopic = cleanObject(topicCopy);
+  if (form.topicId === "rogue_5") {
+    for (const key of ["wrath", "extra_buffs", "enemy_hp_ratios"]) {
+      if (Array.isArray(topicCopy[key])) cleanedTopic[key] = topicCopy[key];
+    }
+    for (const [key, field] of [["exploration", "developments"], ["candle", "holders"], ["copper", "active_effects"]]) {
+      if (Array.isArray(topicCopy[key]?.[field])) {
+        cleanedTopic[key] ??= {};
+        cleanedTopic[key][field] = topicCopy[key][field];
+      }
+    }
+  }
   if (Object.keys(cleanedTopic).length > 0) {
     spec.topic = cleanedTopic;
   }
@@ -294,6 +314,10 @@ export function loadSpecIntoState(rawSpec) {
   for (const id of rawSpec.emergency_operators || []) {
     emergencyBudget.set(id, (emergencyBudget.get(id) || 0) + 1);
   }
+  const candleBudget = new Map();
+  for (const id of rawSpec.topic?.candle?.holders || []) {
+    candleBudget.set(id, (candleBudget.get(id) || 0) + 1);
+  }
 
   state.operators = (rawSpec.operators || []).map((entry) => {
     const obj = typeof entry === "string" ? { id: entry } : { ...entry };
@@ -301,6 +325,9 @@ export function loadSpecIntoState(rawSpec) {
     const remaining = emergencyBudget.get(id) || 0;
     const emergency = remaining > 0;
     if (emergency) emergencyBudget.set(id, remaining - 1);
+    const candleRemaining = candleBudget.get(id) || 0;
+    const candleHolder = candleRemaining > 0;
+    if (candleHolder) candleBudget.set(id, candleRemaining - 1);
 
     let moduleMode = "default";
     let moduleId = "";
@@ -330,6 +357,7 @@ export function loadSpecIntoState(rawSpec) {
       trust: obj.trust ?? "",
       potential: obj.potential ?? "",
       emergency,
+      candleHolder,
     };
   });
 
@@ -350,11 +378,11 @@ export function loadSpecIntoState(rawSpec) {
 
   if (rawSpec.entry && typeof rawSpec.entry === "object") {
     state.entry = {
-      hp: rawSpec.entry.hp ?? 8,
-      max_hp: rawSpec.entry.max_hp ?? 8,
-      shield: rawSpec.entry.shield ?? 0,
-      gold: rawSpec.entry.gold ?? 8,
-      remain_population: rawSpec.entry.remain_population ?? 6,
+      hp: rawSpec.entry.hp ?? state.entry.hp,
+      max_hp: rawSpec.entry.max_hp ?? state.entry.max_hp,
+      shield: rawSpec.entry.shield ?? state.entry.shield,
+      gold: rawSpec.entry.gold ?? state.entry.gold,
+      remain_population: rawSpec.entry.remain_population ?? state.entry.remain_population,
       initial_cost: rawSpec.entry.initial_cost ?? "",
       char_buffs: Array.isArray(rawSpec.entry.char_buffs)
         ? structuredClone(rawSpec.entry.char_buffs)

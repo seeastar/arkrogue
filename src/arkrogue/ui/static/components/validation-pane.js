@@ -1,19 +1,35 @@
 import { clear, el } from "./dom.js";
 import { formatSessionState } from "./session-bar.js";
 import { isValidSeedValue } from "../state.js";
+import { resolveSuiMapDisplay } from "./stage-picker.js";
 
 function formatSpecPathLabel(path) {
   if (!path || typeof path !== "string") return "";
-  if (path.startsWith("/stage") || path.startsWith("/box_layout") || path.startsWith("/special_enemies") || path.startsWith("/random_spawns") || path === "/topic/is_hunting") {
+  if (
+    path.startsWith("/stage") ||
+    path.startsWith("/box_layout") ||
+    path.startsWith("/special_enemies") ||
+    path.startsWith("/random_spawns") ||
+    path === "/topic/is_hunting" ||
+    path === "/topic/variant"
+  ) {
     return "主题与关卡";
   }
-  if (path.startsWith("/operators") || path.startsWith("/defaults") || path.startsWith("/emergency_operators")) {
+  if (
+    path.startsWith("/operators") ||
+    path.startsWith("/defaults") ||
+    path.startsWith("/emergency_operators") ||
+    path.startsWith("/topic/candle")
+  ) {
     return "干员与练度";
   }
   if (path.startsWith("/squad") || path.startsWith("/relics")) {
     return "分队与藏品";
   }
   if (path.startsWith("/topic/scraps")) return "高级配置 · 零件";
+  if (path.startsWith("/topic/wrath")) return "高级配置 · 岁时";
+  if (path.startsWith("/topic/copper")) return "高级配置 · 通宝";
+  if (path.startsWith("/topic/sky")) return "高级配置 · 岁兽残识";
   if (path === "/topic/wind_direction" || path === "/topic/blackflow_group" || path.includes("weather")) {
     return "高级配置 · 天气";
   }
@@ -22,6 +38,19 @@ function formatSpecPathLabel(path) {
   }
   if (path.startsWith("/entry") || path === "/seed") return "高级配置 · 入场状态";
   return path;
+}
+
+function formatVariantBadge(variant) {
+  if (!variant || variant === "original") return "";
+  if (variant === "afterglow") return "DLC1 改版";
+  if (variant === "unstable_constant") return "失恒常量";
+  const dlcLetter = /^(dlc\d+)_([a-z])$/i.exec(variant);
+  if (dlcLetter) return `${dlcLetter[1].toUpperCase()} 变体 ${dlcLetter[2].toUpperCase()}`;
+  const dlcOnly = /^(dlc\d+)$/i.exec(variant);
+  if (dlcOnly) return `${dlcOnly[1].toUpperCase()} 改版`;
+  const altLetter = /^alt_([a-z])$/i.exec(variant);
+  if (altLetter) return `变体 ${altLetter[1].toUpperCase()}`;
+  return "变体";
 }
 
 function renderDiagnosticItems(items, cls, prefix, onJumpToPath) {
@@ -159,27 +188,42 @@ function buildPreBattleCard(validation, form, stages) {
 
   const modeTags = [];
   if (stageEntry?.difficulty === "emergency") modeTags.push("紧急");
-  if (stageEntry?.variant && stageEntry.variant !== "original") {
-    modeTags.push(stageEntry.variant === "afterglow" ? "DLC1 改版" : stageEntry.variant);
-  }
+  const variantTag = formatVariantBadge(stageEntry?.variant);
+  if (variantTag) modeTags.push(variantTag);
   if (form.topic?.is_hunting) modeTags.push("追猎");
 
   const stageTitle = summary?.stage?.name
     ? `${summary.stage.name}${modeTags.length ? ` [${modeTags.join(" / ")}]` : ""}`
     : stageEntry?.name || "未选择关卡";
 
-  const entrySummary = `生命 ${form.entry.hp}/${form.entry.max_hp} · 护盾 ${form.entry.shield || 0} · 源石锭 ${form.entry.gold ?? 0} · 希望 ${form.entry.remain_population ?? 0}`;
+  const hasCustomEntry =
+    form.entry.hp !== "" ||
+    form.entry.max_hp !== "" ||
+    form.entry.gold !== "" ||
+    form.entry.remain_population !== "";
+  const entrySummary =
+    form.topicId === "rogue_5" && !hasCustomEntry
+      ? "按当前难度自动默认"
+      : `生命 ${form.entry.hp !== "" ? form.entry.hp : "默认"}/${form.entry.max_hp !== "" ? form.entry.max_hp : "默认"} · 护盾 ${form.entry.shield || 0} · 源石锭 ${form.entry.gold !== "" ? form.entry.gold : "默认"} · 希望 ${form.entry.remain_population !== "" ? form.entry.remain_population : "默认"}`;
   const seedSummary = form.manualSeed
     ? isValidSeedValue(form.seed)
       ? `固定种子（${Number(form.seed)}）`
       : "固定种子（待填写）"
     : "随机种子（开战时自动生成）";
 
+  const suiMapSummary =
+    form.topicId === "rogue_5" && stageEntry
+      ? resolveSuiMapDisplay(stageEntry, form.topic, validation)
+      : null;
+
   const kv = el(
     "dl",
     { className: "summary-kv" },
     el("dt", { text: "当前关卡" }),
     el("dd", { text: stageTitle }),
+    ...(suiMapSummary
+      ? [el("dt", { text: "实际地图" }), el("dd", { text: suiMapSummary })]
+      : []),
     el("dt", { text: "参战队伍" }),
     el("dd", {
       text: `${form.operators.length} 名干员 · ${form.relics.length} 件藏品`,
@@ -248,13 +292,25 @@ function buildPreBattleCard(validation, form, stages) {
     }
   }
 
+  const isExperimental = Boolean(summary?.experimental || form.topicId === "rogue_5");
   return el(
     "section",
     { className: "panel", "aria-label": "进场前状态确认" },
     el(
       "div",
       { className: "panel-header" },
-      el("h2", { text: "进场前状态确认" }),
+      el(
+        "div",
+        { className: "row-inline", style: "gap:8px;align-items:center;" },
+        el("h2", { text: "进场前状态确认" }),
+        isExperimental
+          ? el("span", {
+              className: "badge badge-warn",
+              text: "实验性",
+              title: "当前主题为实验性支持，规则由原表与资料重建",
+            })
+          : null
+      ),
       el("span", { className: "muted", text: `${effects.length} 项加成来源` })
     ),
     kv,

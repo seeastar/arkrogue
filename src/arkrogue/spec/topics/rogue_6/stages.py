@@ -31,6 +31,95 @@ EXPLORER_RELIC_SPECS = (
     ),
 )
 
+_ENDING_RELIC_RULES = {
+    "ro6_b_5": {
+        "recommended": (
+            (
+                "rogue_6_relic_final_1",
+                "结局二前置必经（与沙盘β至少持其一），我方费用 +2",
+            ),
+            (
+                "rogue_6_relic_final_2",
+                "结局二前置必经（与沙盘α至少持其一），我方费用 +3",
+            ),
+        ),
+        "optional": (),
+    },
+    "ro6_b_5_b": {
+        "recommended": (
+            (
+                "rogue_6_relic_final_1",
+                "结局二前置必经（与沙盘β至少持其一），我方费用 +2",
+            ),
+            (
+                "rogue_6_relic_final_2",
+                "结局二前置必经（与沙盘α至少持其一），我方费用 +3",
+            ),
+            ("rogue_6_relic_final_8", "进入失恒常量必经，所有干员再部署时间 +50%"),
+        ),
+        "optional": (),
+    },
+    "ro6_b_6": {
+        "recommended": (
+            ("rogue_6_relic_final_3", "结局三前置必经，全敌生命 +20%、我方生命 -40%"),
+        ),
+        "optional": (
+            ("rogue_6_relic_final_4", "机制削弱：首领首次「灾厄之口」不摧毁危朽"),
+            ("rogue_6_relic_final_5", "机制削弱：降低首领「灾厄之口」伤害"),
+            ("rogue_6_relic_final_6", "机制削弱：阻止「灾厄之口」封锁待部署区"),
+        ),
+    },
+    "ro6_b_7": {
+        "recommended": (
+            ("rogue_6_relic_final_8", "结局四终战必经，所有干员再部署时间 +50%"),
+        ),
+        "optional": (
+            ("rogue_6_relic_final_10", "主动加难并切换为含额外敌人的加强版地图"),
+        ),
+    },
+    "ro6_b_7_b": {
+        "recommended": (
+            ("rogue_6_relic_final_8", "结局四终战必经，所有干员再部署时间 +50%"),
+        ),
+        "optional": (),
+    },
+}
+
+
+def ending_relic_hints(catalog, stage_id):
+    """Return non-blocking recommended/optional ending relics for a boss stage."""
+    spec = _ENDING_RELIC_RULES.get(stage_id)
+    if not spec:
+        return None
+    required_ids = {
+        relic for relic, _, target in RELIC_STAGE_RULES if target == stage_id
+    }
+    relics = catalog_collection(catalog, "relics")
+
+    def _build(entries):
+        items = []
+        for relic_id, reason in entries:
+            if relic_id in required_ids:
+                continue
+            row = relics.get(relic_id)
+            if not isinstance(row, dict):
+                continue
+            items.append(
+                {
+                    "id": relic_id,
+                    "name": row.get("name") or relic_id,
+                    "usage": plain(row.get("usage")),
+                    "reason": reason,
+                }
+            )
+        return items
+
+    recommended = _build(spec["recommended"])
+    optional = _build(spec["optional"])
+    if not recommended and not optional:
+        return None
+    return {"recommended": recommended, "optional": optional}
+
 
 def has_explorer_hidden_device(details):
     if not isinstance(details, dict):

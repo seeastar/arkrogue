@@ -25,7 +25,7 @@ ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选�
 
 ~~~powershell
 ./arkrogue.cmd setup
-./arkrogue.cmd serve --detach
+./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
 ~~~
 
@@ -40,15 +40,15 @@ ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选�
 
 ## 查询可用参数与编写配置
 
-用 `./arkrogue.cmd catalog topics` 查询可用主题，再用 `./arkrogue.cmd catalog topic --json` 查看主题 Schema、字段说明和扩展目录类别。主题 6 可用 `catalog exploration` 查询探索参数，用 `catalog scraps` 查询零件。只有一个可用主题时可以省略 `--topic`。
+用 `./arkrogue.cmd catalog topics` 查询可用主题，再用 `./arkrogue.cmd catalog topic --topic rogue_6 --json` 查看主题 Schema、字段说明和扩展目录类别。主题 6 可用 `catalog exploration` 查询探索参数，用 `catalog scraps` 查询零件。只有一个可用主题时可以省略 `--topic`。
 
 ~~~powershell
-./arkrogue.cmd catalog stages --query 猎犬病原
-./arkrogue.cmd catalog stage ro6_n_1_2
+./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原
+./arkrogue.cmd catalog stage ro6_n_1_2 --topic rogue_6
 ./arkrogue.cmd catalog operators --query 维什戴尔
-./arkrogue.cmd catalog relics
-./arkrogue.cmd catalog squads
-./arkrogue.cmd draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
+./arkrogue.cmd catalog relics --topic rogue_6
+./arkrogue.cmd catalog squads --topic rogue_6
+./arkrogue.cmd draft --topic rogue_6 --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ./arkrogue.cmd validate battle.json
 ~~~
 

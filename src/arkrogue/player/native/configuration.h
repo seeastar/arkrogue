@@ -76,6 +76,12 @@ struct ScrapInventoryInput {
 };
 
 struct TopicEntryInput {
+    std::vector<RelicInput> extra_buffs;
+    std::vector<std::string> candle_holders;
+    std::string zone_type;
+    std::string sp_zone_node_type;
+    std::string battle_fail_display;
+    std::optional<bool> fail_protect;
     std::optional<ScrapInventoryInput> scrap_inventory;
     std::string wind_direction;
 };

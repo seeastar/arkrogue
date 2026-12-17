@@ -53,6 +53,18 @@ class ValidatedConfiguration:
             code="configuration.frozen_input_invalid",
         )
         topic_entry = value.get("roguelike", {}).get("topic_entry", {})
+        applied = {r["id"] for r in value["roguelike"]["relics"]}
+        squad = value["roguelike"].get("squad")
+        if squad:
+            applied.add(squad.get("relic_id", squad["id"]))
+        for index, effect in enumerate(topic_entry.get("extra_buffs", ())):
+            if effect["id"] in applied:
+                raise DomainError(
+                    f"附加效果重复指定 {effect['id']}",
+                    code="configuration.frozen_input_invalid",
+                    phase="contract",
+                    path=f"/roguelike/topic_entry/extra_buffs/{index}/id",
+                )
         seen_enemies = set()
         for index, enemy in enumerate(topic_entry.get("enemy_hp_ratios", ())):
             identifier = enemy["id"]

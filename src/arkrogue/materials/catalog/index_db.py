@@ -14,7 +14,7 @@ from arkrogue.core.layout import logical_path, os_path
 from arkrogue.materials.verification import file_identity
 
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _COLLECTIONS = frozenset(
     ("operators", "skills", "modules", "templates", "stages", "relics", "squads")
 )

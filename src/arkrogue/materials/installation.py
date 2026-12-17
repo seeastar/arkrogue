@@ -338,11 +338,26 @@ class MaterialInstallation:
         with state_lease(self.state):
             catalog = self.layout.catalog(directory)
             common = self.layout.common_catalog(directory)
-            missing = [
-                topic
-                for topic in topic_ids
-                if not self.layout.topic_catalog(directory, topic).is_file()
-            ]
+            missing = []
+            for topic in topic_ids:
+                topic_file = self.layout.topic_catalog(directory, topic)
+                if not topic_file.is_file():
+                    missing.append(topic)
+                elif topic == "rogue_5":
+                    try:
+                        payload = json.loads(topic_file.read_bytes())
+                        ext = (payload.get("extensions") or {}).get("exploration") or {}
+                        sel = payload.get("stage_selection") or {}
+                        entries = sel.get("entries") or {}
+                        b10b = entries.get("ro5_b_10_b") or {}
+                        if "copper" in ext and (
+                            "copper_items" not in ext
+                            or "1" not in (sel.get("layers") or {})
+                            or (b10b and "variant_label" not in b10b)
+                        ):
+                            missing.append(topic)
+                    except (OSError, ValueError):
+                        missing.append(topic)
             if not missing and catalogs_ready(catalog):
                 return
             selected = missing if common.is_file() else topic_ids

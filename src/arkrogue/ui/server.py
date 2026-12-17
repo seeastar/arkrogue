@@ -297,6 +297,10 @@ def run_ui_server(
 ):
     output = stream or sys.stdout
     server = create_ui_server(state=state, host=host, port=port)
+    try:
+        server.controller._service.ensure_catalogs_up_to_date()
+    except Exception:
+        pass
     url = server.url
     print(f"ArkRogue Web UI 已启动：{url}", file=output, flush=True)
     print(

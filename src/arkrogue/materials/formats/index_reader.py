@@ -257,6 +257,28 @@ class Materials:
 
     def layer_entry(self, name, active, layer):
         base = self.streaming_entries.get(name)
+        if (
+            base is None
+            and layer == "StreamingAssets/AB/Windows"
+            and active.get("hash")
+        ):
+            # 同一逻辑包在安装与热更清单中可能使用不同的打包后缀。
+            family = re.sub(r"\.[0-9a-f]{6}\.ab$", "", name)
+            if family != name:
+                if not hasattr(self, "_streaming_families"):
+                    self._streaming_families = {}
+                    for path, row in self.streaming_entries.items():
+                        stem = re.sub(r"\.[0-9a-f]{6}\.ab$", "", path)
+                        if stem != path and row.get("hash"):
+                            self._streaming_families.setdefault(
+                                (stem, row["hash"]), []
+                            ).append(row)
+                matches = self._streaming_families.get((family, active["hash"]), [])
+                if len(matches) == 1 and re.fullmatch(
+                    r"[0-9a-fA-F]{32}", matches[0].get("md5") or ""
+                ):
+                    base = matches[0]
+                    normalized(base["name"])
         # HotUpdater._CheckIfAssetDirty44538 compares the original logical hash.
         # Matching hashes can have different packaging sizes and MD5 values.
         if (
@@ -320,7 +342,12 @@ class Materials:
         failures = []
         for layer in ("PersistentData/Bundles", "StreamingAssets/AB/Windows"):
             layer_expected = self.layer_entry(name, expected, layer)
-            relative = f"Arknights_Data/{layer}/{name}"
+            physical = (
+                layer_expected.get("name", name)
+                if layer_expected is not expected
+                else name
+            )
+            relative = f"Arknights_Data/{layer}/{physical}"
             if relative not in self.files:
                 continue
             try:
@@ -416,7 +443,12 @@ class Materials:
         candidates = []
         for layer in ("PersistentData/Bundles", "StreamingAssets/AB/Windows"):
             layer_expected = self.layer_entry(name, expected, layer)
-            relative = f"Arknights_Data/{layer}/{name}"
+            physical = (
+                layer_expected.get("name", name)
+                if layer_expected is not expected
+                else name
+            )
+            relative = f"Arknights_Data/{layer}/{physical}"
             path = self.official_client / relative
             io_path = os_path(path)
             declared = layer_expected.get("md5", "")

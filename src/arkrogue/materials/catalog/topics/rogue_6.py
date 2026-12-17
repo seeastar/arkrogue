@@ -236,53 +236,9 @@ def exploration_catalog(topic):
     weather = topic["modules"]["rogue_6"]["weather"]
     development = topic["customizeData"]["rl06"]
 
-    def difficulties_by_identity(rows):
-        result = {}
-        for row in rows:
-            key = f"{row['modeDifficulty']}:{row['grade']}"
-            if key in result:
-                raise ValueError(f"原版难度的模式与等级身份重复：{key}")
-            result[key] = row
-        return result
+    from .common import difficulty_catalog
 
-    definitions = difficulties_by_identity(detail["difficulties"])
-    extensions = difficulties_by_identity(development["difficulties"])
-    groups = detail["difficultyUpgradeRelicGroups"]
-    for group_id, group in groups.items():
-        for row in group["relicData"]:
-            if row["relicId"] not in detail["relics"]:
-                raise ValueError(
-                    f"原版难度藏品组引用不存在的效果条目：{group_id}/{row['relicId']}"
-                )
-
-    def relic_choices(definition):
-        if definition is None:
-            return None
-        choices = {}
-        for group_id, group in groups.items():
-            selected = None
-            # GetRelicItemIdByEquivalentGrade32061：按原列表保留最后一个合格项。
-            for row in group["relicData"]:
-                if row["equivalentGrade"] <= definition["equivalentGrade"]:
-                    selected = row["relicId"]
-            choices[group_id] = selected
-        return choices
-
-    difficulties = {
-        key: {
-            "id": key,
-            "name": definitions.get(key, {}).get("name"),
-            "definition": definitions.get(key),
-            "topic_extension": extensions.get(key),
-            "relic_choices_by_table_equivalent_grade": relic_choices(
-                definitions.get(key)
-            ),
-        }
-        for key in sorted(
-            definitions.keys() | extensions.keys(),
-            key=lambda key: tuple(int(part) for part in key.split(":")),
-        )
-    }
+    difficulties = difficulty_catalog(detail, development)
     portals = detail["gameConst"]["portalZones"]
     if len(set(portals)) != len(portals) or set(portals) - detail["zones"].keys():
         raise ValueError("原版门户区域名单重复或引用不存在的区域")
@@ -306,7 +262,7 @@ def exploration_catalog(topic):
         "variations": detail["variationData"],
         "portal_zone_ids": portals,
         "common_development": development["commonDevelopment"],
-        "difficulty_relic_groups": groups,
+        "difficulty_relic_groups": detail["difficultyUpgradeRelicGroups"],
         "node_type_definitions": detail["nodeTypeData"],
         # 显示表没有生成池；null 表示未查明，不能解释为空集合或无限制。
         "occurrence_rules": {"stages": None, "main_weathers": None, "variations": None},

@@ -50,6 +50,9 @@ BOX_TYPES = {
     "trap_322_shrbox": "珍稀恶笼草",
     "trap_323_shsbox": "伪装恶笼草",
     "trap_320_shtlbx": "丰饶树冢",
+    "trap_223_dynbox": "宝葫芦",
+    "trap_224_dyrbox": "铁葫芦",
+    "trap_225_dysbox": "怪葫芦",
 }
 
 SPECIAL_ENEMIES = frozenset(

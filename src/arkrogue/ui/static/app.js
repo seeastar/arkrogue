@@ -7,7 +7,12 @@ import {
   loadSpecIntoState,
 } from "./state.js";
 import { renderSessionBar } from "./components/session-bar.js";
-import { renderStagePicker, renderTopicSwitcher } from "./components/stage-picker.js";
+import {
+  renderStagePicker,
+  renderTopicSwitcher,
+  resolveEffectiveSuiVariant,
+  resolveSuiMapDisplay,
+} from "./components/stage-picker.js";
 import { renderSquadBuilder, updateOperatorAttributesView } from "./components/squad-builder.js";
 import { renderRelicsPanel } from "./components/relics-panel.js";
 import { renderAdvancedPanel } from "./components/advanced-panel.js";
@@ -39,6 +44,7 @@ const appState = {
   form: createEmptyState("rogue_6"),
   operatorAttributes: [],
   stageDetail: null,
+  stageDetailKey: null,
   stageLoading: false,
   validation: null,
   validating: false,
@@ -54,6 +60,7 @@ const appState = {
 let validateTimer = null;
 let attrTimer = null;
 let attrRequestSeq = 0;
+let topicSwitchSeq = 0;
 let formInitializedFromImport = false;
 let pollTimer = null;
 
@@ -236,6 +243,12 @@ function jumpToSpecPath(rawPath, message = "") {
     openAccordionByKey("entry");
   } else if (path.startsWith("/topic/scraps")) {
     openAccordionByKey("topic:零件");
+  } else if (path.startsWith("/topic/wrath")) {
+    openAccordionByKey("topic:岁时");
+  } else if (path.startsWith("/topic/copper")) {
+    openAccordionByKey("topic:通宝");
+  } else if (path.startsWith("/topic/sky")) {
+    openAccordionByKey("topic:岁兽残识");
   } else if (
     path === "/topic/wind_direction" ||
     path === "/topic/blackflow_group" ||
@@ -329,17 +342,20 @@ function renderStageRegion() {
   });
 
   renderStagePicker(document.getElementById("stagePicker"), {
+    topicDescriptor: appState.topicDescriptor,
     stages: appState.catalogs.stages,
     relicsCatalog: appState.catalogs.relics,
     filterText: appState.filters.stage,
     selectedStageId: appState.form.stageId,
     stageDetail: appState.stageDetail,
     stageLoading: appState.stageLoading,
+    validation: appState.validation,
     form: appState.form,
     onFilterChange: (text) => {
       appState.filters.stage = text;
     },
     onSelectStage: handleSelectStage,
+    onVariant: (index) => handleSelectStage(appState.form.stageId, index),
     onAddRelicById: (relicId) => {
       if (!appState.form.relics.some((r) => r.id === relicId)) {
         appState.form.relics.push({ id: relicId, layer: "" });
@@ -372,6 +388,7 @@ function renderSquadRegion() {
     `${appState.form.operators.length} 名参战干员`;
 
   renderSquadBuilder(document.getElementById("squadBuilder"), {
+    topicDescriptor: appState.topicDescriptor,
     operatorsCatalog: appState.catalogs.operators,
     filterText: appState.filters.operator,
     form: appState.form,
@@ -395,6 +412,7 @@ function renderSquadRegion() {
         trust: "",
         potential: "",
         emergency: false,
+        candleHolder: false,
       });
       renderSquadRegion();
       renderAdvancedRegion();
@@ -432,8 +450,17 @@ function renderRelicsRegion() {
 }
 
 function renderAdvancedRegion() {
+  const subtitle = document.getElementById("advancedPanelSubtitle");
+  if (subtitle) {
+    subtitle.textContent =
+      appState.topicDescriptor?.id === "rogue_5"
+        ? "探索、岁时、通宝、入场状态与随机种子"
+        : "探索、天气、零件、入场状态与随机种子";
+  }
   renderAdvancedPanel(document.getElementById("advancedPanel"), {
     topicDescriptor: appState.topicDescriptor,
+    stage: appState.catalogs.stages.find(row => row.stage_id === appState.form.stageId),
+    onVariant: (index) => handleSelectStage(appState.form.stageId, index),
     catalogExtensions: appState.catalogs.extensions,
     operatorsCatalog: appState.catalogs.operators,
     relicsCatalog: appState.catalogs.relics,
@@ -450,6 +477,10 @@ function renderAdvancedRegion() {
       }
     },
     onFormChange: () => {
+      if (refreshStageDetailIfNeeded()) {
+        return;
+      }
+      renderStageRegion();
       renderAdvancedRegion();
       renderValidationRegion();
       scheduleValidate(false);
@@ -526,6 +557,16 @@ function scheduleValidate(immediate = false) {
     } finally {
       appState.validating = false;
       renderValidationRegion();
+      if (appState.form.topicId === "rogue_5") {
+        const hint = document.querySelector("[data-sui-active-map]");
+        if (hint) {
+          const stage = appState.catalogs.stages.find(
+            (row) => row.stage_id === appState.form.stageId
+          );
+          const text = resolveSuiMapDisplay(stage, appState.form.topic, appState.validation);
+          hint.textContent = text ? `当前实际使用：${text}` : "";
+        }
+      }
       const nextTopic = appState.validation?.summary?.topic || {};
       const nextKey = JSON.stringify({
         w: nextTopic.wind_available,
@@ -612,10 +653,85 @@ function applyDefaultDevelopments(form, extensions) {
   form.topic.exploration.developments = ids;
 }
 
+function previewKey(form) {
+  if (!form.stageId) return "";
+  if (form.topicId === "rogue_5") {
+    const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === form.stageId);
+    const effective = resolveEffectiveSuiVariant(stageEntry, form.topic);
+    return effective > 0 ? `${form.stageId}@${effective}` : form.stageId;
+  }
+  return form.stageId;
+}
+
 let stageDetailSeq = 0;
 
-async function handleSelectStage(stageId) {
+function refreshStageDetailIfNeeded() {
+  if (!appState.form.stageId) return false;
+  const key = previewKey(appState.form);
+  if (!key || key === appState.stageDetailKey) return false;
   const seq = ++stageDetailSeq;
+  appState.stageDetailKey = key;
+  appState.form.boxLayout = [];
+  appState.form.boxLayoutStageId = null;
+  appState.form.specialEnemies = [];
+  appState.form.specialEnemiesStageId = null;
+  appState.form.specialEnemiesExplicit = false;
+  appState.form.randomSpawns = {};
+  appState.form.randomSpawnsStageId = null;
+  appState.form.randomSpawnsExplicit = false;
+  appState.stageDetail = null;
+  appState.stageLoading = true;
+  renderStageRegion();
+  renderAdvancedRegion();
+  renderValidationRegion();
+  api
+    .getStageDetail(key, { topic: appState.form.topicId })
+    .then((res) => {
+      if (seq !== stageDetailSeq) return;
+      appState.stageDetail = res.data;
+    })
+    .catch((error) => {
+      if (seq !== stageDetailSeq) return;
+      setBanner(`加载单关详情失败：${error.message}`, "error");
+    })
+    .finally(() => {
+      if (seq !== stageDetailSeq) return;
+      appState.stageLoading = false;
+      renderStageRegion();
+      renderAdvancedRegion();
+      scheduleValidate(false);
+    });
+  return true;
+}
+
+async function handleSelectStage(stageId, variant = null) {
+  const seq = ++stageDetailSeq;
+  if (appState.form.topicId === "rogue_5") {
+    if (variant == null) {
+      delete appState.form.topic.variant;
+    } else {
+      appState.form.topic.variant = variant;
+    }
+    const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === stageId);
+    const layerFloor = Number(stageEntry?.layers?.[0]);
+    if (
+      Number.isInteger(layerFloor) &&
+      layerFloor >= 1 &&
+      layerFloor <= 8 &&
+      !appState.form.topic?.exploration?.zone_id
+    ) {
+      const zoneRow = (appState.catalogs.extensions?.exploration?.zones || []).find(
+        (z) => !z.is_sky && z.floor === layerFloor
+      );
+      if (!appState.form.topic.exploration) appState.form.topic.exploration = {};
+      if (zoneRow) {
+        appState.form.topic.exploration.zone_id = zoneRow.id;
+      }
+      if (!appState.form.topic.exploration.normal_zone_visits) {
+        appState.form.topic.exploration.normal_zone_visits = layerFloor;
+      }
+    }
+  }
   appState.form.stageId = stageId;
   appState.form.boxLayout = [];
   appState.form.boxLayoutStageId = null;
@@ -627,12 +743,14 @@ async function handleSelectStage(stageId) {
   appState.form.randomSpawnsExplicit = false;
   delete appState.form.topic.is_hunting;
   delete appState.form.topic.blackflow_group;
+  const detailKey = previewKey(appState.form);
+  appState.stageDetailKey = detailKey;
   appState.stageDetail = null;
   appState.stageLoading = true;
   renderStageRegion();
   renderAdvancedRegion();
   try {
-    const res = await api.getStageDetail(stageId, { topic: appState.form.topicId });
+    const res = await api.getStageDetail(detailKey, { topic: appState.form.topicId });
     if (seq !== stageDetailSeq) return;
     appState.stageDetail = res.data;
   } catch (error) {
@@ -647,7 +765,16 @@ async function handleSelectStage(stageId) {
   }
 }
 
-async function loadTopicCatalogs(topicId) {
+function resetAllFilters() {
+  appState.filters.stage = "";
+  appState.filters.operator = "";
+  appState.filters.relic = "";
+  appState.filters.scrap = "";
+  appState.filters.charBuff = "";
+  appState.filters.copper = "";
+}
+
+async function fetchTopicSnapshot(topicId) {
   const [descriptor, stagesRes, operatorsRes, squadsRes, relicsRes] = await Promise.all([
     api.describeTopic(topicId),
     api.queryCatalog("stages", { topic: topicId }),
@@ -655,37 +782,56 @@ async function loadTopicCatalogs(topicId) {
     api.queryCatalog("squads", { topic: topicId }),
     api.queryCatalog("relics", { topic: topicId }),
   ]);
-  appState.topicDescriptor = descriptor;
-  appState.catalogs.stages = stagesRes.data || [];
-  appState.catalogs.operators = operatorsRes.data || [];
-  appState.catalogs.squads = squadsRes.data || [];
-  appState.catalogs.relics = relicsRes.data || [];
-  appState.catalogs.extensions = {};
-
+  const extensions = {};
   const extKinds = descriptor.catalog_extensions || [];
   await Promise.all(
     extKinds.map(async (kind) => {
       try {
         const ext = await api.queryCatalog(kind, { topic: topicId });
-        appState.catalogs.extensions[kind] = ext.data;
+        extensions[kind] = ext.data;
       } catch (_) {}
     })
   );
+  return {
+    descriptor,
+    catalogs: {
+      stages: stagesRes.data || [],
+      operators: operatorsRes.data || [],
+      squads: squadsRes.data || [],
+      relics: relicsRes.data || [],
+      extensions,
+    },
+  };
+}
+
+function commitTopicSnapshot(snapshot) {
+  appState.topicDescriptor = snapshot.descriptor;
+  appState.catalogs = snapshot.catalogs;
 }
 
 async function handleTopicChange(topicId) {
-  appState.form = createEmptyState(topicId);
-  formInitializedFromImport = false;
-  appState.operatorAttributes = [];
+  const seq = ++topicSwitchSeq;
+  clearTimeout(validateTimer);
   clearTimeout(attrTimer);
+  stageDetailSeq += 1;
   attrRequestSeq += 1;
-  appState.stageDetail = null;
-  appState.validation = null;
   try {
-    await loadTopicCatalogs(topicId);
+    const snapshot = await fetchTopicSnapshot(topicId);
+    if (seq !== topicSwitchSeq) return;
+    commitTopicSnapshot(snapshot);
+    appState.form = createEmptyState(topicId);
+    formInitializedFromImport = false;
+    resetAllFilters();
+    appState.operatorAttributes = [];
+    appState.stageDetail = null;
+    appState.stageDetailKey = null;
+    appState.stageLoading = false;
+    appState.validation = null;
+    appState.validating = false;
     applyDefaultDevelopments(appState.form, appState.catalogs.extensions);
     setBanner("");
   } catch (error) {
+    if (seq !== topicSwitchSeq) return;
     setBanner(`加载主题 ${topicId} 目录失败：${error.message}`, "error");
   }
   renderEditorRegions();
@@ -716,20 +862,24 @@ async function refreshEnvironment() {
     } else {
       setBanner("");
       const registeredIds = new Set(appState.topics.map((t) => t.id));
-      const builtSupported = (status.built_topics || []).find((id) => registeredIds.has(id));
+      const builtSupported = (status.built_topics || []).filter((id) => registeredIds.has(id));
       const defaultTopic =
-        builtSupported ||
+        (builtSupported.includes("rogue_6") ? "rogue_6" : builtSupported[0]) ||
         (appState.topics[0] && appState.topics[0].id) ||
         "rogue_6";
       if (!appState.topicDescriptor || appState.topicDescriptor.id !== appState.form.topicId) {
-        appState.form.topicId = defaultTopic;
-        await loadTopicCatalogs(defaultTopic);
-        catalogsLoaded = true;
-        if (
-          !formInitializedFromImport &&
-          appState.form.topic?.exploration?.developments === undefined
-        ) {
-          applyDefaultDevelopments(appState.form, appState.catalogs.extensions);
+        const seq = ++topicSwitchSeq;
+        const snapshot = await fetchTopicSnapshot(defaultTopic);
+        if (seq === topicSwitchSeq) {
+          appState.form.topicId = defaultTopic;
+          commitTopicSnapshot(snapshot);
+          catalogsLoaded = true;
+          if (
+            !formInitializedFromImport &&
+            appState.form.topic?.exploration?.developments === undefined
+          ) {
+            applyDefaultDevelopments(appState.form, appState.catalogs.extensions);
+          }
         }
       }
     }
@@ -933,23 +1083,36 @@ function openJsonDialog() {
 }
 
 async function applySpecObject(raw) {
+  const seq = ++topicSwitchSeq;
   const next = loadSpecIntoState(raw);
-  const topicChanged = next.topicId !== appState.form.topicId;
+  const topicChanged = next.topicId !== appState.topicDescriptor?.id;
+  clearTimeout(validateTimer);
+  clearTimeout(attrTimer);
+  stageDetailSeq += 1;
+  attrRequestSeq += 1;
+  if (topicChanged) {
+    const snapshot = await fetchTopicSnapshot(next.topicId);
+    if (seq !== topicSwitchSeq) return;
+    commitTopicSnapshot(snapshot);
+    resetAllFilters();
+  }
   formInitializedFromImport = true;
   appState.form = next;
   appState.operatorAttributes = [];
-  if (topicChanged) {
-    await loadTopicCatalogs(next.topicId);
-  }
   if (next.stageId) {
+    const detailKey = previewKey(next);
+    appState.stageDetailKey = detailKey;
     try {
-      const res = await api.getStageDetail(next.stageId, { topic: next.topicId });
+      const res = await api.getStageDetail(detailKey, { topic: next.topicId });
+      if (seq !== topicSwitchSeq) return;
       appState.stageDetail = res.data;
     } catch (_) {
+      if (seq !== topicSwitchSeq) return;
       appState.stageDetail = null;
     }
   } else {
     appState.stageDetail = null;
+    appState.stageDetailKey = null;
   }
   renderEditorRegions();
   scheduleValidate(true);

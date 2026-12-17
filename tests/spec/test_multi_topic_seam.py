@@ -259,7 +259,8 @@ class MultiTopicSeamTests(TestCase):
 
     def test_catalogs_load_independently_and_cache_checks_both_inputs(self):
         self.assertEqual(
-            Catalog.available_topics(state=self.state), ("fake_topic", "rogue_6")
+            Catalog.available_topics(state=self.state),
+            ("fake_topic", "rogue_5", "rogue_6"),
         )
         self.assertNotIn("stages", Catalog.load_common(state=self.state).data)
         first = Catalog.load(state=self.state, topic_id="rogue_6")
@@ -305,7 +306,9 @@ class MultiTopicSeamTests(TestCase):
     def test_draft_and_validate_use_only_requested_topic_rules(self):
         metadata = self.app.describe_topic(FakeTopic.ID)
         self.assertEqual(metadata["catalog_extensions"], ["meters"])
-        self.assertEqual(self.app.status()["built_topics"], ["fake_topic", "rogue_6"])
+        self.assertEqual(
+            self.app.status()["built_topics"], ["fake_topic", "rogue_5", "rogue_6"]
+        )
         spec = self.app.draft_spec(
             FakeTopic.ID,
             stage="测试地图",

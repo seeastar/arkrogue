@@ -220,6 +220,47 @@ class ArkRogue:
             finally:
                 resources.close()
 
+    def ensure_catalogs_up_to_date(self):
+        from arkrogue.materials.catalog.index_db import ensure_catalog_index
+        from arkrogue.materials.context import installed_material_directory
+        from arkrogue.materials.installation import MaterialInstallation
+        from arkrogue.spec.topics.registry import list_topics
+
+        directory = installed_material_directory(state=self.state, validate=False)
+        if directory is None:
+            return False
+        installation = MaterialInstallation(
+            self.state, dependencies=self.paths.dependencies
+        )
+        topic_ids = tuple(topic.ID for topic in list_topics())
+        before = {
+            t: (
+                p.stat().st_mtime_ns
+                if (p := installation.layout.topic_catalog(directory, t)).is_file()
+                else None
+            )
+            for t in topic_ids
+        }
+        installation.ensure_catalogs(
+            directory,
+            progress=self.progress,
+            checkpoint=lambda: None,
+            topic_ids=topic_ids,
+        )
+        after = {
+            t: (
+                p.stat().st_mtime_ns
+                if (p := installation.layout.topic_catalog(directory, t)).is_file()
+                else None
+            )
+            for t in topic_ids
+        }
+        if after != before:
+            ensure_catalog_index(installation.layout, directory)
+            self._version_cache = None
+            return True
+        return False
+
     def list_topics(self):
         from arkrogue.spec.topics.registry import list_topics
 
@@ -285,8 +326,20 @@ class ArkRogue:
         if kind == "stage":
             if identifier is None:
                 raise ValueError("请填写关卡编号或名称")
-            selection = resolve_stage(identifier, data)
+            identity, separator, variant = identifier.partition("@")
+            selection = resolve_stage(identity, data)
             stage = resolve_stage_selection(data, selection)["stage_id"]
+            entry = data["stage_selection"]["entries"][stage]
+            if separator:
+                levels = entry.get("level_variants", [])
+                if not variant.isdecimal() or not 0 < int(variant) < len(levels):
+                    raise ValueError("该关卡没有所选地图变体")
+                entry = {
+                    **entry,
+                    "variant_index": int(variant),
+                    "level_id": levels[int(variant)],
+                }
+                stage = f"{stage}@{int(variant)}"
             if (
                 not full
                 and isinstance(data, IndexedCatalogView)
@@ -310,9 +363,66 @@ class ArkRogue:
                     else None,
                 )
             result = {
-                "stage": data["stage_selection"]["entries"][stage],
+                "stage": entry,
                 "hints": topic.stage_hints(data, selection, details),
             }
+            base_stage_id = None
+            if separator:
+                base_stage_id = stage.partition("@")[0]
+            elif entry.get("variant") not in (None, "original"):
+                group = (
+                    data["stage_selection"]["groups"].get(entry.get("group_id")) or {}
+                )
+                options = group.get("options") or ()
+                same_diff = next(
+                    (
+                        opt["stage_id"]
+                        for opt in options
+                        if opt.get("variant") == "original"
+                        and opt.get("difficulty") == entry.get("difficulty")
+                    ),
+                    None,
+                )
+                any_orig = next(
+                    (
+                        opt["stage_id"]
+                        for opt in options
+                        if opt.get("variant") == "original"
+                    ),
+                    None,
+                )
+                candidate = same_diff or any_orig
+                if candidate and candidate != stage:
+                    base_stage_id = candidate
+            if base_stage_id:
+                from arkrogue.spec.topics.stage_view import diff_stage_variants
+
+                preview_builder = (
+                    getattr(topic, "stage_summary", None)
+                    if getattr(topic, "supports_stage_preview", False)
+                    else None
+                )
+                current_for_diff = (
+                    details
+                    if "devices" in details and "waves" in details
+                    else self._catalogs.stage_details(
+                        version,
+                        catalog,
+                        stage,
+                        read_only=True,
+                        build_preview=preview_builder,
+                    )
+                )
+                base_details = self._catalogs.stage_details(
+                    version,
+                    catalog,
+                    base_stage_id,
+                    read_only=True,
+                    build_preview=preview_builder,
+                )
+                variant_diff = diff_stage_variants(base_details, current_for_diff)
+                if variant_diff:
+                    result["variant_diff"] = variant_diff
             response = (
                 {**result, "details": details}
                 if full

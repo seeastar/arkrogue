@@ -25,7 +25,7 @@ If you prefer using the CLI directly, open PowerShell in the extracted package d
 
 ~~~powershell
 ./arkrogue.cmd setup
-./arkrogue.cmd serve --detach
+./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
 ~~~
 
@@ -40,15 +40,15 @@ When the state is `Running`, play in the standalone window. After the battle end
 
 ## Discover parameters and build a setup
 
-Use `./arkrogue.cmd catalog topics` to list available themes, then `./arkrogue.cmd catalog topic --json` to see the theme schema, field descriptions, and extension catalogs. IS6 provides `catalog exploration` for exploration settings and `catalog scraps` for scraps. You can omit `--topic` when only one theme is available.
+Use `./arkrogue.cmd catalog topics` to list available themes, then `./arkrogue.cmd catalog topic --topic rogue_6 --json` to see the theme schema, field descriptions, and extension catalogs. IS6 provides `catalog exploration` for exploration settings and `catalog scraps` for scraps. You can omit `--topic` when only one theme is available.
 
 ~~~powershell
-./arkrogue.cmd catalog stages --query 猎犬病原
-./arkrogue.cmd catalog stage ro6_n_1_2
+./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原
+./arkrogue.cmd catalog stage ro6_n_1_2 --topic rogue_6
 ./arkrogue.cmd catalog operators --query 维什戴尔
-./arkrogue.cmd catalog relics
-./arkrogue.cmd catalog squads
-./arkrogue.cmd draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
+./arkrogue.cmd catalog relics --topic rogue_6
+./arkrogue.cmd catalog squads --topic rogue_6
+./arkrogue.cmd draft --topic rogue_6 --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ./arkrogue.cmd validate battle.json
 ~~~
 

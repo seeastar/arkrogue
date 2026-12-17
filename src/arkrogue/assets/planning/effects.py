@@ -538,6 +538,59 @@ class EffectsPlanningMixin:
                                     reason,
                                     f"原版召唤目标不在本场敌人引用中：{value}",
                                 )
+                        elif (
+                            value
+                            and key == "enemy_skill_blackboard_assign"
+                            and blackboard["skill_name"]["valueStr"]
+                            == "SummonBranchEnemy"
+                            and blackboard["key"]["valueStr"] == "branch_id"
+                        ):
+                            level = self.level_data or {}
+                            selector = blackboard.get("selector.enemy", {}).get(
+                                "valueStr"
+                            )
+                            has_enemy_inventory = any(
+                                k in level
+                                for k in (
+                                    "enemy_db_references",
+                                    "legacy_enemies",
+                                    "custom_enemy_ids",
+                                )
+                            )
+                            if selector and has_enemy_inventory:
+                                level_ids = {
+                                    row["id"]
+                                    for row in level.get("enemy_db_references", ())
+                                }
+                                level_ids.update(
+                                    row["alias"] or row["key"]
+                                    for row in level.get("legacy_enemies", ())
+                                )
+                                level_ids.update(level.get("custom_enemy_ids", ()))
+                                targets = {part for part in selector.split("|") if part}
+                                if targets and not (targets & level_ids):
+                                    self.feature_classifications.append(
+                                        {
+                                            "subject": reason,
+                                            "key": key,
+                                            "resource_consumption": "none_original_unmatched_enemy",
+                                            "target_branch": value,
+                                        }
+                                    )
+                                    continue
+                            # 关卡规划已遍历所有分支动作，技能只能选择本图已有的分支。
+                            branches = level.get("branches") or {}
+                            if value not in branches:
+                                self.issue(reason, f"本场地图缺少召唤分支：{value}")
+                            else:
+                                self.feature_classifications.append(
+                                    {
+                                        "subject": reason,
+                                        "key": key,
+                                        "resource_consumption": "existing_level_schedule",
+                                        "target_branch": value,
+                                    }
+                                )
                         elif value:
                             self.issue(
                                 reason,
@@ -601,9 +654,9 @@ class EffectsPlanningMixin:
                             else "globalbuff"
                         )
                         self.route(category, value, reason)
-                        if key in global_buff:
-                            # GlobalBuffData.overrideCameraEffect is created via
-                            # BattleFactory.CreateCameraEffect72808/GetEffectPath.
+                        if key in global_buff | ability:
+                            # GlobalBuffData.overrideCameraEffect 与 EmptyEffect 等能力
+                            # 均通过 effect 黑板参数引用特效资源。
                             effect = blackboard.get("effect", {}).get("valueStr")
                             if effect:
                                 self.route("effect", effect, reason)

@@ -1,0 +1,27 @@
+{
+  "schema": "arkrogue-spec-v1",
+  "topic_id": "rogue_5",
+  "stage": "ro5_n_1_1",
+  "seed": 1,
+  "operators": [
+    {
+      "id": "维什戴尔",
+      "skill": 3
+    }
+  ],
+  "topic": {
+    "exploration": {
+      "grade": 9,
+      "zone_id": "zone_3",
+      "normal_zone_visits": 3,
+      "developments": []
+    },
+    "copper": {
+      "active_effects": []
+    },
+    "wrath": [],
+    "candle": {
+      "holders": []
+    }
+  }
+}

@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-import math
+from ..effects import (
+    DevelopmentEffects,
+    ZoneGrowth,
+    _record,
+    _global,
+    _enemy_buff,
+    _trap_buff,
+    enemy_blackboard,
+)
 
 from . import targets
 from .blackflow import resolve_blackflow_group
@@ -12,48 +20,6 @@ RULE_SET = "rl06-2026-12-16-v6"
 TOPIC_SOURCE = "https://prts.wiki/w/沉沦者的黑流树海"
 DOMAIN_SOURCE = TOPIC_SOURCE + "/黑流数据库"
 REGION_RATES = (0, 0, 0, 0, 0, 1, 2, 3, 5, 6, 7, 8, 10, 12, 16, 20, 25)
-
-
-def _record(effect_key, **values):
-    return {
-        "key": effect_key,
-        "blackboard": [
-            {
-                "key": name,
-                "value": 0.0 if isinstance(value, str) else float(value),
-                "valueStr": value if isinstance(value, str) else None,
-            }
-            for name, value in values.items()
-        ],
-    }
-
-
-def _global(key, **values):
-    return _record("global_buff_normal", key=key, **values)
-
-
-def _enemy_buff(key, *, level=None, enemy=None, exclude=None, **values):
-    values["selector.profession"] = targets.ENEMY_PROFESSIONS
-    if level:
-        values["selector.enemy_level_type"] = level
-    if enemy:
-        values["selector.enemy"] = enemy
-    if exclude:
-        values["selector.enemy_exclude"] = exclude
-    return _global(key, **values)
-
-
-def _trap_buff(key, ids, **values):
-    return _global(
-        key,
-        **{
-            "selector.side": "ALL",
-            "selector.profession": "trap",
-            "selector.char": ids,
-            "selector.enemy": ids,
-            **values,
-        },
-    )
 
 
 def _resource_display_name(selection, catalog):
@@ -385,12 +351,11 @@ def _difficulty(grade, exploration, result, issues):
             "区域强化：必须确认累计普通区域进入次数（normal_zone_visits），含首次进入，黑潭不计"
         )
         return
-    factor = 1 + REGION_RATES[grade] / 100
+    rate = REGION_RATES[grade]
+    growth = ZoneGrowth.from_percent(rate, rate)
     try:
-        total_hp = 1.3 * factor**visits
+        growth.cumulative(visits, base_hp=1.3)
     except OverflowError:
-        total_hp = math.inf
-    if not math.isfinite(total_hp) or total_hp > 3.4028234663852886e38:
         issues.append("区域强化：累计倍率超过原版Single输入范围")
         return
 
@@ -418,17 +383,7 @@ def _difficulty(grade, exploration, result, issues):
         orb = "enemy_2148_shorbb"
         buffs.append(_global("rogue_6_level_11", **{"selector.enemy": hound}))
         buffs.append(_enemy_buff("enemy_max_hp_down", enemy=orb, max_hp=2))
-        buffs.append(
-            _record(
-                "enemy_talent_blackboard_assign",
-                **{
-                    "selector.enemy": orb,
-                    "talent_key": "Aura",
-                    "key": "value_damage",
-                    "value": 100,
-                },
-            )
-        )
+        buffs.append(enemy_blackboard(orb, "value_damage", 100, talent="Aura"))
     if grade >= 15:
         buffs.append(_enemy_buff("enemy_max_hp_down", enemy=hound, max_hp=1.5))
         buffs.append(
@@ -437,21 +392,22 @@ def _difficulty(grade, exploration, result, issues):
 
     # 原版逐条叠加入区效果，装置使用独立选择器。
     for _ in range(visits):
-        buffs.append(
-            _enemy_buff(
-                "enemy_atk_down", atk=factor, exclude=targets.ZONE_ATK_EXCLUSIONS
-            )
+        growth.append_visit(
+            buffs,
+            traps,
+            exclude_atk=targets.ZONE_ATK_EXCLUSIONS,
+            exclude_hp=targets.ZONE_HP_EXCLUSIONS,
+            trap_ids=targets.ZONE_TRAPS,
         )
-        buffs.append(
-            _enemy_buff(
-                "enemy_max_hp_down", max_hp=factor, exclude=targets.ZONE_HP_EXCLUSIONS
-            )
+    fixed = growth.cumulative(5)
+    traps.append(
+        _trap_buff("enemy_atk_down", "trap_324_shmbmb", atk=round(fixed.atk, 2))
+    )
+    traps.append(
+        _trap_buff(
+            "enemy_max_hp_down", "trap_324_shmbmb", max_hp=round(fixed.max_hp, 2)
         )
-        traps.append(_trap_buff("enemy_atk_down", targets.ZONE_TRAPS, atk=factor))
-        traps.append(_trap_buff("enemy_max_hp_down", targets.ZONE_TRAPS, max_hp=factor))
-    fixed = round(factor**5, 2)
-    traps.append(_trap_buff("enemy_atk_down", "trap_324_shmbmb", atk=fixed))
-    traps.append(_trap_buff("enemy_max_hp_down", "trap_324_shmbmb", max_hp=fixed))
+    )
     buffs.extend(traps)
 
 
@@ -708,13 +664,7 @@ def _variations(selected, result, issues, catalog=None):
 
 def _development(selected, grade, catalog, rogue, result, issues):
     data = catalog["extensions"]["exploration"]["common_development"]
-    totals = {"atk": 0, "def": 0, "max_hp": 0}
-    fields = {
-        "display_bat_attack": "atk",
-        "display_bat_def": "def",
-        "display_bat_max_hp": "max_hp",
-    }
-    deploy = 0
+    bonuses = DevelopmentEffects(include_zero_attributes=True)
     for key in selected:
         node = data["developments"][key]
         node_name = node.get("buffName") or key
@@ -738,12 +688,5 @@ def _development(selected, grade, catalog, rogue, result, issues):
                     result["squad_upgrade"] = {"from": base, "to": upgraded}
             continue
         for display in node["buffDisplayInfo"] or []:
-            kind, number = display["displayType"], display["displayNum"]
-            if kind in fields:
-                totals[fields[kind]] += number / 100
-            elif kind == "display_bat_char_limit":
-                deploy += number
-    if any(totals.values()):
-        result["outer_buffs"].append(_record("char_attribute_mul", **totals))
-    if deploy:
-        result["outer_buffs"].append(_record("level_char_limit_add", value=deploy))
+            bonuses.add(display)
+    result["outer_buffs"].extend(bonuses.records())

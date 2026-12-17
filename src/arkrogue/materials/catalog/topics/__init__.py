@@ -5,6 +5,7 @@ from importlib import import_module
 
 def ensure_builtin_topics():
     import_module(".rogue_6", __name__)
+    import_module(".rogue_5", __name__)
 
 
 def registered_catalog_topic_ids():

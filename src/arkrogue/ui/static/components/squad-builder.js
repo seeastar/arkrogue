@@ -191,7 +191,16 @@ function renderOperatorPickList(ui, ctx) {
 }
 
 function renderDefaultsAndSelected(ui, ctx) {
-  const { operatorsCatalog, form, operatorAttributes, onFormChange } = ctx;
+  const { topicDescriptor, operatorsCatalog, form, operatorAttributes, onFormChange } = ctx;
+  const operatorFlags = new Set(
+    Array.isArray(topicDescriptor?.operator_flags)
+      ? topicDescriptor.operator_flags
+      : form.topicId === "rogue_5"
+        ? ["candle_holders"]
+        : ["emergency_operators"]
+  );
+  const showEmergencyFlag = operatorFlags.has("emergency_operators");
+  const showCandleFlag = operatorFlags.has("candle_holders");
   const defaults = form.defaults;
   const defaultLevelIsMax = defaults.level === "max" || defaults.level === "" || defaults.level == null;
 
@@ -392,24 +401,46 @@ function renderDefaultsAndSelected(ui, ctx) {
             title: op.id,
             text: `${index + 1}. ${baseMeta ? baseMeta.name : op.id}`,
           }),
-          op.emergency ? el("span", { className: "badge badge-warn", text: "临时/紧急招募" }) : null
+          showEmergencyFlag && op.emergency
+            ? el("span", { className: "badge badge-warn", text: "应急干员" })
+            : null,
+          showCandleFlag && op.candleHolder
+            ? el("span", { className: "badge badge-info", text: "伺烛客" })
+            : null
         ),
         el(
           "div",
           { className: "operator-actions" },
-          el(
-            "label",
-            { className: "check-row", style: "font-size:12px;" },
-            el("input", {
-              type: "checkbox",
-              checked: Boolean(op.emergency),
-              onChange: (e) => {
-                op.emergency = e.target.checked;
-                onFormChange();
-              },
-            }),
-            el("span", { text: "临时招募" })
-          ),
+          showEmergencyFlag
+            ? el(
+                "label",
+                { className: "check-row", style: "font-size:12px;" },
+                el("input", {
+                  type: "checkbox",
+                  checked: Boolean(op.emergency),
+                  onChange: (e) => {
+                    op.emergency = e.target.checked;
+                    onFormChange();
+                  },
+                }),
+                el("span", { text: "应急干员" })
+              )
+            : null,
+          showCandleFlag
+            ? el(
+                "label",
+                { className: "check-row", style: "font-size:12px;" },
+                el("input", {
+                  type: "checkbox",
+                  checked: Boolean(op.candleHolder),
+                  onChange: (e) => {
+                    op.candleHolder = e.target.checked;
+                    onFormChange();
+                  },
+                }),
+                el("span", { text: "伺烛客" })
+              )
+            : null,
           el("button", {
             type: "button",
             className: "btn btn-sm btn-ghost",
@@ -742,6 +773,9 @@ export function renderSquadBuilder(container, ctx) {
     searchInput.addEventListener("compositionend", () => {
       composing = false;
       applyFilter();
+    });
+    searchInput.addEventListener("blur", () => {
+      composing = false;
     });
     searchInput.addEventListener("input", () => {
       if (!composing) applyFilter();

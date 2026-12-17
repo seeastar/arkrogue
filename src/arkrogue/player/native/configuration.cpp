@@ -846,6 +846,19 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std:
     };
     if (json.Has(rogue, "topic_entry")) {
         auto* entry = json.Get(rogue, "topic_entry");
+        auto& topic = result.topic_entry;
+        if (json.Has(entry, "extra_buffs")) {
+            for (auto* row : json.Array(entry, "extra_buffs")) {
+                topic.extra_buffs.push_back(ReadRelic(json, row, 1));
+            }
+        }
+        if (json.Has(entry, "candle_holders")) {
+            topic.candle_holders = emergency_targets(entry, "candle_holders");
+        }
+        if (json.Has(entry, "zone_type")) topic.zone_type = json.Text(entry, "zone_type");
+        if (json.Has(entry, "sp_zone_node_type")) topic.sp_zone_node_type = json.Text(entry, "sp_zone_node_type");
+        if (json.Has(entry, "battle_fail_display")) topic.battle_fail_display = json.Text(entry, "battle_fail_display");
+        if (json.Has(entry, "fail_protect")) topic.fail_protect = json.Boolean(entry, "fail_protect");
         if (json.Has(entry, "scrap_inventory")) {
             auto* inventory = json.Get(entry, "scrap_inventory");
             auto* value = json.Get(inventory, "value");

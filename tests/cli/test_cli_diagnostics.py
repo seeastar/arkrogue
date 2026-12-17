@@ -27,6 +27,12 @@ class DiagnosticsCliTests(unittest.TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.spec_path = Path(directory) / "spec.json"
         self.catalog = rules_catalog()
+        self.enterContext(
+            patch(
+                "arkrogue.materials.catalog.data.Catalog.available_topics",
+                return_value=("rogue_6",),
+            )
+        )
         self.service = ArkRogue(state=Path(directory))
         self.enterContext(patch("arkrogue.cli.app.ArkRogue", return_value=self.service))
         self.enterContext(
