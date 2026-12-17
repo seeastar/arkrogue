@@ -28,64 +28,13 @@ def _parse_bool(value, *, default=False):
     raise ValueError("开关参数必须为布尔值")
 
 
-def _classify_tile(tile):
-    if not isinstance(tile, dict):
-        return "X"
-    key = str(tile.get("tileKey") or "").lower()
-    if "start" in key:
-        return "S"
-    if "end" in key:
-        return "E"
-    if "hole" in key:
-        return "H"
-    if "forbidden" in key or "empty" in key:
-        return "X"
-    if tile.get("heightType") == 1 or "wall" in key:
-        return "W"
-    return "R"
-
-
 def _extract_map_preview(full_stage):
+    from arkrogue.materials.catalog.battle_details import extract_map_preview
+
     details = (full_stage or {}).get("details")
     if not isinstance(details, dict):
         return None
-    map_data = (details.get("geometry") or {}).get("mapData")
-    if not isinstance(map_data, dict):
-        return None
-    tiles = map_data.get("tiles") or []
-    matrix = map_data.get("map")
-    if isinstance(matrix, list) and matrix and isinstance(matrix[0], list):
-        rows = len(matrix)
-        cols = len(matrix[0])
-        grid = []
-        for row in matrix:
-            chars = []
-            for idx in row:
-                tile = (
-                    tiles[idx]
-                    if isinstance(idx, int) and 0 <= idx < len(tiles)
-                    else None
-                )
-                chars.append(_classify_tile(tile))
-            grid.append("".join(chars))
-        return {"rows": rows, "cols": cols, "grid": grid}
-    width = map_data.get("width")
-    height = map_data.get("height")
-    if (
-        isinstance(width, int)
-        and isinstance(height, int)
-        and width > 0
-        and height > 0
-        and len(tiles) >= width * height
-    ):
-        grid = []
-        for r in range(height):
-            start = r * width
-            grid.append(
-                "".join(_classify_tile(t) for t in tiles[start : start + width])
-            )
-        return {"rows": height, "cols": width, "grid": grid}
-    return None
+    return extract_map_preview(details.get("geometry"))
 
 
 def _default_launcher(state, arguments):
@@ -147,7 +96,8 @@ class UiController:
                 kind == "stage"
                 and not full
                 and isinstance(data, dict)
-                and data.get("box_candidates")
+                and not data.get("map_preview")
+                and (data.get("box_candidates") or data.get("random_spawn_groups"))
             ):
                 try:
                     full_stage = self._service.query_catalog(

@@ -14,7 +14,7 @@ from arkrogue.core.layout import logical_path, os_path
 from arkrogue.materials.verification import file_identity
 
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 7
 _COLLECTIONS = frozenset(
     ("operators", "skills", "modules", "templates", "stages", "relics", "squads")
 )
@@ -360,18 +360,12 @@ class IndexedCatalogView(Mapping):
                 ).fetchone()
             if row:
                 sources = json.loads(row[0])
-                stamps = (
-                    sources["local"]
-                    if isinstance(sources, dict)
-                    else [
-                        (path, stamp)
-                        for path, stamp in sources
-                        if any(
-                            Path(path).is_relative_to(root)
-                            for root in self._local_roots
-                        )
-                    ]
-                )
+                if (
+                    not isinstance(sources, dict)
+                    or sources.get("preview_version") != _SCHEMA_VERSION
+                ):
+                    return None
+                stamps = sources["local"]
                 if all(_stat(os_path(path)) == stamp for path, stamp in stamps):
                     return _unpack(row[1])
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zlib.error):
@@ -391,7 +385,16 @@ class IndexedCatalogView(Mapping):
                             self._topic,
                             stage_id,
                             self._selected,
-                            json.dumps(sources),
+                            json.dumps(
+                                {
+                                    **(
+                                        sources
+                                        if isinstance(sources, dict)
+                                        else {"local": sources}
+                                    ),
+                                    "preview_version": _SCHEMA_VERSION,
+                                }
+                            ),
                             _pack(preview),
                         )
                         for stage_id, preview, sources in rows

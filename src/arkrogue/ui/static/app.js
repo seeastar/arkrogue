@@ -142,11 +142,28 @@ function renderSessionRegion() {
   });
 }
 
+function isVisibleInLayout(node) {
+  if (!node) return false;
+  if (node.closest("details:not([open])")) return false;
+  return node.getClientRects().length > 0;
+}
+
 function highlightTarget(node) {
   if (!node) return;
-  const focusable = node.matches("input, select, textarea, button")
-    ? node
-    : node.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled])");
+  let focusable = null;
+  if (node.matches("input, select, textarea, button")) {
+    focusable = isVisibleInLayout(node) ? node : null;
+  } else {
+    const candidates = node.querySelectorAll(
+      "input:not([disabled]), select:not([disabled]), textarea:not([disabled])"
+    );
+    for (const candidate of candidates) {
+      if (isVisibleInLayout(candidate)) {
+        focusable = candidate;
+        break;
+      }
+    }
+  }
   const target = focusable || node;
   target.scrollIntoView({ behavior: "smooth", block: "center" });
   if (focusable && typeof focusable.focus === "function") {
@@ -174,9 +191,19 @@ function refinePathFromMessage(path, message) {
   if (!message) return path;
   if (path !== "/topic" && path !== "/entry" && path !== "/") return path;
   const hints = [
+    ["整体难度", "/topic/exploration/grade"],
+    ["rogue_6_difficulty_", "/topic/exploration/grade"],
+    ["区域强化", "/topic/exploration/grade"],
+    ["生命游戏", "/topic/exploration/developments"],
+    ["主天气", "/topic/exploration/main_weather_id"],
+    ["主Weather", "/topic/exploration/main_weather_id"],
+    ["实托邦", "/topic/exploration/main_weather_id"],
+    ["乌托邦", "/topic/exploration/sub_weather_id"],
     ["normal_zone_visits", "/topic/exploration/normal_zone_visits"],
     ["zone_into_visits", "/topic/exploration/zone_into_visits"],
     ["wind_direction", "/topic/wind_direction"],
+    ["blackflow_group", "/topic/blackflow_group"],
+    ["黑流地脉", "/topic/blackflow_group"],
     ["in_weather", "/topic/exploration/in_weather"],
     ["is_weather_source", "/topic/exploration/is_weather_source"],
     ["scraps", "/topic/scraps/items"],
@@ -209,7 +236,11 @@ function jumpToSpecPath(rawPath, message = "") {
     openAccordionByKey("entry");
   } else if (path.startsWith("/topic/scraps")) {
     openAccordionByKey("topic:零件");
-  } else if (path === "/topic/wind_direction" || path.includes("weather")) {
+  } else if (
+    path === "/topic/wind_direction" ||
+    path === "/topic/blackflow_group" ||
+    path.includes("weather")
+  ) {
     openAccordionByKey("topic:天气");
   } else if (path.startsWith("/topic/exploration")) {
     openAccordionByKey("topic:探索");
@@ -240,6 +271,7 @@ function jumpToSpecPath(rawPath, message = "") {
       path.startsWith("/stage") ||
       path.startsWith("/box_layout") ||
       path.startsWith("/special_enemies") ||
+      path.startsWith("/random_spawns") ||
       path === "/topic/is_hunting"
     ) {
       highlightTarget(document.getElementById("stagePicker")?.closest("section"));
@@ -310,6 +342,17 @@ function renderStageRegion() {
     onSelectStage: handleSelectStage,
     onAddRelicById: (relicId) => {
       if (!appState.form.relics.some((r) => r.id === relicId)) {
+        appState.form.relics.push({ id: relicId, layer: "" });
+      }
+      renderStageRegion();
+      renderRelicsRegion();
+      renderAdvancedRegion();
+      scheduleValidate(true);
+    },
+    onSelectExclusiveRelic: (relicId, exclusiveTokens) => {
+      const tokenSet = new Set(exclusiveTokens || []);
+      appState.form.relics = appState.form.relics.filter((r) => !tokenSet.has(r.id));
+      if (relicId) {
         appState.form.relics.push({ id: relicId, layer: "" });
       }
       renderStageRegion();
@@ -394,6 +437,8 @@ function renderAdvancedRegion() {
     catalogExtensions: appState.catalogs.extensions,
     operatorsCatalog: appState.catalogs.operators,
     relicsCatalog: appState.catalogs.relics,
+    stageDetail: appState.stageDetail,
+    validation: appState.validation,
     filters: appState.filters,
     form: appState.form,
     openAccordions: appState.openAccordions,
@@ -458,6 +503,12 @@ function scheduleValidate(immediate = false) {
   const run = async () => {
     appState.validating = true;
     renderValidationRegion();
+    const prevTopic = appState.validation?.summary?.topic || {};
+    const prevKey = JSON.stringify({
+      w: prevTopic.wind_available,
+      b: prevTopic.blackflow_available,
+      c: prevTopic.blackflow_candidates,
+    });
     try {
       const spec = buildSpec(appState.form);
       const result = await api.validateSpec(spec, {
@@ -475,6 +526,15 @@ function scheduleValidate(immediate = false) {
     } finally {
       appState.validating = false;
       renderValidationRegion();
+      const nextTopic = appState.validation?.summary?.topic || {};
+      const nextKey = JSON.stringify({
+        w: nextTopic.wind_available,
+        b: nextTopic.blackflow_available,
+        c: nextTopic.blackflow_candidates,
+      });
+      if (nextKey !== prevKey) {
+        renderAdvancedRegion();
+      }
     }
   };
   if (immediate) {
@@ -552,22 +612,37 @@ function applyDefaultDevelopments(form, extensions) {
   form.topic.exploration.developments = ids;
 }
 
+let stageDetailSeq = 0;
+
 async function handleSelectStage(stageId) {
+  const seq = ++stageDetailSeq;
   appState.form.stageId = stageId;
   appState.form.boxLayout = [];
+  appState.form.boxLayoutStageId = null;
   appState.form.specialEnemies = [];
+  appState.form.specialEnemiesStageId = null;
+  appState.form.specialEnemiesExplicit = false;
+  appState.form.randomSpawns = {};
+  appState.form.randomSpawnsStageId = null;
+  appState.form.randomSpawnsExplicit = false;
   delete appState.form.topic.is_hunting;
+  delete appState.form.topic.blackflow_group;
   appState.stageDetail = null;
   appState.stageLoading = true;
   renderStageRegion();
+  renderAdvancedRegion();
   try {
     const res = await api.getStageDetail(stageId, { topic: appState.form.topicId });
+    if (seq !== stageDetailSeq) return;
     appState.stageDetail = res.data;
   } catch (error) {
+    if (seq !== stageDetailSeq) return;
     setBanner(`加载单关详情失败：${error.message}`, "error");
   } finally {
+    if (seq !== stageDetailSeq) return;
     appState.stageLoading = false;
     renderStageRegion();
+    renderAdvancedRegion();
     scheduleValidate(false);
   }
 }
@@ -640,8 +715,10 @@ async function refreshEnvironment() {
       setBanner("Unity 运行时未就绪，请先运行 arkrogue setup。", "error");
     } else {
       setBanner("");
+      const registeredIds = new Set(appState.topics.map((t) => t.id));
+      const builtSupported = (status.built_topics || []).find((id) => registeredIds.has(id));
       const defaultTopic =
-        (status.built_topics && status.built_topics[0]) ||
+        builtSupported ||
         (appState.topics[0] && appState.topics[0].id) ||
         "rogue_6";
       if (!appState.topicDescriptor || appState.topicDescriptor.id !== appState.form.topicId) {
@@ -755,7 +832,7 @@ async function handleServeSubmit() {
       enable_diagnostics: enableDiagnostics,
     });
     appState.activePid = result.pid;
-    setBanner(`常驻窗口已启动（PID ${result.pid}），正在等待 EnvironmentReady…`, "ok");
+    setBanner(`常驻窗口已启动（PID ${result.pid}），正在等待窗口就绪…`, "ok");
     await refreshEnvironment();
   } catch (error) {
     setBanner(`启动常驻窗口失败：${error.message}`, "error");

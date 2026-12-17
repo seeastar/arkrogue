@@ -1,6 +1,7 @@
 """Resolve the Black Forest map variants and original entry node context."""
 
 from arkrogue.spec.battle_configuration import catalog_collection
+from arkrogue.spec.descriptions import plain
 
 RELIC_STAGE_ITEM = "rogue_6_relic_final_7"
 RELIC_STAGE_BASES = frozenset(
@@ -9,6 +10,63 @@ RELIC_STAGE_BASES = frozenset(
 RELIC_STAGE_RULES = [
     (RELIC_STAGE_ITEM, base, base + "_dlc1") for base in sorted(RELIC_STAGE_BASES)
 ] + [("rogue_6_relic_final_10", "ro6_b_7", "ro6_b_7_b")]
+
+EXPLORER_TOKEN_IDS = frozenset({"trap_344_shadvr", "trap_348_shadvr2"})
+EXPLORER_HIDDEN_GROUPS = frozenset({"shadvr", "shadvr2"})
+EXPLORER_RELIC_SPECS = (
+    (
+        "rogue_6_relic_final_7",
+        "enable",
+        "开启探险者隐藏装置（shadvr），并解锁熄日余径与 3 层异化首领",
+    ),
+    (
+        "rogue_6_relic_final_9",
+        "enable",
+        "开启探险者隐藏装置（shadvr2），使探险者重新出现于熄日余径战斗",
+    ),
+    (
+        "rogue_6_relic_final_8",
+        "disable",
+        "关闭探险者隐藏装置（shadvr/shadvr2），且所有干员再部署时间 +50%",
+    ),
+)
+
+
+def has_explorer_hidden_device(details):
+    if not isinstance(details, dict):
+        return False
+    token_ids = details.get("hidden_token_ids") or ()
+    if any(token_id in EXPLORER_TOKEN_IDS for token_id in token_ids):
+        return True
+    hidden_groups = details.get("hidden_groups") or {}
+    if any(group in hidden_groups for group in EXPLORER_HIDDEN_GROUPS):
+        return True
+    for device in details.get("devices") or ():
+        if isinstance(device, dict) and device.get("id") in EXPLORER_TOKEN_IDS:
+            return True
+    return False
+
+
+def explorer_relic_options(catalog, details):
+    """Return optional DLC1 ending relics controlling explorer hidden devices."""
+    if not has_explorer_hidden_device(details):
+        return []
+    relics = catalog_collection(catalog, "relics")
+    options = []
+    for relic_id, mode, effect in EXPLORER_RELIC_SPECS:
+        row = relics.get(relic_id)
+        if not isinstance(row, dict):
+            continue
+        options.append(
+            {
+                "id": relic_id,
+                "name": row.get("name") or relic_id,
+                "mode": mode,
+                "effect": effect,
+                "usage": plain(row.get("usage")),
+            }
+        )
+    return options
 
 
 def final_stage_id(catalog, stage_id, relics):

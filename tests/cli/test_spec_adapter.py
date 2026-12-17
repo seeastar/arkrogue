@@ -386,3 +386,30 @@ class SpecTests(unittest.TestCase):
                 "/topic/exploration/variations",
             },
         )
+
+    def test_has_hunting_variant_requires_both_modes(self):
+        from arkrogue.spec.compiler import has_hunting_variant
+
+        catalog = rules_catalog().data
+        selection = {
+            "category": "combat",
+            "group_id": "fixture",
+            "difficulty": "normal",
+            "variant": "original",
+            "layer": "1",
+            "is_hunting": False,
+        }
+        # Only non-hunting exists -> False.
+        self.assertFalse(has_hunting_variant(catalog, selection))
+
+        # Only hunting exists (e.g. pure hunting or hunting-only variant) -> False.
+        options = catalog["stage_selection"]["groups"]["fixture"]["options"]
+        options[0]["is_hunting"] = True
+        self.assertFalse(
+            has_hunting_variant(catalog, {**selection, "is_hunting": True})
+        )
+
+        # Both non-hunting and hunting exist under the same variant -> True.
+        options.append({**options[0], "is_hunting": False})
+        self.assertTrue(has_hunting_variant(catalog, selection))
+        self.assertTrue(has_hunting_variant(catalog, {**selection, "is_hunting": True}))

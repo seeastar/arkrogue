@@ -146,6 +146,11 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
         expanded_rogue.get("exploration"),
         catalog.data,
         expanded_rogue,
+        stage_id=stage_id,
+        difficulty=difficulty,
+        stage_details=stage_details,
+        seed=expanded_rogue.get("seed"),
+        blackflow_group=options.get("blackflow_group"),
         triggered=triggered,
         scrap_shield=scrap_shield,
         heart_grass=heart_grass,
@@ -165,20 +170,28 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
                 squad=True,
             )
     wind_available = any(
-        rune["key"] == "env_system_new"
+        effect["key"] == "misc_add_env_system"
         and any(
             pair["key"] == "key" and pair.get("valueStr") == "env_047_rogue6_storm"
-            for pair in rune["blackboard"]
+            for pair in effect["blackboard"]
         )
-        for rune in (effects or {}).get("runes", [])
+        for effect in (effects or {}).get("outer_buffs", [])
     )
     if not wind_available:
         topic_entry.pop("wind_direction", None)
+    exploration_state = expanded_rogue.get("exploration") or {}
+    blackflow_available = bool(
+        exploration_state.get("in_weather")
+        and isinstance(exploration_state.get("main_weather_id"), str)
+        and exploration_state["main_weather_id"].startswith("rogue_6_weather_1_")
+    )
     projection = {
         "wind_available": wind_available,
+        "blackflow_available": blackflow_available,
         "triggered": triggered,
         "scrap_shield": scrap_shield,
         "heart_grass": heart_grass,
+        "blackflow_weather": effect_projection.get("blackflow_weather"),
         "difficulty_effects": effect_projection.get(
             "difficulty_effects", {"outer_buffs": [], "runes": []}
         ),

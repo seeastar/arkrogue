@@ -416,6 +416,37 @@
                 "stage_id",
                 "events"
               ]
+            },
+            "random_spawns": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stage_id",
+                "enable_actions",
+                "disable_actions"
+              ],
+              "properties": {
+                "stage_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "enable_actions": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "disable_actions": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
             }
           },
           "required": [

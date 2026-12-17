@@ -542,7 +542,9 @@ class BattleConfigurationTests(unittest.TestCase):
         self.configuration["stage_id"] = "ro6_b_7"
         before = copy.deepcopy(self.configuration)
         # 出现条件未知时允许组合；资源准备仍须核对实际隐藏波次。
-        support = validate_configuration(self.configuration, self.catalog)
+        support = validate_configuration(
+            self.configuration, self.catalog, stage_details=self.details.stage
+        )
         self.assertTrue(support["input_mapping_ready"])
         self.assertEqual(self.configuration, before)
         with tempfile.TemporaryDirectory(dir=self.temporary_root) as directory:

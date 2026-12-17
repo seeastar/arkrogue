@@ -46,7 +46,13 @@ export function createEmptyState(topicId = "rogue_6") {
     manualSeed: false,
     seed: "",
     boxLayout: [],
+    boxLayoutStageId: null,
     specialEnemies: [],
+    specialEnemiesStageId: null,
+    specialEnemiesExplicit: false,
+    randomSpawns: {},
+    randomSpawnsStageId: null,
+    randomSpawnsExplicit: false,
   };
 }
 
@@ -210,22 +216,52 @@ export function buildSpec(form) {
     spec.seed = Number(form.seed);
   }
 
-  if (form.stageId && form.boxLayout.length > 0) {
-    spec.box_layout = {
-      stage_id: form.stageId,
-      boxes: form.boxLayout.map((b) => ({
-        type: b.type,
-        row: Number(b.row),
-        col: Number(b.col),
-      })),
-    };
+  if (form.boxLayout.length > 0 || (form.boxLayoutStageId && form.boxLayoutStageId !== form.stageId)) {
+    const boxStageId = form.boxLayoutStageId || form.stageId;
+    if (boxStageId) {
+      spec.box_layout = {
+        stage_id: boxStageId,
+        boxes: form.boxLayout.map((b) => ({
+          type: b.type,
+          row: Number(b.row),
+          col: Number(b.col),
+        })),
+      };
+    }
   }
 
-  if (form.stageId && form.specialEnemies.length > 0) {
-    spec.special_enemies = {
-      stage_id: form.stageId,
-      events: [...new Set(form.specialEnemies)],
-    };
+  if (
+    form.specialEnemies.length > 0 ||
+    form.specialEnemiesExplicit ||
+    (form.specialEnemiesStageId && form.specialEnemiesStageId !== form.stageId)
+  ) {
+    const specialStageId = form.specialEnemiesStageId || form.stageId;
+    if (specialStageId) {
+      spec.special_enemies = {
+        stage_id: specialStageId,
+        events: [...new Set(form.specialEnemies)],
+      };
+    }
+  }
+
+  const spawnSelections = {};
+  for (const [slotId, optionId] of Object.entries(form.randomSpawns || {})) {
+    if (slotId && optionId) {
+      spawnSelections[slotId] = optionId;
+    }
+  }
+  if (
+    Object.keys(spawnSelections).length > 0 ||
+    form.randomSpawnsExplicit ||
+    (form.randomSpawnsStageId && form.randomSpawnsStageId !== form.stageId)
+  ) {
+    const spawnStageId = form.randomSpawnsStageId || form.stageId;
+    if (spawnStageId) {
+      spec.random_spawns = {
+        stage_id: spawnStageId,
+        selections: spawnSelections,
+      };
+    }
   }
 
   return spec;
@@ -340,10 +376,36 @@ export function loadSpecIntoState(rawSpec) {
     rawSpec.box_layout && Array.isArray(rawSpec.box_layout.boxes)
       ? structuredClone(rawSpec.box_layout.boxes)
       : [];
+  state.boxLayoutStageId =
+    rawSpec.box_layout && typeof rawSpec.box_layout.stage_id === "string"
+      ? rawSpec.box_layout.stage_id
+      : null;
   state.specialEnemies =
     rawSpec.special_enemies && Array.isArray(rawSpec.special_enemies.events)
       ? [...rawSpec.special_enemies.events]
       : [];
+  state.specialEnemiesStageId =
+    rawSpec.special_enemies && typeof rawSpec.special_enemies.stage_id === "string"
+      ? rawSpec.special_enemies.stage_id
+      : null;
+  state.specialEnemiesExplicit = Boolean(
+    rawSpec.special_enemies && Array.isArray(rawSpec.special_enemies.events)
+  );
+  state.randomSpawns =
+    rawSpec.random_spawns &&
+    rawSpec.random_spawns.selections &&
+    typeof rawSpec.random_spawns.selections === "object"
+      ? { ...rawSpec.random_spawns.selections }
+      : {};
+  state.randomSpawnsStageId =
+    rawSpec.random_spawns && typeof rawSpec.random_spawns.stage_id === "string"
+      ? rawSpec.random_spawns.stage_id
+      : null;
+  state.randomSpawnsExplicit = Boolean(
+    rawSpec.random_spawns &&
+      rawSpec.random_spawns.selections &&
+      typeof rawSpec.random_spawns.selections === "object"
+  );
 
   return state;
 }

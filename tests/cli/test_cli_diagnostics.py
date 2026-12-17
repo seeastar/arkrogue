@@ -226,7 +226,16 @@ class DiagnosticsCliTests(unittest.TestCase):
         summary = read()
         self.assertEqual(
             set(summary),
-            {"stage", "hints", "box_candidates", "events", "hidden_groups", "enemies"},
+            {
+                "stage",
+                "hints",
+                "box_candidates",
+                "events",
+                "hidden_groups",
+                "blackflow_groups",
+                "random_spawn_groups",
+                "enemies",
+            },
         )
         self.assertEqual(
             summary["hints"],

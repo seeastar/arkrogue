@@ -22,6 +22,7 @@ def validate_topic_options(options):
             "used_move_scrap",
             "scrap_items",
             "wind_direction",
+            "blackflow_group",
             "box_layout",
             "exploration",
             "setup",
@@ -69,6 +70,13 @@ def compile_entry_state(
     if wind not in (None, "UP", "RIGHT", "DOWN", "LEFT"):
         raise ConfigurationError(
             "风向必须为上、右、下、左对应的原版方向", path=path + ".wind_direction"
+        )
+    blackflow_group = options.get("blackflow_group")
+    if blackflow_group is not None and (
+        not isinstance(blackflow_group, str) or not blackflow_group
+    ):
+        raise ConfigurationError(
+            "黑流地脉出怪组必须为非空字符串", path=path + ".blackflow_group"
         )
     try:
         boxes = compile_boxes(

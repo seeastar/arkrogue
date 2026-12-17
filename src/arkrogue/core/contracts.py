@@ -52,6 +52,16 @@ BOX_TYPES = {
     "trap_320_shtlbx": "丰饶树冢",
 }
 
+SPECIAL_ENEMIES = frozenset(
+    {
+        "enemy_2001_duckmi",
+        "enemy_2002_bearmi",
+        "enemy_2034_sythef",
+        "enemy_2085_skzjxd",
+        "enemy_2125_dylnpp",
+    }
+)
+
 
 @dataclass(frozen=True)
 class TopicResources:

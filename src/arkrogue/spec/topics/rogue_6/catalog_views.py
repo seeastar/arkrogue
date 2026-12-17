@@ -1,6 +1,7 @@
 """Select directory fields used to configure one battle."""
 
 from arkrogue.spec.catalog_views import catalog_rows as common_rows
+from .blackflow import blackflow_stage_groups
 from .summary import battle_squad_description
 from .relic_rules import relic_rules
 from .stages import RELIC_STAGE_RULES
@@ -12,6 +13,21 @@ from arkrogue.spec.topics.rogue_6.triggered_scraps import (
     WHITE_FISH,
 )
 from arkrogue.core.contracts import BOX_TYPES
+from arkrogue.spec.random_spawns import (
+    analyze_stage_spawns,
+    format_spawn_slots,
+    has_wave_actions,
+)
+
+
+def _weather_enabled_fields(weather_id):
+    if not isinstance(weather_id, str):
+        return []
+    if weather_id.startswith("rogue_6_weather_1_"):
+        return ["/topic/blackflow_group"]
+    if weather_id.startswith("rogue_6_weather_2_"):
+        return ["/topic/wind_direction"]
+    return []
 
 
 def exploration_catalog(data):
@@ -78,6 +94,7 @@ def exploration_catalog(data):
             exploration["main_weathers"],
             phase=lambda _, row: row["levelName"],
             type=lambda _, row: row.get("type"),
+            enables_fields=lambda key, _: _weather_enabled_fields(key),
         ),
         "sub_weathers": rows(exploration["sub_weathers"], min_grade=lambda *_: 6),
         "variations": rows(
@@ -118,18 +135,55 @@ def stage_summary(details):
     fields = ("id", "name", "level", "condition", "hidden_groups")
     enemies = [{key: row[key] for key in fields} for row in details["enemies"]]
     names = {row["id"]: row["name"] for row in enemies}
-    return {
-        "box_candidates": [
-            {**box, "type_name": BOX_TYPES[box["type"]]}
-            for box in details["box_candidates"]
-        ],
-        "events": [
-            {**event, "enemy_name": names[event["enemy_id"]]}
-            for event in details["events"]
-        ],
-        "hidden_groups": details["hidden_groups"],
+    box_candidates = [
+        {**box, "type_name": box.get("type_name") or BOX_TYPES[box["type"]]}
+        for box in details.get("box_candidates") or ()
+    ]
+    if has_wave_actions(details):
+        analysis = analyze_stage_spawns(details)
+        special_ids = set(analysis["special_event_ids"])
+        events = [
+            {**event, "enemy_name": names.get(event["enemy_id"], event["enemy_id"])}
+            for event in details.get("events") or ()
+            if event.get("id") in special_ids
+        ]
+        spawn_slots = format_spawn_slots(analysis, details)
+        mixed_special_slots = analysis["mixed_special_slots"]
+        unsupported_random_groups = analysis["unsupported_groups"]
+        blackflow_groups = blackflow_stage_groups(details)
+    else:
+        events = [
+            {
+                **event,
+                "enemy_name": event.get("enemy_name")
+                or names.get(event["enemy_id"], event["enemy_id"]),
+            }
+            for event in details.get("events") or ()
+            if event.get("special") and event.get("special_selectable", True)
+        ]
+        spawn_slots = list(details.get("random_spawn_groups") or ())
+        mixed_special_slots = dict(details.get("mixed_special_slots") or {})
+        unsupported_random_groups = list(details.get("unsupported_random_groups") or ())
+        blackflow_groups = list(details.get("blackflow_groups") or ())
+
+    result = {
+        "box_candidates": box_candidates,
+        "events": events,
+        "hidden_groups": details.get("hidden_groups") or {},
+        "blackflow_groups": blackflow_groups,
+        "random_spawn_groups": spawn_slots,
         "enemies": enemies,
     }
+    if mixed_special_slots:
+        result["mixed_special_slots"] = mixed_special_slots
+    if unsupported_random_groups:
+        result["unsupported_random_groups"] = unsupported_random_groups
+    hidden_token_ids = list(details.get("hidden_token_ids") or ())
+    if hidden_token_ids:
+        result["hidden_token_ids"] = hidden_token_ids
+    if details.get("map_preview") is not None:
+        result["map_preview"] = details["map_preview"]
+    return result
 
 
 def catalog_rows(kind, catalog):

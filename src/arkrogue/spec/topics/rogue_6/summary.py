@@ -154,30 +154,7 @@ def summarize(configuration, catalog, compiled, sources):
             ]
             generated = projection["difficulty_effects"]
             descriptions = []
-            for record in generated["runes"]:
-                if record["key"] != "enemy_attribute_mul":
-                    continue
-                values = {
-                    row["key"]: row.get("valueStr") or row["value"]
-                    for row in record["blackboard"]
-                }
-                target = {"ELITE": "精英敌人", "BOSS": "首领"}.get(
-                    values.get("enemy_level_type"), "敌人"
-                )
-                if record.get("enemy_db_id"):
-                    continue
-                attribute_labels = (
-                    ("atk", "攻击"),
-                    ("def", "防御"),
-                    ("max_hp", "生命"),
-                )
-                attributes = "、".join(
-                    f"{name} ×{values[key]:.4g}"
-                    for key, name in attribute_labels
-                    if key in values
-                )
-                if attributes:
-                    descriptions.append(target + "：" + attributes)
+            attack = health = elite_attack = 1
             for record in generated["outer_buffs"]:
                 values = {
                     row["key"]: row.get("valueStr") or row["value"]
@@ -185,6 +162,19 @@ def summarize(configuration, catalog, compiled, sources):
                 }
                 if record["key"] == "level_char_limit_add":
                     descriptions.append(f"我方可同时部署人数 {values['value']:+g}")
+                if record["key"] != "global_buff_normal" or "selector.enemy" in values:
+                    continue
+                if values.get("selector.enemy_level_type") == "ELITE|BOSS":
+                    elite_attack *= values.get("atk", 1)
+                else:
+                    attack *= values.get("atk", 1)
+                    health *= values.get("max_hp", 1)
+            if elite_attack != 1:
+                descriptions.insert(0, f"精英与首领攻击额外 ×{elite_attack:.4g}")
+            if attack != 1 or health != 1:
+                descriptions.insert(
+                    0, f"常规敌人攻击 ×{attack:.4g}、生命 ×{health:.4g}"
+                )
             for row in catalog.data["extensions"]["exploration"][
                 "difficulties"
             ].values():
@@ -207,6 +197,7 @@ def summarize(configuration, catalog, compiled, sources):
                     else "按本场难度生效",
                 }
             )
+        blackflow = projection.get("blackflow_weather")
         for field, category, label in [
             ("main_weather_id", "main_weathers", "实托邦"),
             ("sub_weather_id", "sub_weathers", "方针"),
@@ -214,13 +205,34 @@ def summarize(configuration, catalog, compiled, sources):
             key = exploration[field]
             if key:
                 item = data[category][key]
+                description = plain(item.get("functionDesc"))
+                if (
+                    field == "main_weather_id"
+                    and key.startswith("rogue_6_weather_1_")
+                    and exploration["in_weather"]
+                    and blackflow is not None
+                ):
+                    if blackflow["selected_group"]:
+                        description = (
+                            f"{description}；本场手动指定隐藏组 "
+                            f"{blackflow['selected_group']}（新增黑流猎犬 "
+                            f"{blackflow['hound_count']} 只）"
+                        )
+                    elif blackflow.get("candidate_counts"):
+                        candidates = ", ".join(
+                            f"{group}({count}只)"
+                            for group, count in blackflow["candidate_counts"].items()
+                        )
+                        description = f"{description}；未指定额外猎犬隐藏组（可用候选：{candidates}），仅保留敌方属性倍率"
+                    else:
+                        description = f"{description}；本关在当前状态下无可用黑流猎犬候选隐藏组，不启用额外隐藏组"
                 sources.append(
                     {
                         "category": label,
                         "name": " · ".join(
                             filter(None, [item["name"], item.get("levelName")])
                         ),
-                        "description": plain(item.get("functionDesc")),
+                        "description": description,
                         "targets": [],
                         "active": exploration["in_weather"]
                         if field == "main_weather_id"
@@ -266,10 +278,16 @@ def summarize(configuration, catalog, compiled, sources):
                     "targets": [],
                 }
             )
+    blackflow = projection.get("blackflow_weather") or {}
+    candidate_counts = blackflow.get("candidate_counts") or {}
     return {
-        "preview_hidden_groups": dict.fromkeys(
-            ("shsdgo", "shsdgo2", "shsdgo3", "shsdgo4")
-        ),
+        "preview_hidden_groups": dict.fromkeys(candidate_counts),
+        "wind_available": bool(projection.get("wind_available")),
+        "blackflow_available": bool(projection.get("blackflow_available")),
+        "blackflow_candidates": [
+            {"group": group, "hound_count": count}
+            for group, count in candidate_counts.items()
+        ],
         "scrap_preview": scrap_preview,
         "exploration": exploration,
         "topic_entry": rogue.get("topic_entry", {}),

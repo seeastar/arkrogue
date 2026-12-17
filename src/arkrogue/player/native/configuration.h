@@ -85,6 +85,8 @@ struct EntryStateInput {
     std::vector<CharacterBuffInput> char_buffs;
     std::vector<RandomTargetInput> random_targets;
     std::set<std::string> special_enemy_events;
+    std::set<std::string> random_spawn_enable_actions;
+    std::set<std::string> random_spawn_disable_actions;
     std::optional<std::int32_t> initial_cost;
     struct Box {
         std::string type;

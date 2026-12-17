@@ -1062,29 +1062,91 @@ end)
         }
     }
 
+    struct EnemyAliasMapping {
+        std::vector<std::string> aliases;
+        std::string failure_stage;
+    };
+
+    std::map<std::string, EnemyAliasMapping> BuildEnemyAliasMap(Object* level) {
+        auto* enemies = runtime->GetField<Object*>(level, "enemies");
+        auto* references = runtime->GetField<Object*>(level, "enemyDbRefs");
+        if (enemies == nullptr && references == nullptr) {
+            throw std::runtime_error(
+                "Failed to resolve rune enemy targets: stage=" + configuration.stage_id +
+                " (" + configuration.level_id + "), phase=load_level_enemies");
+        }
+        std::map<std::string, EnemyAliasMapping> mapping;
+        std::map<std::string, std::set<std::string>> seen_by_id;
+        const auto record_alias = [&](const std::string& db_id, const std::string& alias,
+                                      std::string_view failure_stage) {
+            auto& entry = mapping[db_id];
+            if (alias.empty()) {
+                if (entry.failure_stage.empty()) entry.failure_stage = std::string(failure_stage);
+                return;
+            }
+            if (seen_by_id[db_id].insert(alias).second) entry.aliases.push_back(alias);
+        };
+        if (enemies != nullptr) {
+            const auto count = ReadBox<std::int32_t>(*runtime, Call(enemies, "get_Length"));
+            for (std::int32_t index = 0; index < count; ++index) {
+                auto* enemy = Keep(runtime->ArrayGetValue(enemies, index));
+                if (enemy == nullptr) continue;
+                const auto db_id = OptionalString(runtime->GetField<Object*>(enemy, "key"));
+                if (db_id.empty()) continue;
+                const auto alias = OptionalString(Keep(Call(enemy, "get_keyInLevel")));
+                record_alias(db_id, alias, "resolve_level_enemy_alias");
+            }
+        }
+        if (references != nullptr) {
+            const auto count = ReadBox<std::int32_t>(*runtime, Call(references, "get_Length"));
+            auto* database = count > 0 ? Instance("Torappu", "EnemyDB") : nullptr;
+            for (std::int32_t index = 0; index < count; ++index) {
+                auto* reference = Keep(runtime->ArrayGetValue(references, index));
+                if (reference == nullptr) continue;
+                const auto db_id = OptionalString(runtime->GetField<Object*>(reference, "id"));
+                if (db_id.empty()) continue;
+                Object* data = nullptr;
+                if (!ReadBox<bool>(*runtime, Call(database, "TryGet", {reference, &data})) ||
+                    data == nullptr) {
+                    auto& entry = mapping[db_id];
+                    if (entry.failure_stage.empty()) entry.failure_stage = "enemy_db_lookup";
+                    continue;
+                }
+                Keep(data);
+                const auto alias = OptionalString(Keep(Call(data, "get_keyInLevel")));
+                record_alias(db_id, alias, "resolve_enemy_db_ref_alias");
+            }
+        }
+        return mapping;
+    }
+
     std::vector<std::vector<BlackboardValueInput>> ResolveRuneTargets(
-            const GeneratedEffectInput& effect, Object* level) {
+            const GeneratedEffectInput& effect,
+            const std::map<std::string, EnemyAliasMapping>& target_map) {
         if (!effect.enemy_db_id) return {effect.blackboard};
         if (std::any_of(effect.blackboard.begin(), effect.blackboard.end(),
                 [](const auto& value) { return value.key == "enemy"; })) {
             throw std::runtime_error("Generated rune mixes enemy DB identity and level alias");
         }
+        const auto found = target_map.find(*effect.enemy_db_id);
+        // 本关没有指定敌人时不生成该 Rune，避免空筛选作用于全部敌人。
+        if (found == target_map.end()) return {};
+        if (!found->second.failure_stage.empty() || found->second.aliases.empty()) {
+            const auto& stage_step = found->second.failure_stage.empty()
+                ? std::string("empty_enemy_aliases")
+                : found->second.failure_stage;
+            throw std::runtime_error(
+                "Failed to resolve rune enemy target: stage=" + configuration.stage_id +
+                " (" + configuration.level_id + "), target=" + *effect.enemy_db_id +
+                ", phase=" + stage_step);
+        }
         std::vector<std::vector<BlackboardValueInput>> result;
-        auto* enemies = runtime->GetField<Object*>(level, "enemies");
-        if (enemies == nullptr) throw std::runtime_error("Original LevelData has no enemy array");
-        std::set<std::string> seen;
-        const auto count = ReadBox<std::int32_t>(*runtime, Call(enemies, "get_Length"));
-        for (std::int32_t index = 0; index < count; ++index) {
-            auto* enemy = Keep(runtime->ArrayGetValue(enemies, index));
-            if (enemy == nullptr || OptionalString(runtime->GetField<Object*>(enemy, "key")) != *effect.enemy_db_id) continue;
-            auto alias = OptionalString(Keep(Call(enemy, "get_keyInLevel")));
-            if (alias.empty()) throw std::runtime_error("Original enemy has an empty level alias");
-            if (!seen.insert(alias).second) continue;
+        result.reserve(found->second.aliases.size());
+        for (const auto& alias : found->second.aliases) {
             auto values = effect.blackboard;
             values.push_back({"enemy", 0, alias});
             result.push_back(std::move(values));
         }
-        // 本关没有指定敌人时不生成该 Rune，避免空筛选作用于全部敌人。
         return result;
     }
 
@@ -1127,10 +1189,16 @@ end)
             return std::pair{package, runes};
         };
         if (generated) {
+            const auto& effects = configuration.generated_effects->runes;
+            std::map<std::string, EnemyAliasMapping> target_map;
+            if (std::any_of(effects.begin(), effects.end(),
+                    [](const auto& effect) { return effect.enemy_db_id.has_value(); })) {
+                target_map = BuildEnemyAliasMap(level);
+            }
             auto [package, runes] = new_package();
             SetText(package, "id", "arkrogue-background-effects");
-            for (const auto& effect : configuration.generated_effects->runes) {
-                for (const auto& values : ResolveRuneTargets(effect, level)) {
+            for (const auto& effect : effects) {
+                for (const auto& values : ResolveRuneTargets(effect, target_map)) {
                     AddRune(runes, effect.key, values, true);
                 }
             }
@@ -1352,12 +1420,17 @@ end)
         return copy;
     }
 
+    static constexpr std::int32_t kActionTypeSpawn = 0;
+    static constexpr std::int32_t kActionTypeActivatePredefined = 6;
+    static constexpr std::int32_t kActionTypeEmpty = 13;
+
     Object* PrepareScheduledLevel(Object* source) {
         // 只复制待改写的对象与数组；同进程重开不修改缓存中的原始关卡。
         auto* level = CloneLevelPart(source);
         auto* waves = CloneLevelArray(level, "waves");
         if (waves == nullptr) return level;
-        std::set<std::string> applied;
+        std::set<std::string> applied_enable;
+        std::set<std::string> applied_disable;
         const auto length = [&](Object* array) {
             return array == nullptr ? 0 : ReadBox<std::int32_t>(*runtime, Call(array, "get_Length"));
         };
@@ -1376,24 +1449,38 @@ end)
                 for (std::int32_t a = 0; a < length(actions); ++a) {
                     auto* original = Keep(runtime->ArrayGetValue(actions, a));
                     if (original == nullptr) continue;
-                    const auto key = OptionalString(runtime->GetField<Object*>(original, "key"));
-                    if (!IsSpecialEnemy(key)) continue;
                     const auto id = std::to_string(w) + ":" + std::to_string(f) + ":" + std::to_string(a);
-                    const bool selected = configuration.entry.special_enemy_events.contains(id);
-                    if (selected) applied.insert(id);
-                    auto* random_group = runtime->GetField<Object*>(original, "randomSpawnGroupKey");
-                    if (OptionalString(random_group).empty()) continue;
-                    auto* action = CloneLevelPart(original);
-                    runtime->ArraySetValue(actions, a, action);
-                    if (!selected) runtime->SetField(action, "count", std::int32_t{0});
-                    // 原版预处理器仅将非空 randomSpawnGroupKey 的动作纳入随机选择。
-                    SetText(action, "randomSpawnGroupKey", "");
-                    SetText(action, "randomSpawnGroupPackKey", "");
+                    if (configuration.entry.random_spawn_enable_actions.contains(id)) {
+                        applied_enable.insert(id);
+                        auto* action = CloneLevelPart(original);
+                        runtime->ArraySetValue(actions, a, action);
+                        // 原版预处理器仅将非空 randomSpawnGroupKey 的动作纳入随机选择。
+                        SetText(action, "randomSpawnGroupKey", "");
+                        SetText(action, "randomSpawnGroupPackKey", "");
+                        continue;
+                    }
+                    if (configuration.entry.random_spawn_disable_actions.contains(id)) {
+                        applied_disable.insert(id);
+                        auto* action = CloneLevelPart(original);
+                        runtime->ArraySetValue(actions, a, action);
+                        runtime->SetField(action, "count", std::int32_t{0});
+                        const auto action_type = runtime->GetField<std::int32_t>(action, "actionType");
+                        if (action_type == kActionTypeActivatePredefined) {
+                            runtime->SetField(action, "actionType", kActionTypeEmpty);
+                            SetText(action, "key", "");
+                        } else if (action_type != kActionTypeSpawn && action_type != kActionTypeEmpty) {
+                            throw std::runtime_error("Unsupported random spawn actionType for disabling");
+                        }
+                        SetText(action, "randomSpawnGroupKey", "");
+                        SetText(action, "randomSpawnGroupPackKey", "");
+                        continue;
+                    }
                 }
             }
         }
-        if (applied != configuration.entry.special_enemy_events) {
-            throw std::runtime_error("Configured special enemy event is absent from original level");
+        if (applied_enable != configuration.entry.random_spawn_enable_actions ||
+            applied_disable != configuration.entry.random_spawn_disable_actions) {
+            throw std::runtime_error("Configured random spawn action is absent from original level");
         }
         return level;
     }

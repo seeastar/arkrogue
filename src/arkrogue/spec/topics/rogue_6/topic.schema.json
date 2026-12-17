@@ -114,6 +114,10 @@
         "DOWN",
         "LEFT"
       ]
+    },
+    "blackflow_group": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "additionalProperties": false

@@ -6,7 +6,13 @@ const STATE_META = {
   Finished: { label: "结算清理中", cls: "badge-warn" },
   Preparing: { label: "资源准备中", cls: "badge-warn" },
   Starting: { label: "启动中", cls: "badge-warn" },
+  Connecting: { label: "连接中", cls: "badge-warn" },
 };
+
+export function formatSessionState(stateName) {
+  if (!stateName) return "未知状态";
+  return STATE_META[stateName]?.label || stateName;
+}
 
 export function renderSessionBar(container, ctx) {
   clear(container);

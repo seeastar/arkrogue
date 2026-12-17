@@ -124,7 +124,12 @@ def validate_entry_fields(value):
         value,
         ("char_buffs",),
         ENTRY_PATH,
-        optional=("random_targets", "special_enemies", "initial_cost"),
+        optional=(
+            "random_targets",
+            "special_enemies",
+            "random_spawns",
+            "initial_cost",
+        ),
     )
 
 
@@ -148,23 +153,18 @@ def compile_entry_state(
         relics,
         operator_sources=operator_sources,
     )
-    try:
-        special = _entry_special_enemies(
-            value.get("special_enemies", {"stage_id": stage_id, "events": []}),
-            stage_id,
-            stage_details,
-        )
-    except ConfigurationError as error:
-        if error.path is not None:
-            raise
-        raise ConfigurationError(
-            str(error), code=error.code, path=ENTRY_PATH + ".special_enemies"
-        ) from error
+    special_input = value.get("special_enemies", {"stage_id": stage_id, "events": []})
+    random_input = value.get("random_spawns")
+    special, compiled_spawns = _compile_entry_spawns(
+        special_input, random_input, stage_id, stage_details
+    )
     result = {
         "char_buffs": buffs,
         "random_targets": random_targets,
         "special_enemies": special,
     }
+    if compiled_spawns is not None:
+        result["random_spawns"] = compiled_spawns
     if "initial_cost" in value:
         cost = value["initial_cost"]
         _integer(cost, ENTRY_PATH + ".initial_cost")
@@ -417,32 +417,103 @@ def _entry_random_targets(
     return random_targets
 
 
-def _entry_special_enemies(special, stage_id, stage_details):
-    path = ENTRY_PATH + ".special_enemies"
+def _validate_special_enemies_shape(special, stage_id, path):
     if special is None:
-        raise ConfigurationError("请确认本场特殊敌人出场选择，也可以明确选择不出场")
+        raise ConfigurationError(
+            "请确认本场特殊敌人出场选择，也可以明确选择不出场", path=path
+        )
     _object(special, ("stage_id", "events"), path)
     _list(special["events"], path + ".events")
     if special["events"]:
         if special["stage_id"] != stage_id:
-            raise ConfigurationError("特殊敌人选择属于其他地图，请重新选择")
-        if stage_details is None:
-            raise ConfigurationError("特殊敌人选择需要当前关卡的原版地图资料")
-        candidates = {
-            event["id"]
-            for event in stage_details(stage_id)["events"]
-            if event["special"]
+            raise ConfigurationError("特殊敌人选择属于其他地图，请重新选择", path=path)
+        return copy.deepcopy(special)
+    if special["stage_id"] is not None and special["stage_id"] != stage_id:
+        raise ConfigurationError("特殊敌人选择属于其他地图，请重新选择", path=path)
+    return {"stage_id": stage_id, "events": []}
+
+
+def _validate_random_spawns_shape(random_spawns, stage_id, path):
+    if random_spawns is None:
+        return {}
+    _object(random_spawns, ("stage_id", "selections"), path)
+    selections = random_spawns["selections"]
+    if type(selections) is not dict:
+        raise ConfigurationError(
+            "随机出怪配置 selections 必须是对象", path=path + ".selections"
+        )
+    if random_spawns["stage_id"] != stage_id:
+        raise ConfigurationError("随机出怪配置属于其他地图，请重新选择", path=path)
+    return selections
+
+
+def _compile_entry_spawns(special, random_spawns, stage_id, stage_details):
+    from arkrogue.spec.random_spawns import (
+        compile_spawn_actions,
+        spawn_analysis_from_details,
+    )
+
+    special_path = ENTRY_PATH + ".special_enemies"
+    random_path = ENTRY_PATH + ".random_spawns"
+    normalized_special = _validate_special_enemies_shape(
+        special, stage_id, special_path
+    )
+    selections = _validate_random_spawns_shape(random_spawns, stage_id, random_path)
+
+    if stage_details is None:
+        if normalized_special["events"]:
+            raise ConfigurationError(
+                "特殊敌人选择需要当前关卡的原版地图资料", path=special_path
+            )
+        if selections:
+            raise ConfigurationError(
+                "随机出怪配置需要当前关卡的原版地图资料", path=random_path
+            )
+        return normalized_special, None
+
+    details = stage_details(stage_id)
+    if selections and (
+        not isinstance(details, dict)
+        or (
+            not isinstance(details.get("waves"), list)
+            and not isinstance(details.get("random_spawn_groups"), list)
+        )
+    ):
+        raise ConfigurationError(
+            f"关卡 {stage_id} 缺少随机出怪配置所需的波次或摘要数据", path=random_path
+        )
+    analysis = spawn_analysis_from_details(details)
+    enable_actions, disable_actions = compile_spawn_actions(
+        analysis,
+        special_events=normalized_special["events"],
+        random_selections=selections,
+        special_path=special_path,
+        random_path=random_path,
+    )
+    compiled = (
+        {
+            "stage_id": stage_id,
+            "enable_actions": enable_actions,
+            "disable_actions": disable_actions,
         }
-        if any(
-            type(event) is not str or event not in candidates
-            for event in special["events"]
-        ):
-            raise ConfigurationError("特殊敌人选择不属于当前关卡的原版出场动作")
-        if len(set(special["events"])) != len(special["events"]):
-            raise ConfigurationError("特殊敌人出场动作重复")
-    else:
-        special = {"stage_id": stage_id, "events": []}
-    return copy.deepcopy(special)
+        if enable_actions or disable_actions
+        else None
+    )
+    return normalized_special, compiled
+
+
+def _entry_special_enemies(special, stage_id, stage_details):
+    normalized_special, _ = _compile_entry_spawns(
+        special, None, stage_id, stage_details
+    )
+    return normalized_special
+
+
+def _entry_random_spawns(random_spawns, stage_id, stage_details):
+    _, compiled = _compile_entry_spawns(
+        {"stage_id": stage_id, "events": []}, random_spawns, stage_id, stage_details
+    )
+    return compiled
 
 
 def empty_entry_state():

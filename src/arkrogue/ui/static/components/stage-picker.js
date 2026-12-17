@@ -14,7 +14,7 @@ function variantDisplayInfo(group, altVariant) {
     const rName = requiredRelic.name || requiredRelic.id;
     if (altVariant === "afterglow") {
       return {
-        label: `Afterglow 异化（需携带「${rName}」）`,
+        label: `DLC1 异化（需携带「${rName}」）`,
         hint: `原版中由结局藏品「${rName}」触发替换。`,
         requiredRelic,
       };
@@ -27,8 +27,20 @@ function variantDisplayInfo(group, altVariant) {
   }
   if (altVariant === "afterglow") {
     return {
-      label: "Afterglow 变体（DLC1 改版图）",
-      hint: "DLC1 扩展新增的改版地图，无需特定藏品。",
+      label: "DLC1 改版图",
+      hint: "DLC1 扩展新增的改版地图，可按需搭配结局藏品控制探险者隐藏装置。",
+      requiredRelic: null,
+    };
+  }
+  if (
+    sample?.is_hunting &&
+    !group.entries.some(
+      (e) => (e.variant || "original") === "original" && e.is_hunting
+    )
+  ) {
+    return {
+      label: `追猎 (${sample.stage_id || altVariant})`,
+      hint: `切换为该关的追猎版本（${sample.stage_id || altVariant}）。`,
       requiredRelic: null,
     };
   }
@@ -153,9 +165,19 @@ function renderStageList(ui, ctx) {
     if (group.code) tags.push(group.code);
     if (hasEmergency) tags.push("含紧急");
     for (const v of altVariants) {
-      if (v === "afterglow") tags.push("含 Afterglow");
+      const sample = group.entries.find((e) => e.variant === v);
+      if (v === "afterglow") tags.push("含 DLC1 改版");
       else if (v === "unstable_constant") tags.push("含失恒常量");
-      else tags.push("含变体");
+      else if (
+        sample?.is_hunting &&
+        !group.entries.some(
+          (e) => (e.variant || "original") === "original" && e.is_hunting
+        )
+      ) {
+        tags.push("含追猎");
+      } else {
+        tags.push("含变体");
+      }
     }
 
     ui.listBox.append(
@@ -193,22 +215,30 @@ function buildExclusiveGroupNumbers(boxCandidates) {
   return new Map(groupKeys.map((key, idx) => [key, idx + 1]));
 }
 
-function renderMiniMap(mapPreview, boxCandidates, groupNumbers, isBoxSelected, toggleBox) {
+function renderMiniMap(
+  mapPreview,
+  boxCandidates,
+  groupNumbers,
+  isBoxSelected,
+  toggleBox,
+  highlightPositions = null
+) {
   if (!mapPreview || !Array.isArray(mapPreview.grid) || mapPreview.rows <= 0) {
     return null;
   }
   const { rows, cols, grid } = mapPreview;
   const candByPos = new Map();
-  for (const cand of boxCandidates) {
+  for (const cand of boxCandidates || []) {
     const posKey = `${cand.row},${cand.col}`;
     if (!candByPos.has(posKey)) candByPos.set(posKey, []);
     candByPos.get(posKey).push(cand);
   }
+  const hasSpawnHighlights = Boolean(highlightPositions && highlightPositions.size > 0);
 
   const mapGrid = el("div", {
     className: "mini-map-grid",
     style: `grid-template-columns: repeat(${cols}, 24px);`,
-    "aria-label": "地图宝箱位置预览",
+    "aria-label": "地图位置预览",
   });
 
   // mapData.map 按屏幕从上到下存储（grid[0] 为顶行），逻辑坐标 row=0 在底行
@@ -217,7 +247,9 @@ function renderMiniMap(mapPreview, boxCandidates, groupNumbers, isBoxSelected, t
     const line = grid[displayRow] || "";
     for (let c = 0; c < cols; c++) {
       const code = line[c] || "X";
-      const cands = candByPos.get(`${logicalRow},${c}`);
+      const posKey = `${logicalRow},${c}`;
+      const isSpawn = Boolean(hasSpawnHighlights && highlightPositions.has(posKey));
+      const cands = candByPos.get(posKey);
       if (cands && cands.length > 0) {
         const selectedCand = cands.find(isBoxSelected);
         const primary = selectedCand || cands[0];
@@ -230,18 +262,18 @@ function renderMiniMap(mapPreview, boxCandidates, groupNumbers, isBoxSelected, t
         mapGrid.append(
           el("button", {
             type: "button",
-            className: `map-tile map-tile-${code} is-box${selected ? " is-box-selected" : ""}`,
+            className: `map-tile map-tile-${code} is-box${selected ? " is-box-selected" : ""}${isSpawn ? " is-spawn-highlight" : ""}`,
             title: `${primary.type_name || primary.type} (${logicalRow}, ${c})${groupNo != null ? ` · 互斥组 ${groupNo}` : ""} — 点击切换`,
             text: label,
             onClick: () => toggleBox(primary),
           })
         );
       } else {
-        const tileText = code === "S" ? "红" : code === "E" ? "蓝" : "";
+        const tileText = code === "S" ? "红" : code === "E" ? "蓝" : isSpawn ? "出" : "";
         mapGrid.append(
           el("span", {
-            className: `map-tile map-tile-${code}`,
-            title: `(${logicalRow}, ${c})`,
+            className: `map-tile map-tile-${code}${isSpawn ? " is-spawn-highlight" : ""}`,
+            title: `(${logicalRow}, ${c})${isSpawn ? " · 已选随机出怪点" : ""}`,
             text: tileText,
           })
         );
@@ -276,18 +308,32 @@ function renderMiniMap(mapPreview, boxCandidates, groupNumbers, isBoxSelected, t
       el("span", { className: "map-legend-swatch map-tile-W" }),
       "高台"
     ),
-    el(
-      "span",
-      { className: "map-legend-item" },
-      el("span", { className: "map-legend-swatch is-box" }),
-      "可选宝箱（点击切换）"
-    ),
-    el(
-      "span",
-      { className: "map-legend-item" },
-      el("span", { className: "map-legend-swatch is-box is-box-selected" }),
-      "已选宝箱"
-    )
+    ...(boxCandidates && boxCandidates.length > 0
+      ? [
+          el(
+            "span",
+            { className: "map-legend-item" },
+            el("span", { className: "map-legend-swatch is-box" }),
+            "可选宝箱（点击切换）"
+          ),
+          el(
+            "span",
+            { className: "map-legend-item" },
+            el("span", { className: "map-legend-swatch is-box is-box-selected" }),
+            "已选宝箱"
+          ),
+        ]
+      : []),
+    ...(hasSpawnHighlights
+      ? [
+          el(
+            "span",
+            { className: "map-legend-item" },
+            el("span", { className: "map-legend-swatch map-tile-S is-spawn-highlight" }),
+            "已选随机出怪点"
+          ),
+        ]
+      : [])
   );
 
   return el("div", { className: "mini-map-wrap" }, mapGrid, legend);
@@ -304,6 +350,7 @@ function renderStageDetails(ui, ctx) {
     form,
     onSelectStage,
     onAddRelicById,
+    onSelectExclusiveRelic,
     onFormChange,
   } = ctx;
   if (!selectedStageId) return;
@@ -440,6 +487,69 @@ function renderStageDetails(ui, ctx) {
     }
   }
 
+  const explorerRelics = stageDetail?.hints?.explorer_relics || [];
+  if (explorerRelics.length > 0) {
+    const heldSet = new Set(form.relics.map((r) => r.id));
+    const exclusiveTokens = explorerRelics.flatMap((r) => [r.id, r.name].filter(Boolean));
+    const anyHeld = explorerRelics.some((r) => heldSet.has(r.id) || heldSet.has(r.name));
+    const selectExclusive = (targetId) => {
+      if (onSelectExclusiveRelic) {
+        onSelectExclusiveRelic(targetId, exclusiveTokens);
+      } else if (targetId && onAddRelicById) {
+        onAddRelicById(targetId);
+      }
+    };
+    const rows = explorerRelics.map((relic) => {
+      const held = heldSet.has(relic.id) || heldSet.has(relic.name);
+      return el(
+        "div",
+        {
+          className: "row-inline",
+          style: "justify-content:space-between;align-items:flex-start;gap:8px;margin-top:6px;",
+        },
+        el(
+          "div",
+          { style: "flex:1;min-width:0;" },
+          el("strong", { text: `「${relic.name}」` }),
+          el("span", { text: `：${relic.effect}` }),
+          relic.usage
+            ? el("div", {
+                className: "field-hint",
+                style: "margin-top:2px;",
+                text: `原版效果：${relic.usage}`,
+              })
+            : null
+        ),
+        held
+          ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-primary",
+              text: "已携带 · 取消",
+              onClick: () => selectExclusive(null),
+            })
+          : el("button", {
+              type: "button",
+              className: "btn btn-sm btn-secondary",
+              text: anyHeld ? `切换为「${relic.name}」` : `选择「${relic.name}」`,
+              onClick: () => selectExclusive(relic.id),
+            })
+      );
+    });
+    bindingNotices.push(
+      el(
+        "div",
+        {
+          className: "info-note",
+          style: "margin-top:8px;",
+        },
+        el("div", {
+          text: "该 DLC1 改版图包含探险者隐藏装置，默认不开启；以下结局藏品可三选一切换（不强制携带即可开战）：",
+        }),
+        ...rows
+      )
+    );
+  }
+
   if (stageDetail?.hints?.has_hunting_variant) {
     modeChecks.push(
       el(
@@ -483,12 +593,29 @@ function renderStageDetails(ui, ctx) {
 
   const boxCandidates = stageDetail.box_candidates || [];
   const specialEvents = (stageDetail.events || []).filter((ev) => Boolean(ev.special));
+  const randomSpawnGroups = stageDetail.random_spawn_groups || [];
+  const randomSpawnMap = form.randomSpawns && typeof form.randomSpawns === "object"
+    ? form.randomSpawns
+    : {};
+  const selectedSpawnPositions = new Set();
+  for (const slot of randomSpawnGroups) {
+    const chosenId = randomSpawnMap[slot.id];
+    if (!chosenId) continue;
+    const opt = (slot.options || []).find((row) => row.id === chosenId);
+    for (const pos of opt?.positions || []) {
+      selectedSpawnPositions.add(`${pos.row},${pos.col}`);
+    }
+  }
 
-  if (boxCandidates.length === 0 && specialEvents.length === 0) {
+  if (
+    boxCandidates.length === 0 &&
+    specialEvents.length === 0 &&
+    randomSpawnGroups.length === 0
+  ) {
     ui.detailBox.append(
       el("div", {
         className: "sub-card muted",
-        text: "本关无可选地图宝箱或随机特殊敌人事件。",
+        text: "本关无可选地图宝箱、随机特殊敌人或随机出怪槽位。",
       })
     );
     return;
@@ -497,7 +624,7 @@ function renderStageDetails(ui, ctx) {
   const card = el(
     "div",
     { className: "sub-card" },
-    el("div", { className: "sub-card-title", text: "地图宝箱与随机特殊敌人" })
+    el("div", { className: "sub-card-title", text: "地图宝箱、特殊敌人与随机出怪" })
   );
 
   if (boxCandidates.length > 0) {
@@ -556,7 +683,8 @@ function renderStageDetails(ui, ctx) {
       boxCandidates,
       groupNumbers,
       isBoxSelected,
-      toggleBox
+      toggleBox,
+      selectedSpawnPositions
     );
 
     // 按互斥组规整分行展示
@@ -686,6 +814,168 @@ function renderStageDetails(ui, ctx) {
     card.append(
       el("div", { dataset: { specPath: "/special_enemies" } }, evHeader, checks)
     );
+  }
+
+  if (randomSpawnGroups.length > 0) {
+    const selectedCount = randomSpawnGroups.filter((s) => Boolean(randomSpawnMap[s.id])).length;
+    const isDuelStage =
+      currentEntry?.category === "duel" || stageDetail?.stage?.category === "duel";
+
+    const byWave = new Map();
+    for (const slot of randomSpawnGroups) {
+      const waveIdx = Number.isInteger(slot.wave) ? slot.wave : 0;
+      if (!byWave.has(waveIdx)) byWave.set(waveIdx, []);
+      byWave.get(waveIdx).push(slot);
+    }
+
+    const waveBlocks = [];
+    for (const [waveIdx, rawWaveSlots] of byWave.entries()) {
+      const waveSlots = isDuelStage
+        ? [...rawWaveSlots].sort((a, b) => {
+            const colA = a.positions?.[0]?.col ?? 999;
+            const colB = b.positions?.[0]?.col ?? 999;
+            return colA - colB;
+          })
+        : rawWaveSlots;
+
+      const duelWaveTitles = [
+        `第 1 轮 · 首次进关（${waveSlots.length} 组）`,
+        `第 2 轮 · 第 1 次刷新后（${waveSlots.length} 组）`,
+        `第 3 轮 · 第 2 次刷新后（${waveSlots.length} 组，仅拥有额外刷新次数时出现）`,
+      ];
+      const waveHeading = isDuelStage
+        ? duelWaveTitles[waveIdx] || `第 ${waveIdx + 1} 轮（${waveSlots.length} 组）`
+        : byWave.size > 1
+          ? `第 ${waveIdx + 1} 波`
+          : null;
+
+      const duelPosNames = waveSlots.length === 3 ? ["左位", "中位", "右位"] : null;
+      const gridStyle = isDuelStage
+        ? "margin-top:6px;grid-template-columns:repeat(3,minmax(0,1fr));"
+        : "margin-top:6px;";
+
+      const grid = el(
+        "div",
+        { className: "form-grid random-spawn-grid", style: gridStyle },
+        waveSlots.map((slot, idx) => {
+          const currentOption = randomSpawnMap[slot.id] || "";
+          let displayLabel = slot.label;
+          if (isDuelStage) {
+            const posTag = duelPosNames ? duelPosNames[idx] : `第 ${idx + 1} 组`;
+            const coords = (slot.positions || [])
+              .map((p) => `(${p.row},${p.col})`)
+              .join("/");
+            displayLabel = coords ? `${posTag} ${coords}` : posTag;
+          }
+          return el(
+            "label",
+            { className: "field", title: `${slot.label}（原始组：${slot.id}）` },
+            el("span", { text: displayLabel }),
+            el(
+              "select",
+              {
+                onChange: (e) => {
+                  if (!form.randomSpawns || typeof form.randomSpawns !== "object") {
+                    form.randomSpawns = {};
+                  }
+                  const val = e.target.value;
+                  if (!val) {
+                    delete form.randomSpawns[slot.id];
+                  } else {
+                    form.randomSpawns[slot.id] = val;
+                  }
+                  onFormChange();
+                },
+              },
+              [
+                el("option", {
+                  value: "",
+                  selected: !currentOption,
+                  text: "默认（按种子随机）",
+                }),
+                ...(slot.options || []).map((opt) =>
+                  el("option", {
+                    value: opt.id,
+                    selected: currentOption === opt.id,
+                    text: opt.label,
+                  })
+                ),
+              ]
+            )
+          );
+        })
+      );
+
+      waveBlocks.push(
+        el(
+          "div",
+          {
+            style:
+              waveBlocks.length > 0
+                ? "margin-top:10px;padding-top:8px;border-top:1px dashed var(--border,#d8dee9);"
+                : "margin-top:8px;",
+          },
+          waveHeading
+            ? el("div", {
+                className: "field-hint",
+                style: "font-weight:600;margin-bottom:2px;",
+                text: waveHeading,
+              })
+            : null,
+          grid
+        )
+      );
+    }
+
+    const spawnGrid = el("div", {}, ...waveBlocks);
+
+    const spawnMiniMap =
+      boxCandidates.length === 0
+        ? renderMiniMap(
+            stageDetail.map_preview,
+            [],
+            new Map(),
+            () => false,
+            () => {},
+            selectedSpawnPositions
+          )
+        : null;
+
+    const resetBtn =
+      selectedCount > 0
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            text: "全部恢复随机",
+            onClick: () => {
+              form.randomSpawns = {};
+              onFormChange();
+            },
+          })
+        : null;
+
+    const detailsWrap = el(
+      "details",
+      {
+        open: selectedCount > 0,
+        style: "margin-top:10px;",
+        dataset: { specPath: "/random_spawns" },
+      },
+      el("summary", {
+        style: "cursor:pointer;font-weight:600;",
+        text: `随机出怪选择（可选 · 已指定 ${selectedCount} / ${randomSpawnGroups.length} 组）`,
+      }),
+      el(
+        "div",
+        { style: "margin-top:8px;" },
+        resetBtn
+          ? el("div", { className: "row-inline", style: "justify-content:flex-end;" }, resetBtn)
+          : null,
+        spawnMiniMap,
+        spawnGrid
+      )
+    );
+    card.append(detailsWrap);
   }
 
   ui.detailBox.append(card);

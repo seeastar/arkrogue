@@ -947,6 +947,30 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std:
                 }
             }
         }
+        if (json.Has(entry, "random_spawns")) {
+            auto* selection = json.Get(entry, "random_spawns");
+            const auto stage_id = json.Text(selection, "stage_id");
+            const auto enable_list = json.Array(selection, "enable_actions");
+            const auto disable_list = json.Array(selection, "disable_actions");
+            if ((!enable_list.empty() || !disable_list.empty()) && stage_id != result.stage_id) {
+                throw std::runtime_error("Random spawn selection belongs to another stage");
+            }
+            for (auto* item : enable_list) {
+                const auto id = json.TextValue(item, "enable_actions");
+                if (!result.entry.random_spawn_enable_actions.insert(id).second) {
+                    throw std::runtime_error("Repeated random spawn enable action");
+                }
+            }
+            for (auto* item : disable_list) {
+                const auto id = json.TextValue(item, "disable_actions");
+                if (!result.entry.random_spawn_disable_actions.insert(id).second) {
+                    throw std::runtime_error("Repeated random spawn disable action");
+                }
+                if (result.entry.random_spawn_enable_actions.contains(id)) {
+                    throw std::runtime_error("Conflicting random spawn action in enable and disable sets");
+                }
+            }
+        }
         std::set<std::string> seen;
         for (auto* row : json.Array(entry, "char_buffs")) {
             auto [ops, op_indices] = indexed_targets(row, "operators", "operator_indices");

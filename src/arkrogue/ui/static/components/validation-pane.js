@@ -1,24 +1,48 @@
 import { clear, el } from "./dom.js";
+import { formatSessionState } from "./session-bar.js";
 import { isValidSeedValue } from "../state.js";
+
+function formatSpecPathLabel(path) {
+  if (!path || typeof path !== "string") return "";
+  if (path.startsWith("/stage") || path.startsWith("/box_layout") || path.startsWith("/special_enemies") || path.startsWith("/random_spawns") || path === "/topic/is_hunting") {
+    return "主题与关卡";
+  }
+  if (path.startsWith("/operators") || path.startsWith("/defaults") || path.startsWith("/emergency_operators")) {
+    return "干员与练度";
+  }
+  if (path.startsWith("/squad") || path.startsWith("/relics")) {
+    return "分队与藏品";
+  }
+  if (path.startsWith("/topic/scraps")) return "高级配置 · 零件";
+  if (path === "/topic/wind_direction" || path === "/topic/blackflow_group" || path.includes("weather")) {
+    return "高级配置 · 天气";
+  }
+  if (path.startsWith("/topic/exploration") || path.startsWith("/topic")) {
+    return "高级配置 · 探索";
+  }
+  if (path.startsWith("/entry") || path === "/seed") return "高级配置 · 入场状态";
+  return path;
+}
 
 function renderDiagnosticItems(items, cls, prefix, onJumpToPath) {
   return (items || []).map((item) => {
     const text = typeof item === "string" ? item : item.message || JSON.stringify(item);
     const path = typeof item === "object" && item.path ? item.path : null;
+    const pathLabel = formatSpecPathLabel(path);
     if (path && onJumpToPath) {
       return el(
         "button",
         {
           type: "button",
           className: `diag-item ${cls} is-clickable`,
-          title: `点击定位到 ${path}`,
+          title: `点击定位到「${pathLabel}」（${path}）`,
           onClick: () => onJumpToPath(path, text),
         },
         el("div", { text: `${prefix} ${text}` }),
         el(
           "div",
           { className: "diag-item-foot" },
-          el("span", { className: "diag-path", text: path }),
+          el("span", { className: "diag-path", text: pathLabel }),
           el("span", { className: "diag-jump-hint", text: "定位 →" })
         )
       );
@@ -27,7 +51,7 @@ function renderDiagnosticItems(items, cls, prefix, onJumpToPath) {
       "div",
       { className: `diag-item ${cls}` },
       el("div", { text: `${prefix} ${text}` }),
-      path ? el("div", { className: "diag-path", text: path }) : null
+      path ? el("div", { className: "diag-path", text: pathLabel, title: path }) : null
     );
   });
 }
@@ -68,7 +92,7 @@ function buildLaunchCard(ctx) {
   } else if (isRunning) {
     startLabel = "当前战斗进行中";
   } else if (sessionState?.state_name && sessionState.state_name !== "EnvironmentReady") {
-    startLabel = `等待窗口就绪（${sessionState.state_name}）`;
+    startLabel = `等待窗口就绪（${formatSessionState(sessionState.state_name)}）`;
   } else if (validation?.rejected) {
     startLabel = "校验未通过，请先修正错误";
   }
@@ -136,7 +160,7 @@ function buildPreBattleCard(validation, form, stages) {
   const modeTags = [];
   if (stageEntry?.difficulty === "emergency") modeTags.push("紧急");
   if (stageEntry?.variant && stageEntry.variant !== "original") {
-    modeTags.push(stageEntry.variant === "afterglow" ? "Afterglow" : stageEntry.variant);
+    modeTags.push(stageEntry.variant === "afterglow" ? "DLC1 改版" : stageEntry.variant);
   }
   if (form.topic?.is_hunting) modeTags.push("追猎");
 

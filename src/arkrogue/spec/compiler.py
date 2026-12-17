@@ -82,7 +82,9 @@ def resolve_stage(value, catalog, *, hunting=None):
 
 
 def has_hunting_variant(catalog, selection):
-    return bool(stage_choices(catalog, **{**selection, "is_hunting": True})["items"])
+    return bool(
+        stage_choices(catalog, **{**selection, "is_hunting": False})["items"]
+    ) and bool(stage_choices(catalog, **{**selection, "is_hunting": True})["items"])
 
 
 def _operator(row, defaults, catalog, index):

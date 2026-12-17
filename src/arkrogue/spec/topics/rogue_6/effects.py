@@ -1,11 +1,14 @@
-"""Generate versioned battle inputs from the documented PRTS reconstruction."""
+"""Compile reconstructed Black Forest rules into original battle inputs."""
 
 from __future__ import annotations
 
 import math
 
+from . import targets
+from .blackflow import resolve_blackflow_group
+
 SCHEMA = "arkrogue-background-effects-v1"
-RULE_SET = "prts-rl06-2026-11-02-v3"
+RULE_SET = "rl06-2026-12-16-v6"
 TOPIC_SOURCE = "https://prts.wiki/w/沉沦者的黑流树海"
 DOMAIN_SOURCE = TOPIC_SOURCE + "/黑流数据库"
 REGION_RATES = (0, 0, 0, 0, 0, 1, 2, 3, 5, 6, 7, 8, 10, 12, 16, 20, 25)
@@ -25,9 +28,32 @@ def _record(effect_key, **values):
     }
 
 
-def _enemy_rune(effect_key, enemy_id, **values):
-    # Rune 使用关卡别名；由版本适配层在读取本场 LevelData 后解析。
-    return {**_record(effect_key, **values), "enemy_db_id": enemy_id}
+def _global(key, **values):
+    return _record("global_buff_normal", key=key, **values)
+
+
+def _enemy_buff(key, *, level=None, enemy=None, exclude=None, **values):
+    values["selector.profession"] = targets.ENEMY_PROFESSIONS
+    if level:
+        values["selector.enemy_level_type"] = level
+    if enemy:
+        values["selector.enemy"] = enemy
+    if exclude:
+        values["selector.enemy_exclude"] = exclude
+    return _global(key, **values)
+
+
+def _trap_buff(key, ids, **values):
+    return _global(
+        key,
+        **{
+            "selector.side": "ALL",
+            "selector.profession": "trap",
+            "selector.char": ids,
+            "selector.enemy": ids,
+            **values,
+        },
+    )
 
 
 def _resource_display_name(selection, catalog):
@@ -60,7 +86,7 @@ def resource_candidates(catalog):
         definition = row["definition"]
         if definition and definition["modeDifficulty"] == 2:
             choices.append(
-                ("difficulty/" + key, {"difficulty_id": key, "normal_zone_visits": 0})
+                ("difficulty/" + key, {"difficulty_id": key, "normal_zone_visits": 1})
             )
     for key in catalog["extensions"]["exploration"]["main_weathers"]:
         for source in (False, True):
@@ -102,6 +128,11 @@ def compile_background(
     catalog,
     rogue,
     *,
+    stage_id=None,
+    difficulty=None,
+    stage_details=None,
+    seed=None,
+    blackflow_group=None,
     triggered=(),
     scrap_shield=0,
     heart_grass=0,
@@ -170,6 +201,10 @@ def compile_background(
         allow_unknown_visits=allow_unknown_zone_visits,
     )
     if exploration is None:
+        if blackflow_group is not None:
+            issues.append(
+                "黑流地脉出怪组（blackflow_group）：仅在本场黑流地脉生效时可以指定"
+            )
         return (result if result["provenance"] else None), issues
 
     def trace(rule, source, parameters, note=None):
@@ -215,31 +250,39 @@ def compile_background(
                     "grade": grade,
                     "normal_zone_visits": exploration["normal_zone_visits"],
                 },
-                "区域倍率按PRTS逐次提高的文字解释为(1+r)^n，是独立重建假设；显示楼层不代替累计区域进入次数。入场资源不重复结算。",
+                "每次进入普通区域都施加一次强化，特殊敌人和装置单独筛选。累计普通区域次数由入场配置提供，显示楼层不参与计算。",
             )
     elif exploration["normal_zone_visits"] is not None:
         issues.append("区域强化：需要选择整体难度")
 
-    _weather(exploration, result, issues, resident_battle=resident_battle)
-    wind = rogue.get("topic_entry", {}).get("wind_direction")
-    if wind is not None:
-        for rune in result["runes"]:
-            if rune["key"] == "env_system_new" and any(
-                pair["key"] == "key" and pair["valueStr"] == "env_047_rogue6_storm"
-                for pair in rune["blackboard"]
-            ):
-                rune["blackboard"].extend(
-                    _record("direction", direction=wind)["blackboard"]
-                )
+    del resident_battle, seed
+    blackflow_info = _weather(
+        exploration,
+        result,
+        issues,
+        stage_id=stage_id,
+        difficulty=difficulty,
+        stage_details=stage_details,
+        blackflow_group=blackflow_group,
+        rogue=rogue,
+        catalog=catalog,
+    )
+    if projection is not None and blackflow_info is not None:
+        projection["blackflow_weather"] = blackflow_info
     if exploration["main_weather_id"] is not None:
+        weather_params = {
+            name: exploration[name]
+            for name in ("main_weather_id", "in_weather", "is_weather_source")
+        }
+        if blackflow_info is not None:
+            weather_params["blackflow_selection"] = blackflow_info
         trace(
             "main-weather",
             DOMAIN_SOURCE,
-            {
-                name: exploration[name]
-                for name in ("main_weather_id", "in_weather", "is_weather_source")
-            },
-            _weather_note(exploration["main_weather_id"], resident_battle),
+            weather_params,
+            _weather_note(
+                exploration["main_weather_id"], blackflow_info=blackflow_info
+            ),
         )
     if exploration["sub_weather_id"] is not None:
         trace(
@@ -248,7 +291,7 @@ def compile_background(
             {"id": exploration["sub_weather_id"]},
             "方针在经过节点时结算；hp/shield/gold/库存估值已经是入场值，不重复扣除。",
         )
-    _variations(exploration["variations"], rogue, result, issues)
+    _variations(exploration["variations"], result, issues, catalog=catalog)
     if exploration["variations"]:
         trace(
             "variations",
@@ -291,7 +334,10 @@ def _zone_into_effects(exploration, relics, result, issues, *, allow_unknown_vis
                 or not parameters
                 or any(pair.get("valueStr") is not None for pair in parameters.values())
             ):
-                issues.append(f"{relic['id']}：进区增益的目标效果或数值参数尚未适配")
+                relic_name = relic.get("name") or relic["id"]
+                issues.append(
+                    f"藏品「{relic_name}」：进区增益的目标效果或数值参数尚未适配"
+                )
                 continue
             if visits:
                 result["outer_buffs"].append(
@@ -318,104 +364,122 @@ def _difficulty(grade, exploration, result, issues):
     if not 0 <= grade < len(REGION_RATES):
         issues.append("整体难度：PRTS重建规则尚未覆盖该等级")
         return
-    atk, hp = (
-        ((0.7, 0.6), (0.8, 0.8), (0.85, 0.85), (0.9, 0.9))[grade]
-        if grade < 4
-        else (1, 1)
-    )
-    if grade >= 5:
-        hp *= 1.3
-    rate = REGION_RATES[grade] / 100
-    visits = exploration["normal_zone_visits"]
-    if rate:
-        if visits is None:
-            issues.append(
-                "区域强化：必须确认累计普通区域进入次数（normal_zone_visits），含首次进入，黑潭不计"
-            )
-            return
-        try:
-            factor = (1 + rate) ** visits
-        except OverflowError:
-            factor = math.inf
-        atk *= factor
-        hp *= factor
-    if not all(math.isfinite(v) and v <= 3.4028234663852886e38 for v in (atk, hp)):
-        issues.append("区域强化：累计倍率超过原版Single输入范围")
-        return
-    if atk != 1 or hp != 1:
-        result["runes"].append(_record("enemy_attribute_mul", atk=atk, max_hp=hp))
-    if grade >= 8:
-        for level in ("ELITE", "BOSS"):
-            result["runes"].append(
-                _record("enemy_attribute_mul", atk=1.15, enemy_level_type=level)
-            )
-    if grade >= 10:
-        result["outer_buffs"].append(_record("level_char_limit_add", value=-1))
-    if grade >= 11:
-        result["outer_buffs"].append(
-            _record(
-                "global_buff_normal",
-                key="damage_scale[input]",
-                damage_scale=0.8,
-                **{"selector.side": "enemy", "selector.enemy_level_type": "BOSS"},
-            )
-        )
-    if grade >= 13:
-        result["runes"].append(
-            _enemy_rune("enemy_attribute_mul", "enemy_2150_shchmr", **{"def": 1.5})
-        )
-        result["outer_buffs"].append(
-            _record(
-                "global_buff_normal",
-                key="rogue_6_level_13",
-                ep_damage_ratio=0.1,
-                **{"selector.enemy": "enemy_2150_shchmr"},
-            )
-        )
-    if grade >= 14:
-        result["runes"].extend(
+    buffs = result["outer_buffs"]
+    traps = []
+    if grade < 4:
+        atk, hp = ((0.7, 0.6), (0.8, 0.8), (0.85, 0.85), (0.9, 0.9))[grade]
+        buffs.extend(
             [
-                _enemy_rune("enemy_attribute_mul", "enemy_2148_shorbb", max_hp=2),
-                _enemy_rune(
-                    "enemy_talent_blackb_add",
-                    "enemy_2148_shorbb",
-                    **{"Aura.value_damage": 100},
-                ),
+                _enemy_buff("enemy_atk_down", atk=atk),
+                _enemy_buff("enemy_max_hp_down", max_hp=hp),
+                _trap_buff("enemy_atk_down", targets.LOW_GRADE_TRAPS, atk=atk),
+                _trap_buff("enemy_max_hp_down", targets.LOW_GRADE_TRAPS, max_hp=hp),
             ]
         )
-        result["outer_buffs"].append(
+        return
+    if grade == 4:
+        return
+    visits = exploration["normal_zone_visits"]
+    if visits is None:
+        issues.append(
+            "区域强化：必须确认累计普通区域进入次数（normal_zone_visits），含首次进入，黑潭不计"
+        )
+        return
+    factor = 1 + REGION_RATES[grade] / 100
+    try:
+        total_hp = 1.3 * factor**visits
+    except OverflowError:
+        total_hp = math.inf
+    if not math.isfinite(total_hp) or total_hp > 3.4028234663852886e38:
+        issues.append("区域强化：累计倍率超过原版Single输入范围")
+        return
+
+    buffs.append(
+        _enemy_buff("enemy_max_hp_down", max_hp=1.3, exclude=targets.BASE_HP_EXCLUSIONS)
+    )
+    traps.append(_trap_buff("enemy_max_hp_down", targets.BASE_HP_TRAPS, max_hp=1.3))
+    if grade >= 8:
+        buffs.append(_enemy_buff("enemy_atk_down", level="ELITE|BOSS", atk=1.15))
+    if grade >= 10:
+        buffs.append(_record("level_char_limit_add", value=-1))
+    if grade >= 11:
+        buffs.extend(
+            _enemy_buff(f"enemy_damage_scale[{kind}]", level="BOSS", damage_scale=0.8)
+            for kind in ("phy", "mag", "pure")
+        )
+    if grade >= 13:
+        core = "enemy_2150_shchmr"
+        buffs.append(_enemy_buff("enemy_def_down", enemy=core, **{"def": 1.5}))
+        buffs.append(
+            _global("rogue_6_level_13", ep_damage_ratio=0.1, **{"selector.enemy": core})
+        )
+    hound = "enemy_2137_shsdgo"
+    if grade >= 14:
+        orb = "enemy_2148_shorbb"
+        buffs.append(_global("rogue_6_level_11", **{"selector.enemy": hound}))
+        buffs.append(_enemy_buff("enemy_max_hp_down", enemy=orb, max_hp=2))
+        buffs.append(
             _record(
-                "global_buff_normal",
-                key="rogue_6_level_11",
-                **{"selector.enemy": "enemy_2137_shsdgo"},
+                "enemy_talent_blackboard_assign",
+                **{
+                    "selector.enemy": orb,
+                    "talent_key": "Aura",
+                    "key": "value_damage",
+                    "value": 100,
+                },
             )
         )
     if grade >= 15:
-        result["runes"].append(
-            _enemy_rune("enemy_attribute_mul", "enemy_2137_shsdgo", max_hp=1.5)
+        buffs.append(_enemy_buff("enemy_max_hp_down", enemy=hound, max_hp=1.5))
+        buffs.append(
+            _global("rogue_6_level_15", hp_ratio=0.01, **{"selector.enemy": hound})
         )
-        result["outer_buffs"].append(
-            _record(
-                "global_buff_normal",
-                key="rogue_6_level_15",
-                hp_ratio=0.01,
-                **{"selector.enemy": "enemy_2137_shsdgo"},
+
+    # 原版逐条叠加入区效果，装置使用独立选择器。
+    for _ in range(visits):
+        buffs.append(
+            _enemy_buff(
+                "enemy_atk_down", atk=factor, exclude=targets.ZONE_ATK_EXCLUSIONS
             )
         )
+        buffs.append(
+            _enemy_buff(
+                "enemy_max_hp_down", max_hp=factor, exclude=targets.ZONE_HP_EXCLUSIONS
+            )
+        )
+        traps.append(_trap_buff("enemy_atk_down", targets.ZONE_TRAPS, atk=factor))
+        traps.append(_trap_buff("enemy_max_hp_down", targets.ZONE_TRAPS, max_hp=factor))
+    fixed = round(factor**5, 2)
+    traps.append(_trap_buff("enemy_atk_down", "trap_324_shmbmb", atk=fixed))
+    traps.append(_trap_buff("enemy_max_hp_down", "trap_324_shmbmb", max_hp=fixed))
+    buffs.extend(traps)
 
 
-def _weather_note(weather_id, resident_battle):
+def _weather_note(weather_id, *, blackflow_info=None):
     if weather_id.startswith("rogue_6_weather_1_"):
-        if resident_battle:
-            return "流窜居民地图没有地脉猎犬波次，保留地图原始出怪和现行敌方属性倍率。"
+        if blackflow_info is None:
+            return (
+                "黑流地脉可通过 blackflow_group 手动指定一个符合当前阶段数量规则的有效黑流猎犬隐藏组"
+                "（早期/中期为最少数量组，晚期为最多数量组）；省略时不额外启用隐藏组，仅保留敌方属性倍率。"
+            )
+        if blackflow_info["selected_group"] is None:
+            if not blackflow_info["candidate_counts"]:
+                return (
+                    "黑流地脉在当前关卡与已有效果下没有可用的黑流猎犬候选隐藏组，"
+                    "不启用额外隐藏组，保留敌方属性倍率。"
+                )
+            return (
+                f"黑流地脉（{blackflow_info['phase']}）未手动指定出怪组，不启用额外隐藏组，保留敌方属性倍率"
+                f"（当前阶段可用候选 {blackflow_info['candidate_counts']}）。"
+            )
         return (
-            "黑流地脉采用独立递增政策：早期开启shsdgo，中期再开启shsdgo2，"
-            "晚期再开启shsdgo3，沿用各组的原版波次、数量和路线。"
-            "该分档不是官方生成记录，猎犬数量和出现位置可能与原版同阶段不同；"
-            "仅匹配本关已有的波次动作。"
+            f"黑流地脉（{blackflow_info['phase']}）手动指定隐藏组 {blackflow_info['selected_group']}"
+            f"（新增黑流猎犬 {blackflow_info['hound_count']} 只，"
+            f"当前阶段候选 {blackflow_info['candidate_counts']}）；"
+            "同一关在当前难度与已有效果下排除已激活组并按原图波次与路线校验。"
         )
     if weather_id.startswith("rogue_6_weather_2_"):
-        return "倾斜沙丘的三阶段使用原版两档沙尘画面：早期1、中晚期2；该画面分档是重建选择。"
+        return "倾斜沙丘固定使用等级 1 的沙尘环境，按阶段调整攻击降低比例。"
     if weather_id.startswith("rogue_6_weather_10_"):
         return (
             "美丽新大地按PRTS补充说明显示为黑色模型，复用原版锁定黑色的能力，"
@@ -425,43 +489,88 @@ def _weather_note(weather_id, resident_battle):
     return None
 
 
-def _weather(value, result, issues, *, resident_battle):
+def _weather(
+    value,
+    result,
+    issues,
+    *,
+    stage_id=None,
+    difficulty=None,
+    stage_details=None,
+    blackflow_group=None,
+    rogue=None,
+    catalog=None,
+):
     key = value["main_weather_id"]
     if key is None:
         if value["in_weather"] is True or value["is_weather_source"] is True:
-            issues.append("实托邦：覆盖或理想源身份需要选择主Weather")
-        return
+            issues.append("实托邦：覆盖或理想源身份需要选择主天气")
+        if blackflow_group is not None:
+            issues.append(
+                "黑流地脉出怪组（blackflow_group）：仅在本场黑流地脉生效时可以指定"
+            )
+        return None
     if value["in_weather"] is None:
         issues.append("实托邦：必须明确本场是否位于覆盖范围内")
-        return
+        return None
     if value["is_weather_source"] is True and not value["in_weather"]:
         issues.append("实托邦：理想源节点应位于自身影响范围内")
-        return
+        return None
     if not value["in_weather"]:
-        return
+        if blackflow_group is not None:
+            issues.append(
+                "黑流地脉出怪组（blackflow_group）：仅在本场黑流地脉生效时可以指定"
+            )
+        return None
     suffix = key.rsplit("_", 1)[1]
     phase = {"a": 0, "b": 1, "c": 2}[suffix]
     kind = int(key.split("_")[-2])
-    if kind == 1:
-        result["runes"].append(
-            _record(
-                "enemy_attribute_mul",
-                atk=(1.1, 1.2, 1.3)[phase],
-                max_hp=(1.1, 1.2, 1.3)[phase],
-            )
+    if kind != 1 and blackflow_group is not None:
+        issues.append(
+            "黑流地脉出怪组（blackflow_group）：仅在本场黑流地脉生效时可以指定"
         )
-        if not resident_battle:
-            result["outer_buffs"].extend(
-                _record("level_hidden_group_enable", key=group)
-                for group in ("shsdgo", "shsdgo2", "shsdgo3")[: phase + 1]
+    if kind == 1:
+        scale = (1.1, 1.2, 1.3)[phase]
+        result["outer_buffs"].extend(
+            [
+                _global("enemy_atk_down", atk=scale),
+                _global("enemy_max_hp_down", max_hp=scale),
+            ]
+        )
+        if stage_id is None:
+            return None
+        resolved_difficulty = difficulty
+        if resolved_difficulty is None and isinstance(catalog, dict):
+            resolved_difficulty = (
+                catalog.get("stages", {}).get(stage_id, {}).get("difficulty")
             )
-    elif kind == 10:
+        if resolved_difficulty is None:
+            resolved_difficulty = 1
+        try:
+            info = resolve_blackflow_group(
+                stage_id,
+                resolved_difficulty,
+                phase,
+                selected_group=blackflow_group,
+                stage_details=stage_details,
+                rogue=rogue,
+                extra_records=(*result["outer_buffs"], *result["runes"]),
+            )
+        except ValueError as error:
+            issues.append(str(error))
+            return None
+        if info["selected_group"]:
+            result["outer_buffs"].append(
+                _record("level_hidden_group_enable", key=info["selected_group"])
+            )
+        return info
+    if kind == 10:
         result["outer_buffs"].append(
             _record("char_ability_new", key="rogue_3_setspinecolorbalck")
         )
     elif kind == 7:
-        result["runes"].append(
-            _record("global_cost_recovery_mul", scale=1 / (0.8, 0.75, 0.6)[phase])
+        result["outer_buffs"].append(
+            _record("level_cost_increase_time_mul", scale=1 / (0.8, 0.75, 0.6)[phase])
         )
     elif kind == 8:
         result["outer_buffs"].append(
@@ -504,25 +613,34 @@ def _weather(value, result, issues, *, resident_battle):
             ]
         )
     elif kind == 2:
-        result["runes"].extend(
+        wind = rogue.get("topic_entry", {}).get("wind_direction")
+        result["outer_buffs"].extend(
             [
                 _record(
-                    "env_system_new",
+                    "misc_add_env_system",
                     key="env_047_rogue6_storm",
                     atk=(-0.2, -0.35, -0.5)[phase],
-                    level=min(phase + 1, 2),
+                    level=1,
+                    **({"direction": wind} if wind is not None else {}),
                 ),
-                _record("enemy_attribute_mul", move_speed=0.85),
+                _global("enemy_move_speed_down", move_speed=0.85),
             ]
         )
     elif kind in (5, 9):
         # 商店、售出价格和地图信息属于探索过程，实际入场值已经给出。
         return
     else:
-        issues.append(f"实托邦{key}：完整机制尚未接入，不只应用其中的属性部分")
+        weathers = ((catalog or {}).get("extensions") or {}).get("exploration", {}).get(
+            "weathers"
+        ) or {}
+        weather_row = weathers.get(key) or {}
+        weather_name = weather_row.get("name") or key
+        issues.append(
+            f"实托邦「{weather_name}」：完整机制尚未接入，不只应用其中的属性部分"
+        )
 
 
-def _variations(selected, rogue, result, issues):
+def _variations(selected, result, issues, catalog=None):
     for key in selected:
         if key == "variation_1":
             result["outer_buffs"].extend(
@@ -555,10 +673,14 @@ def _variations(selected, rogue, result, issues):
                 )
             )
         elif key == "variation_7":
-            gold = min(rogue["gold"], 100)
-            result["runes"].append(
-                _record(
-                    "enemy_attribute_mul", atk=1 + 0.004 * gold, max_hp=1 + 0.01 * gold
+            result["outer_buffs"].append(
+                _global(
+                    "rogue_6_wooden_weather_7",
+                    value=1,
+                    atk=0.004,
+                    max_hp=0.01,
+                    atk_max=0.4,
+                    max_hp_max=1,
                 )
             )
         elif key == "variation_4":
@@ -576,7 +698,12 @@ def _variations(selected, rogue, result, issues):
             # 当前关卡、入场源石锭及本场可用编队由用户明确给出。
             continue
         else:
-            issues.append(f"乌托邦{key}：完整动态战斗机制尚未接入")
+            variations = ((catalog or {}).get("extensions") or {}).get(
+                "exploration", {}
+            ).get("variations") or {}
+            var_row = variations.get(key) or {}
+            var_name = var_row.get("outerName") or var_row.get("name") or key
+            issues.append(f"乌托邦「{var_name}」：完整动态战斗机制尚未接入")
 
 
 def _development(selected, grade, catalog, rogue, result, issues):
@@ -590,14 +717,17 @@ def _development(selected, grade, catalog, rogue, result, issues):
     deploy = 0
     for key in selected:
         node = data["developments"][key]
+        node_name = node.get("buffName") or key
         parents = node["frontNodeId"] or []
         # 固定版本 detailConst.needAllFrontNode=false，任一已解锁前置即可。
         if parents and not set(parents).intersection(selected):
-            issues.append(f"生命游戏{key}：缺少已解锁的前置节点")
+            issues.append(f"生命游戏「{node_name}」：缺少已解锁的前置节点")
         gate = data["developmentsDifficultyNodeInfos"].get(key)
         if gate:
             if grade is None:
-                issues.append(f"生命游戏{key}：需要选择整体难度以判断启用门槛")
+                issues.append(
+                    f"生命游戏「{node_name}」：需要选择整体难度以判断启用门槛"
+                )
             elif grade >= gate["enableGrade"]:
                 base, upgraded = {
                     "rogue_6_difficulty_1": ("rogue_6_band_1", "rogue_6_band_2"),

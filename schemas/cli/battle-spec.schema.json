@@ -431,6 +431,27 @@
       ],
       "additionalProperties": false
     },
+    "random_spawns": {
+      "type": "object",
+      "properties": {
+        "stage_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selections": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "stage_id",
+        "selections"
+      ],
+      "additionalProperties": false
+    },
     "topic": {
       "type": "object"
     }

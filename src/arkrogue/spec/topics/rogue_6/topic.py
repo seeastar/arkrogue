@@ -21,7 +21,12 @@ from arkrogue.spec.topics.rogue_6.validation import (
     inventory_value_required,
 )
 from arkrogue.spec.stage_selection import resolve_stage_selection
-from .stages import RELIC_STAGE_RULES, final_stage_id
+from .stages import (
+    EXPLORER_RELIC_SPECS,
+    RELIC_STAGE_RULES,
+    explorer_relic_options,
+    final_stage_id,
+)
 from .relic_rules import relic_rules as relic_rules
 from .summary import (
     battle_squad_description,
@@ -310,6 +315,8 @@ def _rogue_six(spec, catalog, diagnostics, stage_details):
         options["box_layout"] = spec["box_layout"]
     if "wind_direction" in topic and diagnostics.usable("/topic/wind_direction"):
         options["wind_direction"] = topic["wind_direction"]
+    if "blackflow_group" in topic and diagnostics.usable("/topic/blackflow_group"):
+        options["blackflow_group"] = topic["blackflow_group"]
     if "scraps" in topic and diagnostics.usable("/topic/scraps"):
         scraps = topic["scraps"]
         for key in scraps["items"]:
@@ -330,6 +337,8 @@ def _rogue_six(spec, catalog, diagnostics, stage_details):
     entry = shared.empty_entry_state()
     if "special_enemies" in spec and diagnostics.usable("/special_enemies"):
         entry["special_enemies"] = spec["special_enemies"]
+    if "random_spawns" in spec and diagnostics.usable("/random_spawns"):
+        entry["random_spawns"] = spec["random_spawns"]
     _entry_targets(spec, entry, options, catalog, battle_operators, relics, diagnostics)
     initial = {
         "hp": 8,
@@ -374,12 +383,27 @@ def _rogue_six(spec, catalog, diagnostics, stage_details):
                         entry["special_enemies"], stage_id, stage_details
                     ),
                 )
+            if "random_spawns" in spec and diagnostics.usable("/random_spawns"):
+                diagnostics.check(
+                    "/random_spawns",
+                    lambda: shared._entry_random_spawns(
+                        entry["random_spawns"], stage_id, stage_details
+                    ),
+                )
     if (
         "wind_direction" in options
         and diagnostics.usable("/topic/exploration")
         and not (options["exploration"] or {}).get("in_weather")
     ):
         diagnostics.add("/topic/wind_direction", "仅在本场沙尘环境生效时可以指定风向")
+    if (
+        "blackflow_group" in options
+        and diagnostics.usable("/topic/exploration")
+        and not (options["exploration"] or {}).get("in_weather")
+    ):
+        diagnostics.add(
+            "/topic/blackflow_group", "仅在本场黑流地脉生效时可以指定出怪组"
+        )
     config = {
         "schema": ENTRY_SCHEMA,
         "material_version": data["material_version"],
@@ -430,6 +454,26 @@ def _effect_warnings(spec, catalog, config, compiled):
                     )
                 )
                 break
+    held_explorer = [
+        relic_id
+        for relic_id, _, _ in EXPLORER_RELIC_SPECS
+        if any(
+            row.get("id") == relic_id
+            for row in (compiled[0]["roguelike"].get("relics") or ())
+        )
+    ]
+    if len(held_explorer) > 1:
+        relics_table = catalog_collection(catalog.data, "relics")
+        names = "、".join(
+            f"「{relics_table.get(rid, {}).get('name', rid)}」" for rid in held_explorer
+        )
+        warnings.append(
+            issue(
+                "/relics",
+                "cli.dlc1_explorer_relics_multiple",
+                f"同时携带了多个探险者结局藏品（{names}）；按原版机制通常三选一，若包含「祭日之契」则会关闭探险者隐藏装置。",
+            )
+        )
     if not exploration.get("in_weather"):
         if "main_weather_id" in exploration:
             warnings.append(
@@ -519,18 +563,35 @@ def _effect_warnings(spec, catalog, config, compiled):
 
 
 def validate_compiled(spec, compiled, diagnostics):
-    if "wind_direction" in spec.get("topic", {}) and not compiled[1]["wind_available"]:
+    topic = spec.get("topic", {})
+    if "wind_direction" in topic and not compiled[1]["wind_available"]:
         diagnostics.add("/topic/wind_direction", "仅在本场沙尘环境生效时可以指定风向")
+    if "blackflow_group" in topic and not compiled[1].get("blackflow_available"):
+        diagnostics.add(
+            "/topic/blackflow_group", "仅在本场黑流地脉生效时可以指定出怪组"
+        )
 
 
 def stage_hints(catalog, selection, details):
-    return {
+    from arkrogue.spec.random_spawns import analyze_stage_spawns, has_wave_actions
+
+    if has_wave_actions(details):
+        special_count = len(analyze_stage_spawns(details)["special_event_ids"])
+    else:
+        special_count = sum(
+            bool(row.get("special")) and row.get("special_selectable", True)
+            for row in (details or {}).get("events", [])
+            if isinstance(row, dict)
+        )
+    hints = {
         "has_hunting_variant": has_hunting_variant(catalog, selection),
-        "box_candidate_count": len(details.get("box_candidates", [])),
-        "special_enemy_event_count": sum(
-            bool(row["special"]) for row in details.get("events", [])
-        ),
+        "box_candidate_count": len((details or {}).get("box_candidates", [])),
+        "special_enemy_event_count": special_count,
     }
+    explorer_relics = explorer_relic_options(catalog, details)
+    if explorer_relics:
+        hints["explorer_relics"] = explorer_relics
+    return hints
 
 
 def _effect_hints(spec, catalog, config, compiled, stage_details):
@@ -539,6 +600,34 @@ def _effect_hints(spec, catalog, config, compiled, stage_details):
     details = stage_details(frozen["stage"]["id"]) if stage_details is not None else {}
     map_hints = stage_hints(catalog.data, config["stage_selection"], details)
     exploration = frozen["roguelike"].get("exploration")
+    from arkrogue.spec.random_spawns import spawn_analysis_from_details
+
+    analysis = spawn_analysis_from_details(details)
+    random_spawn_count = len(analysis["slots"])
+    blackflow = projection.get("blackflow_weather") or {}
+    blackflow_candidates = blackflow.get("candidate_counts") or {}
+    blackflow_candidate_text = ", ".join(
+        f"{group}({count}只)" for group, count in blackflow_candidates.items()
+    )
+    held_relic_ids = {
+        row.get("id")
+        for row in frozen["roguelike"].get("relics") or ()
+        if isinstance(row, dict)
+    }
+    explorer_relics = map_hints.get("explorer_relics") or []
+    enable_explorer_ids = {
+        row["id"] for row in explorer_relics if row.get("mode") == "enable"
+    }
+    disable_explorer_ids = {
+        row["id"] for row in explorer_relics if row.get("mode") == "disable"
+    }
+    has_enable_explorer = bool(held_relic_ids & enable_explorer_ids)
+    has_disable_explorer = bool(held_relic_ids & disable_explorer_ids)
+    explorer_hint_text = "、".join(
+        f"「{row['name']}」（{row['effect']}）"
+        for row in explorer_relics
+        if row.get("mode") == "enable"
+    )
     checks = (
         (
             map_hints["box_candidate_count"] and "box_layout" not in spec,
@@ -553,6 +642,26 @@ def _effect_hints(spec, catalog, config, compiled, stage_details):
             "本场有随机特殊敌人事件，可用 catalog stage 查询并填写 special_enemies。",
         ),
         (
+            random_spawn_count and "random_spawns" not in spec,
+            "/random_spawns",
+            "random_spawns",
+            f"本场有 {random_spawn_count} 组随机出怪槽位，可用 catalog stage 查询并填写 random_spawns。",
+        ),
+        (
+            bool(explorer_relics)
+            and not has_enable_explorer
+            and not has_disable_explorer,
+            "/relics",
+            "dlc1_explorer_relics",
+            f"该 DLC1 改版图包含探险者隐藏装置，默认不开启；可按需携带 {explorer_hint_text}，不携带也可正常开战。",
+        ),
+        (
+            bool(explorer_relics) and has_disable_explorer,
+            "/relics",
+            "dlc1_explorer_disabled",
+            "已携带「祭日之契」，本场探险者隐藏装置将保持关闭，且所有干员再部署时间 +50%。",
+        ),
+        (
             map_hints["has_hunting_variant"] and not frozen["stage"]["is_hunting"],
             "/topic/is_hunting",
             "hunting_variant",
@@ -563,6 +672,14 @@ def _effect_hints(spec, catalog, config, compiled, stage_details):
             "/topic/wind_direction",
             "wind_direction",
             "本场沙尘环境生效，可用 wind_direction 指定风向。",
+        ),
+        (
+            projection.get("blackflow_available")
+            and "blackflow_group" not in topic
+            and bool(blackflow_candidates),
+            "/topic/blackflow_group",
+            "blackflow_group",
+            f"本场黑流地脉生效，可用 catalog stage 查询并用 blackflow_group 指定出怪组（候选：{blackflow_candidate_text}）。",
         ),
         (
             exploration
@@ -580,6 +697,22 @@ def _effect_hints(spec, catalog, config, compiled, stage_details):
     ]
 
 
+def requires_stage_details(spec, catalog=None):
+    del catalog
+    box_layout = spec.get("box_layout")
+    if isinstance(box_layout, dict) and box_layout.get("boxes"):
+        return True
+    exploration = (spec.get("topic") or {}).get("exploration")
+    if not isinstance(exploration, dict):
+        return False
+    weather_id = exploration.get("main_weather_id")
+    return (
+        isinstance(weather_id, str)
+        and weather_id.startswith("rogue_6_weather_1_")
+        and exploration.get("in_weather") is True
+    )
+
+
 adapt_spec = _rogue_six
 effect_warnings = _effect_warnings
 effect_hints = _effect_hints
@@ -595,6 +728,13 @@ _FIELDS = (
         "只在关卡有可用追猎变种时生效。",
     ),
     ("/topic/wind_direction", "风向", "天气", None, "只有沙尘天气生效时才能指定。"),
+    (
+        "/topic/blackflow_group",
+        "黑流地脉出怪组",
+        "天气",
+        None,
+        "只有黑流地脉天气生效时才能指定，留空不额外开启猎犬隐藏组。",
+    ),
     ("/topic/exploration/grade", "保密等级", "探索", "exploration.grades", None),
     ("/topic/exploration/zone_id", "区域", "探索", "exploration.zones", None),
     ("/topic/exploration/floor", "楼层", "探索", None, None),
@@ -677,8 +817,10 @@ def describe():
             "exploration",
             "scraps",
             "wind_direction",
+            "blackflow_group",
             "box_layout",
             "special_enemies",
+            "random_spawns",
         ],
         "catalog_extensions": ["exploration", "scraps"],
         "topic_schema": copy.deepcopy(_topic_schema()),

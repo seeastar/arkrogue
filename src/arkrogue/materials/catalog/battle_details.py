@@ -17,15 +17,7 @@ from arkrogue.materials.catalog.store import (
 )
 
 
-SPECIAL_ENEMIES = frozenset(
-    {
-        "enemy_2001_duckmi",
-        "enemy_2002_bearmi",
-        "enemy_2034_sythef",
-        "enemy_2085_skzjxd",
-        "enemy_2125_dylnpp",
-    }
-)
+from arkrogue.core.contracts import SPECIAL_ENEMIES
 
 
 def level_hidden_groups(runes, difficulty):
@@ -46,6 +38,79 @@ def level_hidden_groups(runes, difficulty):
             active = ((rune.get("difficultyMask") or 0) & difficulty) == difficulty
             groups[key] = groups.get(key, False) or active
     return groups
+
+
+def _classify_tile(tile):
+    if not isinstance(tile, dict):
+        return "X"
+    key = str(tile.get("tileKey") or "").lower()
+    if "start" in key:
+        return "S"
+    if "end" in key:
+        return "E"
+    if "hole" in key:
+        return "H"
+    if "forbidden" in key or "empty" in key:
+        return "X"
+    if tile.get("heightType") == 1 or "wall" in key:
+        return "W"
+    return "R"
+
+
+def extract_map_preview(geometry):
+    """Extract a compact grid preview suitable for cached stage summaries."""
+    map_data = (geometry or {}).get("mapData")
+    if not isinstance(map_data, dict):
+        return None
+    tiles = map_data.get("tiles") or []
+    matrix = map_data.get("map")
+    if isinstance(matrix, list) and matrix and isinstance(matrix[0], list):
+        rows = len(matrix)
+        cols = len(matrix[0])
+        grid = []
+        for row in matrix:
+            chars = []
+            for idx in row:
+                tile = (
+                    tiles[idx]
+                    if isinstance(idx, int) and 0 <= idx < len(tiles)
+                    else None
+                )
+                chars.append(_classify_tile(tile))
+            grid.append("".join(chars))
+        return {"rows": rows, "cols": cols, "grid": grid}
+    width = map_data.get("width")
+    height = map_data.get("height")
+    if (
+        isinstance(width, int)
+        and isinstance(height, int)
+        and width > 0
+        and height > 0
+        and len(tiles) >= width * height
+    ):
+        grid = []
+        for r in range(height):
+            start = r * width
+            grid.append(
+                "".join(_classify_tile(t) for t in tiles[start : start + width])
+            )
+        return {"rows": height, "cols": width, "grid": grid}
+    return None
+
+
+def hidden_predefined_token_ids(geometry):
+    """Collect unique characterKeys of hidden predefined tokens in original order."""
+    seen = set()
+    result = []
+    for field in ("predefines", "hardPredefines"):
+        for token in ((geometry or {}).get(field) or {}).get("tokenInsts") or ():
+            if not token.get("hidden"):
+                continue
+            key = (token.get("inst") or {}).get("characterKey")
+            if isinstance(key, str) and key and key not in seen:
+                seen.add(key)
+                result.append(key)
+    return result
 
 
 def special_enemy_events(waves, enemies, normal_route_count):
@@ -71,6 +136,8 @@ def special_enemy_events(waves, enemies, normal_route_count):
                         "enemy_id": key,
                         "special": True,
                         "special_selectable": bool(action.get("randomSpawnGroupKey")),
+                        "random_group": action.get("randomSpawnGroupKey") or "",
+                        "random_pack": action.get("randomSpawnGroupPackKey") or "",
                         "route_index": route_index,
                         "original_route_index": action.get("routeIndex"),
                         "extra_route": bool(action.get("useExtraRoute")),
@@ -193,6 +260,29 @@ class BattleDetails:
             },
         }
 
+    def _enemy_display_name(self, enemy_id, book):
+        if isinstance(book, dict):
+            guide = book.get(enemy_id)
+            if isinstance(guide, dict) and guide.get("name"):
+                return guide["name"]
+        if enemy_id not in self.enemy_rows:
+            offset = self.enemy_offsets.get(enemy_id)
+            self.enemy_rows[enemy_id] = (
+                self.enemies.value(offset, self.enemy_element, enemy_id)
+                if offset is not None
+                else None
+            )
+        enemy = self.enemy_rows.get(enemy_id)
+        for version in sorted(
+            enemy["value"] if enemy else (), key=lambda row: row["level"] or 0
+        ):
+            name = (version.get("enemyData") or {}).get("name")
+            if isinstance(name, dict):
+                name = name.get("m_value")
+            if isinstance(name, str) and name:
+                return name
+        return None
+
     def stage(self, key, *, preview=False):
         from arkrogue.materials.formats.signed_assets import verify_signature
 
@@ -310,6 +400,15 @@ class BattleDetails:
                     if (version["level"] or 0) <= (ref["level"] or 0):
                         value = merge_defined(value, version["enemyData"])
             value = merge_defined(value, ref["override"])
+            summon_target_key = None
+            summon_target_name = None
+            for pair in value.get("talentBlackboard") or ():
+                if isinstance(pair, dict) and pair.get("key") == "summon.enemy_key":
+                    target_key = pair.get("valueStr")
+                    if isinstance(target_key, str) and target_key:
+                        summon_target_key = target_key
+                        summon_target_name = self._enemy_display_name(target_key, book)
+                    break
             guide = book.get(ref["id"], {}) if isinstance(book, dict) else {}
             groups = conditional.get(ref["id"], set())
             row = {
@@ -323,6 +422,9 @@ class BattleDetails:
                 else "条件出场（事件或动态引用）",
                 "hidden_groups": sorted(g for g in groups if g),
             }
+            if summon_target_name:
+                row["summon_target_key"] = summon_target_key
+                row["summon_target_name"] = summon_target_name
             if preview:
                 rows.append(row)
                 continue
@@ -361,6 +463,8 @@ class BattleDetails:
             "box_candidates": box_candidates(
                 geometry, waves, hidden_groups, hard=stage["difficulty"] == 2
             ),
+            "map_preview": extract_map_preview(geometry),
+            "hidden_token_ids": hidden_predefined_token_ids(geometry),
         }
         if preview:
             return {"enemies": rows, **summary}

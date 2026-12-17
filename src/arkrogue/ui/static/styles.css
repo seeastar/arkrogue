@@ -410,6 +410,16 @@ summary:focus-visible {
   align-items: start;
 }
 
+.random-spawn-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.random-spawn-grid .field > span:first-child {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
 .check-row-block {
   align-items: flex-start;
 }
@@ -586,6 +596,13 @@ summary:focus-visible {
   border: 2px solid var(--warn);
   background: var(--warn);
   color: #ffffff;
+}
+
+.map-tile.is-spawn-highlight {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+  font-weight: 700;
 }
 
 .map-legend {

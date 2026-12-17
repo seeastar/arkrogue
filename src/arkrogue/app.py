@@ -199,7 +199,12 @@ class ArkRogue:
                     topic = get_topic(topic_id)
                     if getattr(topic, "supports_stage_preview", False):
                         self.progress("正在建立关卡摘要与规划表索引")
-                        resources.warm_catalog_index(version, topic_id, self.progress)
+                        resources.warm_catalog_index(
+                            version,
+                            topic_id,
+                            self.progress,
+                            build_preview=getattr(topic, "stage_summary", None),
+                        )
                 with self._host(
                     resources,
                     version,
@@ -286,11 +291,23 @@ class ArkRogue:
                 not full
                 and isinstance(data, IndexedCatalogView)
                 and getattr(topic, "supports_stage_preview", False)
+                and not getattr(topic, "requires_full_stage_summary", False)
             ):
-                details = self._catalogs.stage_preview(version, catalog, stage)
+                details = self._catalogs.stage_preview(
+                    version,
+                    catalog,
+                    stage,
+                    build_preview=getattr(topic, "stage_summary", None),
+                )
             else:
                 details = self._catalogs.stage_details(
-                    version, catalog, stage, read_only=True
+                    version,
+                    catalog,
+                    stage,
+                    read_only=True,
+                    build_preview=getattr(topic, "stage_summary", None)
+                    if getattr(topic, "supports_stage_preview", False)
+                    else None,
                 )
             result = {
                 "stage": data["stage_selection"]["entries"][stage],
@@ -387,16 +404,27 @@ class ArkRogue:
         version = self._version()
         catalog = self._catalogs.catalog(version, topic_id=topic.ID, read_only=True)
         box_layout = spec.get("box_layout")
+        needs_details = getattr(topic, "requires_stage_details", None)
         use_preview = (
             isinstance(catalog.data, IndexedCatalogView)
             and getattr(topic, "supports_stage_preview", False)
             and not (isinstance(box_layout, dict) and box_layout.get("boxes"))
+            and not (callable(needs_details) and needs_details(spec, catalog))
         )
 
         def details(stage):
+            build_preview = (
+                getattr(topic, "stage_summary", None)
+                if getattr(topic, "supports_stage_preview", False)
+                else None
+            )
             if use_preview:
-                return self._catalogs.stage_preview(version, catalog, stage)
-            return self._catalogs.stage_details(version, catalog, stage, read_only=True)
+                return self._catalogs.stage_preview(
+                    version, catalog, stage, build_preview=build_preview
+                )
+            return self._catalogs.stage_details(
+                version, catalog, stage, read_only=True, build_preview=build_preview
+            )
 
         return inspect_spec(
             spec,

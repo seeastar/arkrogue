@@ -97,15 +97,57 @@ function pickWeatherForPhase(group, phase) {
   return group.items[0] || null;
 }
 
+function currentWeatherMeta(extensions, form) {
+  const exploration = form.topic?.exploration;
+  if (!exploration?.in_weather || typeof exploration.main_weather_id !== "string") {
+    return null;
+  }
+  const rows = extensions?.exploration?.main_weathers || [];
+  return rows.find((row) => row.id === exploration.main_weather_id) || null;
+}
+
+function isWeatherFieldEnabled(extensions, form, fieldPath, validation = null) {
+  const topicSummary = validation?.summary?.topic;
+  if (topicSummary && typeof topicSummary === "object") {
+    if (fieldPath === "/topic/wind_direction" && typeof topicSummary.wind_available === "boolean") {
+      return topicSummary.wind_available;
+    }
+    if (
+      fieldPath === "/topic/blackflow_group" &&
+      typeof topicSummary.blackflow_available === "boolean"
+    ) {
+      return topicSummary.blackflow_available;
+    }
+  }
+  const weather = currentWeatherMeta(extensions, form);
+  return Boolean(
+    weather && Array.isArray(weather.enables_fields) && weather.enables_fields.includes(fieldPath)
+  );
+}
+
+function pruneInactiveWeatherOverrides(extensions, form) {
+  if (!form.topic || typeof form.topic !== "object") return;
+  if (!isWeatherFieldEnabled(extensions, form, "/topic/blackflow_group")) {
+    delete form.topic.blackflow_group;
+  }
+  if (!isWeatherFieldEnabled(extensions, form, "/topic/wind_direction")) {
+    delete form.topic.wind_direction;
+  }
+}
+
 function syncWeatherWithGrade(extensions, form) {
   const gradeMeta = getCurrentGradeMeta(extensions, form);
   const phase = gradeMeta?.weather_phase;
   const currentId = form.topic?.exploration?.main_weather_id;
-  if (!currentId) return;
+  if (!currentId) {
+    pruneInactiveWeatherOverrides(extensions, form);
+    return;
+  }
   if (phase === "无") {
     delete form.topic.exploration.main_weather_id;
     delete form.topic.exploration.in_weather;
     delete form.topic.exploration.is_weather_source;
+    pruneInactiveWeatherOverrides(extensions, form);
     return;
   }
   if (phase) {
@@ -122,6 +164,7 @@ function syncWeatherWithGrade(extensions, form) {
       }
     }
   }
+  pruneInactiveWeatherOverrides(extensions, form);
 }
 
 function makeSearchableList({ placeholder, items, filterText, onFilterText, renderItem }) {
@@ -171,17 +214,149 @@ function makeSearchableList({ placeholder, items, filterText, onFilterText, rend
   return el("div", { className: "form-stack" }, input, list);
 }
 
-function renderTopicField(field, topicSchema, extensions, form, filters, onFormChange) {
+function renderTopicField(
+  field,
+  topicSchema,
+  extensions,
+  form,
+  filters,
+  onFormChange,
+  stageDetail,
+  validation
+) {
   if (field.path === "/topic/is_hunting") {
     return null;
+  }
+  if (
+    field.path === "/topic/wind_direction" &&
+    !isWeatherFieldEnabled(extensions, form, "/topic/wind_direction", validation)
+  ) {
+    return null;
+  }
+  if (field.path === "/topic/blackflow_group") {
+    if (!isWeatherFieldEnabled(extensions, form, "/topic/blackflow_group", validation)) {
+      return null;
+    }
+    const currentValue = getNestedValue(form.topic, field.path);
+    const helpText = field.description || "";
+    const validatedCandidates = validation?.summary?.topic?.blackflow_candidates;
+    const hasValidated = Array.isArray(validatedCandidates);
+    const hasStageGroups = hasValidated || Array.isArray(stageDetail?.blackflow_groups);
+    const groups = hasValidated
+      ? validatedCandidates
+      : Array.isArray(stageDetail?.blackflow_groups)
+        ? stageDetail.blackflow_groups
+        : [];
+
+    if (hasStageGroups && groups.length > 0) {
+      const hasCurrent =
+        currentValue != null &&
+        currentValue !== "" &&
+        groups.some((row) => row.group === currentValue);
+      return el(
+        "label",
+        { className: "field", title: helpText },
+        el("span", { text: field.label }),
+        el(
+          "select",
+          {
+            onChange: (e) => {
+              setNestedValue(form.topic, field.path, e.target.value || undefined);
+              onFormChange();
+            },
+          },
+          [
+            el("option", {
+              value: "",
+              selected: !currentValue,
+              text: "未指定（不开启额外猎犬组）",
+            }),
+            ...(currentValue && !hasCurrent
+              ? [
+                  el("option", {
+                    value: String(currentValue),
+                    selected: true,
+                    text: `${currentValue}（当前关卡不可用）`,
+                  }),
+                ]
+              : []),
+            ...groups.map((row) =>
+              el("option", {
+                value: row.group,
+                selected: currentValue === row.group,
+                text: `${row.group}（新增黑流猎犬 ${row.hound_count} 只）`,
+              })
+            ),
+          ]
+        ),
+        helpText ? el("span", { className: "field-help", text: helpText }) : null
+      );
+    }
+
+    if (hasStageGroups && groups.length === 0 && !currentValue) {
+      return el(
+        "div",
+        { className: "field", title: helpText },
+        el("span", { text: field.label }),
+        el("div", {
+          className: "info-note",
+          text: "当前关卡无可用黑流猎犬候选隐藏组，不启用额外隐藏组。",
+        })
+      );
+    }
+
+    return el(
+      "label",
+      { className: "field", title: helpText },
+      el("span", { text: field.label }),
+      el("input", {
+        type: "text",
+        placeholder: "留空不开启额外猎犬组",
+        value: currentValue ?? "",
+        onChange: (e) => {
+          setNestedValue(form.topic, field.path, e.target.value.trim() || undefined);
+          onFormChange();
+        },
+      }),
+      helpText ? el("span", { className: "field-help", text: helpText }) : null
+    );
   }
   const schema = lookupSchema(topicSchema, field.path) || {};
   const currentValue = getNestedValue(form.topic, field.path);
   const sourceRows = resolveCatalogSource(extensions, field.source);
   const helpText = field.description || "";
 
-  // 区域选择：自动同步区域类型，并在关联字段为空时预填合理初值
+  // 区域选择：合并重复区域项，自动同步区域类型并在普通区域预填楼层
   if (field.path === "/topic/exploration/zone_id" && sourceRows) {
+    const options = [];
+    const seenNormalNames = new Map();
+    let portalOption = null;
+    for (const row of sourceRows) {
+      if (row.region_kind === "portal") {
+        if (!portalOption) {
+          portalOption = {
+            id: row.id,
+            label: `${row.name}（黑潭）`,
+            region_kind: "portal",
+            ids: new Set([row.id]),
+          };
+          options.push(portalOption);
+        } else {
+          portalOption.ids.add(row.id);
+        }
+      } else if (!seenNormalNames.has(row.name)) {
+        const entry = {
+          id: row.id,
+          label: row.name,
+          region_kind: row.region_kind || "normal",
+          ids: new Set([row.id]),
+        };
+        seenNormalNames.set(row.name, entry);
+        options.push(entry);
+      } else {
+        seenNormalNames.get(row.name).ids.add(row.id);
+      }
+    }
     return el(
       "label",
       { className: "field", title: helpText },
@@ -201,7 +376,7 @@ function renderTopicField(field, topicSchema, extensions, form, filters, onFormC
             if (zoneRow?.region_kind) {
               setNestedValue(form.topic, "/topic/exploration/region_kind", zoneRow.region_kind);
               if (zoneRow.region_kind === "normal") {
-                const m = /(\d+)$/.exec(zoneId);
+                const m = /^zone_(\d+)/.exec(zoneId) || /(\d+)/.exec(zoneId);
                 const inferredFloor = m ? Number(m[1]) : null;
                 if (inferredFloor && inferredFloor >= 1) {
                   setNestedValue(form.topic, "/topic/exploration/floor", inferredFloor);
@@ -219,11 +394,11 @@ function renderTopicField(field, topicSchema, extensions, form, filters, onFormC
         },
         [
           el("option", { value: "", selected: !currentValue, text: "未指定" }),
-          ...sourceRows.map((row) =>
+          ...options.map((opt) =>
             el("option", {
-              value: row.id,
-              selected: currentValue === row.id,
-              text: row.name,
+              value: opt.id,
+              selected: Boolean(currentValue && opt.ids.has(currentValue)),
+              text: opt.label,
             })
           ),
         ]
@@ -310,6 +485,7 @@ function renderTopicField(field, topicSchema, extensions, form, filters, onFormC
                 const match = pickWeatherForPhase(group, phase);
                 setNestedValue(form.topic, field.path, match ? match.id : undefined);
               }
+              pruneInactiveWeatherOverrides(extensions, form);
               onFormChange();
             },
           },
@@ -544,6 +720,9 @@ function renderTopicField(field, topicSchema, extensions, form, filters, onFormC
           checked: Boolean(currentValue),
           onChange: (e) => {
             setNestedValue(form.topic, field.path, e.target.checked ? true : undefined);
+            if (field.path === "/topic/exploration/in_weather") {
+              pruneInactiveWeatherOverrides(extensions, form);
+            }
             onFormChange();
           },
         }),
@@ -681,6 +860,8 @@ export function renderAdvancedPanel(container, ctx) {
     catalogExtensions,
     operatorsCatalog,
     relicsCatalog,
+    stageDetail,
+    validation,
     filters,
     form,
     openAccordions,
@@ -710,7 +891,9 @@ export function renderAdvancedPanel(container, ctx) {
         catalogExtensions,
         form,
         filters,
-        onFormChange
+        onFormChange,
+        stageDetail,
+        validation
       );
       if (node) {
         node.dataset.specPath = field.path;

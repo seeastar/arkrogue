@@ -360,6 +360,7 @@ class AssetManager:
         *,
         read_only=False,
         preview=False,
+        build_preview=None,
     ):
         from arkrogue.materials.catalog.battle_details import BattleDetails
         from arkrogue.materials.catalog.store import catalog_reference
@@ -406,17 +407,27 @@ class AssetManager:
                 self._details[identity] = (details, use)
             else:
                 details, _ = entry
-            cache_key = (identity, key, preview)
+            cache_key = (identity, key, preview and build_preview is None)
             cached = self._stage_details_cache.get(cache_key)
             if cached is not None:
+                if preview and build_preview is not None:
+                    return build_preview(copy.deepcopy(cached))
                 return copy.deepcopy(cached)
-            result = details.stage(key, preview=True) if preview else details.stage(key)
-            save = getattr(catalog.data, "save_stage_preview", None)
-            if save is not None:
+            full_needed = not preview or build_preview is not None
+            result = (
+                details.stage(key) if full_needed else details.stage(key, preview=True)
+            )
+            if build_preview is not None:
+                summary = build_preview(result)
+            else:
                 summary = {
                     field: result[field]
                     for field in ("box_candidates", "events", "hidden_groups")
                 }
+                if "map_preview" in result:
+                    summary["map_preview"] = result["map_preview"]
+                if "hidden_token_ids" in result:
+                    summary["hidden_token_ids"] = result["hidden_token_ids"]
                 summary["enemies"] = [
                     {
                         field: row[field]
@@ -430,6 +441,8 @@ class AssetManager:
                     }
                     for row in result["enemies"]
                 ]
+            save = getattr(catalog.data, "save_stage_preview", None)
+            if save is not None and (preview or build_preview is not None):
                 try:
                     stamps = details.source_stamps(key)
                 except OSError:
@@ -439,16 +452,27 @@ class AssetManager:
             if len(self._stage_details_cache) >= 64:
                 self._stage_details_cache.pop(next(iter(self._stage_details_cache)))
             self._stage_details_cache[cache_key] = copy.deepcopy(result)
-            return result
+            return (
+                copy.deepcopy(summary)
+                if preview and build_preview is not None
+                else result
+            )
 
-    def stage_preview(self, version, catalog, key):
+    def stage_preview(self, version, catalog, key, *, build_preview=None):
         load = getattr(catalog.data, "stage_preview", None)
         preview = load(key) if load is not None else None
         if preview is not None:
             return preview
-        return self.stage_details(version, catalog, key, read_only=True, preview=True)
+        return self.stage_details(
+            version,
+            catalog,
+            key,
+            read_only=True,
+            preview=True,
+            build_preview=build_preview,
+        )
 
-    def warm_catalog_index(self, version, topic_id, progress):
+    def warm_catalog_index(self, version, topic_id, progress, *, build_preview=None):
         from arkrogue.assets.planning.planner import Planner
         from arkrogue.materials.catalog.battle_details import BattleDetails
 
@@ -469,10 +493,15 @@ class AssetManager:
             for key in details.stages:
                 try:
                     if catalog.data.stage_preview(key) is None:
+                        preview_payload = (
+                            build_preview(details.stage(key))
+                            if build_preview is not None
+                            else details.stage(key, preview=True)
+                        )
                         rows.append(
                             (
                                 key,
-                                details.stage(key, preview=True),
+                                preview_payload,
                                 details.source_stamps(key),
                             )
                         )

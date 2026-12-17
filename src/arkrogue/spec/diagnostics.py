@@ -107,7 +107,9 @@ def _spec_path(path):
         path = path.removeprefix("roguelike.")
         if path in {"hp", "max_hp", "shield", "gold", "remain_population"}:
             path = "entry." + path
-        elif path.startswith("entry.special_enemies"):
+        elif path.startswith("entry.special_enemies") or path.startswith(
+            "entry.random_spawns"
+        ):
             path = path.removeprefix("entry.")
     if path.startswith("stage_selection") or path == "stage_id":
         return "/stage"

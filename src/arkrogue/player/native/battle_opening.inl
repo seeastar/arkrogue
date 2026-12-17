@@ -1,10 +1,4 @@
 // Included by BattleStartup::Impl. All original objects belong to the current session.
-bool IsSpecialEnemy(std::string_view key) const {
-    return key == "enemy_2001_duckmi" || key == "enemy_2002_bearmi" ||
-           key == "enemy_2034_sythef" || key == "enemy_2085_skzjxd" ||
-           key == "enemy_2125_dylnpp";
-}
-
 bool PopulateOpeningWind(Object* system) {
     const auto& wind = configuration.topic_entry.wind_direction;
     if (wind.empty()) return false;

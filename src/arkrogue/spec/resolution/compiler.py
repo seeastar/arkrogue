@@ -56,6 +56,8 @@ def compile_configuration(
             issue_path = "/topic/exploration/zone_into_visits"
         elif "wind_direction" in first:
             issue_path = "/topic/wind_direction"
+        elif "blackflow_group" in first or "黑流地脉" in first:
+            issue_path = "/topic/blackflow_group"
         raise ConfigurationError(
             "不能冻结战斗输入；" + "；".join(issues), issues=issues, path=issue_path
         )
