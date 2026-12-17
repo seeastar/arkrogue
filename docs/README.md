@@ -20,4 +20,5 @@
 - [架构](../ARCHITECTURE.md)定义模块职责、依赖和数据目录。
 - [构建与发布](development/build-and-release.md)列出构建、检查和打包流程。
 - [黑流树海规则](development/topics/rogue-6.md)记录规则来源、效果计算与单场转换范围。
+- [岁的界园志异规则](development/topics/rogue-5.md)记录界园单场规则、通宝/岁时与高难换图说明（实验性）。
 - [独立 Player 作战轴（实验）](development/battle-axis.md)：源码构建的手操与代理部署验证，不是常驻切关的前置步骤。

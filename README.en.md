@@ -1,6 +1,6 @@
 # ArkRogue
 
-ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. The supported theme is IS6. Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
+ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. Supported themes are IS6 and IS5 (experimental). Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
 
 [中文](README.md) · [Web UI](docs/guide/web-ui.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
 
@@ -11,48 +11,54 @@ ArkRogue runs single Arknights Integrated Strategies battles in a standalone Pla
 > - **No account or server interaction**: Requires no game login, never connects to official game servers, and never reads, writes, or affects official account progress.
 > - **Data isolation**: Extracted material copies, caches, and battle records are written solely to this project's separate state directory.
 
-## Use the browser UI
+## 3-step quick start (Browser UI)
 
-ArkRogue includes a zero-dependency local browser UI for visually selecting stages, operator stats, squads, relics, and theme options, with live validation, resident session controls, and standard JSON import/export.
+ArkRogue ships with a zero-dependency local browser UI for selecting stages, operator stats, squads, relics, and theme options with live validation and hot stage switching:
 
-Install the Microsoft Visual C++ x64 runtime and let your local Arknights PC client finish its hot update. Extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.3), run `./arkrogue.cmd setup` once, then double-click `arkrogue-ui.cmd` or run `./arkrogue.cmd ui` to open the interface in your browser. See [Browser Web UI](docs/guide/web-ui.md) for details.
+1. **Prepare & extract**: Install the Microsoft Visual C++ x64 runtime, let your local Arknights PC client finish its hot update, and extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.2.0-rc.1).
+2. **First-time setup**: Open PowerShell in the extracted folder and run `./arkrogue.cmd setup` once (auto-detects official / Bilibili clients and fetches the verified standalone `unity-runtime-v1` archive; re-run once when upgrading from an older version to populate the IS5 catalog).
+3. **Launch & play**: Double-click `arkrogue-ui.cmd` (or run `./arkrogue.cmd ui`), click **Start resident window** at the top, configure your stage and squad, and start playing. When a battle ends, switch stages immediately in the same window.
+
+See [Browser Web UI](docs/guide/web-ui.md) for details.
 
 ![ArkRogue Browser Web UI](docs/assets/web-ui.jpg)
 
-## Start a resident session
+## Key features
 
-If you prefer using the CLI directly, open PowerShell in the extracted package directory and run these commands in order:
+- **Dual-theme single-battle support**: Full IS6 (Black Forest: difficulty, blackflow/weather, scraps, hunting variants, DLC1) plus experimental IS5 (Sui: grades 0–18, automatic high-grade map swaps, coppers & gilds, all 56 wraths, candle holders, sky zones, and developments).
+- **Interactive map preview & variant diff**: Inspect full map tiles, devices, and box positions right in the stage picker, with clear diffs across map variants and high-grade replacements.
+- **Fine-grained RNG control**: Hand-pick per-fragment random spawns (`random_spawns`), special enemy events, box layouts, random-target relic recipients, and fixed seeds for reproducible testing.
+- **Per-operator stat tuning & live effect estimates**: Customize elite, level, potential, trust, skill mastery, and module level with live base-stat preview; the pre-battle panel automatically estimates dynamic bonuses (such as Chalice, Voucher, and layer/resource-scaled coppers).
+- **Resident stage switching & JSON presets**: Reuse one standalone battle window across successive stages, save local browser presets, and import/export standard `arkrogue-spec-v1` JSON.
+- **CLI & AI / automation integration**: Full CLI workflow, AI Skill authoring, and experimental battle-timeline verification.
+
+## CLI quick reference
+
+If you prefer the command line or automation scripts, run from the extracted directory:
 
 ~~~powershell
 ./arkrogue.cmd setup
 ./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
-~~~
-
-By default, `setup` checks common installation paths for the mainland official and Bilibili clients. If you already use a custom `--state` directory, keep using it for every command. Note the Player PID in the `listening` event. Once `state_name` reads `EnvironmentReady`, submit the first battle:
-
-~~~powershell
+# Wait until state_name is EnvironmentReady, then submit stages in the same window
 ./arkrogue.cmd start examples/rogue6-normal.json
-./arkrogue.cmd session status --json
+./arkrogue.cmd session quit
 ~~~
 
-When the state is `Running`, play in the standalone window. After the battle ends and the state returns to `EnvironmentReady`, use `start` with another configuration to switch stages. Use `./arkrogue.cmd session quit` when done. For a single battle without a resident session, use `./arkrogue.cmd run examples/rogue6-normal.json` instead, with no resident session open.
+For a one-off battle without a resident session, run `./arkrogue.cmd run examples/rogue6-normal.json` (IS5 example: `examples/rogue5-normal.json`). Pass `--state` consistently if using a custom state directory.
 
-## Discover parameters and build a setup
+### Catalog discovery & drafting
 
-Use `./arkrogue.cmd catalog topics` to list available themes, then `./arkrogue.cmd catalog topic --topic rogue_6 --json` to see the theme schema, field descriptions, and extension catalogs. IS6 provides `catalog exploration` for exploration settings and `catalog scraps` for scraps. You can omit `--topic` when only one theme is available.
+Use `./arkrogue.cmd catalog topics` to list available themes and `./arkrogue.cmd catalog topic --topic rogue_6 --json` (or `--topic rogue_5`) for theme schemas and extension catalogs. See [IS6 rules](docs/development/topics/rogue-6.md) and [IS5 rules](docs/development/topics/rogue-5.md).
 
 ~~~powershell
 ./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原
-./arkrogue.cmd catalog stage ro6_n_1_2 --topic rogue_6
 ./arkrogue.cmd catalog operators --query 维什戴尔
-./arkrogue.cmd catalog relics --topic rogue_6
-./arkrogue.cmd catalog squads --topic rogue_6
 ./arkrogue.cmd draft --topic rogue_6 --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ./arkrogue.cmd validate battle.json
 ~~~
 
-After looking up your choices, use `draft` to generate and validate a setup. Run `validate` again after editing `battle.json` to review the effective setup. [Battle configuration](docs/guide/battle-spec.md) · [CLI reference](docs/guide/cli.md)
+See [Battle configuration](docs/guide/battle-spec.md) · [CLI reference](docs/guide/cli.md) for full details.
 
 ## Connect your own tools
 

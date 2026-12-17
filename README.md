@@ -1,6 +1,6 @@
 # ArkRogue
 
-ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战略单场战斗，当前支持主题 6「沉沦者的黑流树海」。项目面向固定输入条件（编队、练度、藏品与初始状态），用于探究与验证单关的低配通关方案、打法复盘与操作边界。用 `serve` 打开一次战斗窗口，再用 `start` 逐场提交同一主题的关卡，可手动验证或只读观察。
+ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战略单场战斗，当前支持主题 6「沉沦者的黑流树海」与主题 5「岁的界园志异」（实验性）。项目面向固定输入条件（编队、练度、藏品与初始状态），用于探究与验证单关的低配通关方案、打法复盘与操作边界。用 `serve` 打开一次战斗窗口，再用 `start` 逐场提交同一主题的关卡，可手动验证或只读观察。
 
 [English](README.en.md) · [浏览器界面](docs/guide/web-ui.md) · [两场快速上手](docs/guide/getting-started.md) · [客户端兼容性](docs/guide/client-compatibility.md) · [战斗配置](docs/guide/battle-spec.md) · [文档导航](docs/README.md)
 
@@ -11,48 +11,54 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 > - **不碰账号与网络进度**：无需登录游戏账号，不连接官方游戏服务器，也不会读写或影响任何官方账号进度。
 > - **数据隔离**：提取的材料副本、缓存与战斗记录均写入本项目独立的数据目录。
 
-## 使用浏览器界面
+## 三步开箱即用（浏览器界面）
 
-ArkRogue 内置零依赖的本机浏览器配置界面，支持可视化手选关卡、干员练度、分队、藏品与主题参数，提供实时校验、常驻战斗窗口启停以及标准 JSON 配置的导入导出。
+ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即可可视化完成选关、编队、练度调整、常驻窗口启停与连续切关：
 
-准备已完成热更新的本机 PC 客户端和 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.1.0-alpha.3) 后先执行一次 `./arkrogue.cmd setup`，再双击 `arkrogue-ui.cmd` 或运行 `./arkrogue.cmd ui` 即可在浏览器中打开。详细说明见 [浏览器配置界面](docs/guide/web-ui.md)。
+1. **准备与解压**：确保本机《明日方舟》PC 客户端已完成热更新并已安装 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.2.0-rc.1)。
+2. **首次初始化**：在解压目录打开 PowerShell 执行一次 `./arkrogue.cmd setup`（自动探测官服 / B 服客户端并拉取校验独立的 `unity-runtime-v1` 运行包；老版本升级重跑一次即可补建主题 5 目录）。
+3. **打开界面并开战**：双击目录中的 `arkrogue-ui.cmd`（或运行 `./arkrogue.cmd ui`）打开浏览器，点击顶部「启动常驻窗口」，选好主题、关卡与编队后点击「开始战斗」；打完自动回到就绪态，直接换关续打。
+
+详细操作见 [浏览器配置界面指南](docs/guide/web-ui.md)。
 
 ![ArkRogue 浏览器配置界面](docs/assets/web-ui.jpg)
 
-## 开始一场常驻会话
+## 核心功能一览
 
-如果偏好直接通过命令行操作，在便携包目录打开 PowerShell，逐步执行：
+- **双主题单场支持**：完整覆盖主题 6「沉沦者的黑流树海」（难度、黑流/天气、零件、追猎、DLC1），并新增主题 5「岁的界园志异」（实验性，覆盖请君入园 0–18 难度、高难自动换图、通宝与品相、全部 56 岁时、伺烛客、岁兽残识与古今学识）。
+- **可视化地图预览与变种对比**：选关即见完整地形地块与装置/宝箱点位，支持直观对比不同地图版本、高难换图或追猎/DLC 改版的装置与刷怪差异。
+- **局内随机变量可控**：支持按波次片段手选随机刷怪（`random_spawns`）、特殊敌人事件、宝箱摆放、随机目标藏品受益干员及固定随机种子，便于精准复现打法。
+- **单干员练度微调与实时加成换算**：可独立调整每名干员的精英化、等级、潜能、信赖、技能专精与模组等级并实时预览基础面板；右侧战前确认区自动校验并实时换算动态加成（如金酒之杯、鲍老板的凭证、叠层/资源驱动通宝等）。
+- **常驻窗口热切关与预设互通**：独立战斗窗口一次启动、同进程无限切关；支持浏览器本地预设库及标准 `arkrogue-spec-v1` JSON 导入/导出。
+- **命令行与 AI / 外部工具接入**：提供完整 CLI、本地自动化接口、AI Skill 辅助配队与实验性作战轴验证。
+
+## 命令行快速用法
+
+如果偏好命令行或需要自动化脚本，在便携包目录打开 PowerShell：
 
 ~~~powershell
 ./arkrogue.cmd setup
 ./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
-~~~
-
-`setup` 默认探测官服和 B 服的常见安装目录。有自定义数据目录的用户应始终沿用原来的 `--state`。记下 `listening` 输出的 Player PID，等状态名 `state_name` 为 `EnvironmentReady` 再提交第一场：
-
-~~~powershell
+# 等待 state_name 为 EnvironmentReady 后提交关卡；结束后换配置即可同窗口切关
 ./arkrogue.cmd start examples/rogue6-normal.json
-./arkrogue.cmd session status --json
+./arkrogue.cmd session quit
 ~~~
 
-`Running` 表示已开战。在独立窗口操作；本场结束并回到 `EnvironmentReady` 后，用同一个 `start` 命令换一份配置即可切关。全部打完用 `./arkrogue.cmd session quit` 退出。只打一场、不保留会话，可在没有常驻会话时改用 `./arkrogue.cmd run examples/rogue6-normal.json`。
+只打一场、不保留常驻会话时可直接运行 `./arkrogue.cmd run examples/rogue6-normal.json`（主题 5 示例见 `examples/rogue5-normal.json`）。有自定义数据目录的用户始终沿用 `--state`。
 
-## 查询可用参数与编写配置
+### 查询目录与编写配置
 
-用 `./arkrogue.cmd catalog topics` 查询可用主题，再用 `./arkrogue.cmd catalog topic --topic rogue_6 --json` 查看主题 Schema、字段说明和扩展目录类别。主题 6 可用 `catalog exploration` 查询探索参数，用 `catalog scraps` 查询零件。只有一个可用主题时可以省略 `--topic`。
+用 `./arkrogue.cmd catalog topics` 查看可用主题，用 `./arkrogue.cmd catalog topic --topic rogue_6 --json`（或 `--topic rogue_5`）查看主题 Schema 与扩展目录。主题 6 规则见 [黑流树海规则](docs/development/topics/rogue-6.md)，主题 5 规则见 [岁的界园志异规则](docs/development/topics/rogue-5.md)。
 
 ~~~powershell
 ./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原
-./arkrogue.cmd catalog stage ro6_n_1_2 --topic rogue_6
 ./arkrogue.cmd catalog operators --query 维什戴尔
-./arkrogue.cmd catalog relics --topic rogue_6
-./arkrogue.cmd catalog squads --topic rogue_6
 ./arkrogue.cmd draft --topic rogue_6 --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ./arkrogue.cmd validate battle.json
 ~~~
 
-查询目录后，用 `draft` 生成并校验初稿。手动编辑 `battle.json` 后，再用 `validate` 检查生效配置。[战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)
+更多命令与字段说明见 [战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)。
 
 ## 接入自己的工具
 
