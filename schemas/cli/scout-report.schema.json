@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-scout-report-v1"
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "session": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "outcome": {
+      "enum": [
+        "win",
+        "lose"
+      ]
+    },
+    "sample_interval": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "duration_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "error": {
+      "type": "null"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "wave_started",
+              "enemy_spawned",
+              "enemy_leaked",
+              "unit_deployed",
+              "unit_died",
+              "unit_withdrawn",
+              "unit_removed",
+              "skill_started",
+              "skill_ended",
+              "device_triggered",
+              "enemy_mode_changed",
+              "abnormal_applied",
+              "script_action",
+              "script_log"
+            ]
+          },
+          "wave": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "instance_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "hp": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "finish_reason": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode_index": {
+            "type": "integer"
+          },
+          "previous_mode_index": {
+            "type": "integer"
+          },
+          "flag": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "exit_hook",
+              "finish_reason"
+            ]
+          }
+        },
+        "required": [
+          "frame",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "wave_started"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "wave"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "enemy_spawned",
+                    "enemy_leaked",
+                    "unit_deployed",
+                    "unit_died",
+                    "unit_withdrawn",
+                    "unit_removed",
+                    "skill_started",
+                    "skill_ended",
+                    "device_triggered",
+                    "enemy_mode_changed",
+                    "abnormal_applied"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "instance_uid",
+                "id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "enemy_leaked"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "hp"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "abnormal_applied"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "flag"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "enemy_mode_changed"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "mode_index",
+                "previous_mode_index"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "script_action",
+                    "script_log"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "message"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enemies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "instance_uid": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "id": {
+                  "type": "string"
+                },
+                "world_x": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "world_y": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "row": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "instance_uid",
+                "id",
+                "world_x",
+                "world_y",
+                "row",
+                "col"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "frame",
+          "enemies"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "snapshots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tag": {
+            "type": "string"
+          },
+          "state": {
+            "type": "object",
+            "required": [
+              "frame",
+              "elapsed_seconds",
+              "paused",
+              "active_wave",
+              "cost",
+              "life_point",
+              "characters",
+              "enemies",
+              "cards",
+              "devices"
+            ],
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsed_seconds": {
+                "type": "number"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "enemies": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "characters": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "devices": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "cards": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "frame",
+          "tag",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "contains": {
+        "properties": {
+          "tag": {
+            "const": "terminal"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "pid",
+    "session",
+    "snapshot_sha256",
+    "outcome",
+    "sample_interval",
+    "duration_frames",
+    "error",
+    "events",
+    "samples",
+    "snapshots"
+  ],
+  "additionalProperties": false
+}

@@ -1,4 +1,5 @@
 #include "battle.h"
+#include "battle_event_recorder.h"
 #include "axis_auto_contract.h"
 #include "battle_deployment.h"
 #include "battle_inspection.h"
@@ -86,6 +87,7 @@ struct BattleStartup::Impl {
     il2cpp::Runtime* runtime = nullptr;
     BattleStartupState state = BattleStartupState::Idle;
     BattleConfiguration configuration;
+    BattleEventRecorder recorder;
     HANDLE axis_receipts = INVALID_HANDLE_VALUE;
     std::uint64_t axis_receipt_session = 0;
     bool axis_receipt_terminal = false;
@@ -568,8 +570,24 @@ struct BattleStartup::Impl {
         if (pairs_json.empty() || pairs_json.front() != '{' || pairs_json.back() != '}') {
             throw std::runtime_error("Original BattleMiscDB.levelScenePairs serialization failed");
         }
+        std::string ranges_json = "null";
+        const auto started = GetTickCount64();
+        try {
+            auto* range_db = Instance("Torappu", "RangeDB");
+            auto* ranges = Keep(runtime->GetField<Object*>(range_db, "m_dataMap"));
+            if (ranges == nullptr) throw std::runtime_error("RangeDB data is unavailable");
+            auto* text = Keep(Token(nullptr, native::MethodId::SerializeJson, {ranges}));
+            auto json = runtime->ReadString(text);
+            if (json.size() <= 2 || json.front() != '{' || json.back() != '}') {
+                throw std::runtime_error("RangeDB serialization failed");
+            }
+            ranges_json = std::move(json);
+        } catch (const std::exception& error) {
+            StartupTiming(log, "range_templates_unavailable", started, error.what());
+        }
         const auto document = "{\"schema\":\"arkrogue-runtime-scene-pairs-v1\",\"material_version\":" +
-            QuoteJson(prepared_resources.material_version) + ",\"pairs\":" + pairs_json + "}\n";
+            QuoteJson(prepared_resources.material_version) + ",\"pairs\":" + pairs_json +
+            ",\"ranges\":" + ranges_json + "}\n";
         std::filesystem::create_directories(path.parent_path());
         auto temporary = path;
         temporary += L".tmp";
@@ -1758,6 +1776,7 @@ end)
     }
 
     void StartSession() {
+        recorder.Reset(configuration.scout_interval);
         manual_axis.reset();
         if (configuration.axis) {
             axis_receipt_session = session_number;
@@ -1829,6 +1848,7 @@ end)
             ",\n\"input\":" + configuration.source_json + "\n}\n";
         std::filesystem::create_directories(records_directory);
         const auto path = records_directory / ("player-" + record_identity + "-" + std::to_string(session_number) + ".json");
+        recorder.Finish(path, session_number, configuration.snapshot_sha256, outcome);
         auto recorded_path = Utf8(path);
         auto temporary = path;
         temporary += L".tmp";
@@ -2324,6 +2344,8 @@ void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, 
         impl_->state = BattleStartupState::Failed;
     }
 }
+
+BattleEventRecorder& BattleStartup::Recorder() noexcept { return impl_->recorder; }
 
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&

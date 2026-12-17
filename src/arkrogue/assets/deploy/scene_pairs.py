@@ -43,7 +43,7 @@ def _unique_object(items):
     return value
 
 
-def _read_pairs(path, identity, *, cached=False):
+def _read_pairs(path, identity, *, cached=False, ranges=None):
     data = json.loads(os_path(path).read_bytes(), object_pairs_hook=_unique_object)
     if not isinstance(data, dict) or any(
         data.get(key) != expected for key, expected in identity.items()
@@ -59,17 +59,30 @@ def _read_pairs(path, identity, *, cached=False):
             or not re.fullmatch("[0-9a-f]{64}", digest)
         ):
             raise ValueError("场景复用映射缺少原表资源包来源")
+    if ranges is not None:
+        from arkrogue.materials.catalog.range_templates import normalize_ranges
+
+        ranges.update(normalize_ranges(data.get("ranges")))
     return normalize_scene_pairs(data.get("pairs"))
 
 
 def publish_scene_pairs(
-    layout, version, table_source, raw_table, public_key, exported_path
+    layout,
+    version,
+    table_source,
+    raw_table,
+    public_key,
+    exported_path,
+    *,
+    range_table_sha256=None,
 ):
     verify_signature(raw_table, public_key)
+    ranges = {}
     try:
         pairs = _read_pairs(
             exported_path,
             {"schema": EXPORT_SCHEMA, "material_version": version.material_version},
+            ranges=ranges,
         )
     except (OSError, ValueError) as error:
         raise DomainError(
@@ -88,6 +101,11 @@ def publish_scene_pairs(
             "table_bundle_sha256": table_source["bundle_sha256"],
             "table_raw_sha256": hashlib.sha256(raw_table).hexdigest(),
             "pairs": pairs,
+            **(
+                {"ranges": ranges, "range_table_sha256": range_table_sha256}
+                if ranges and range_table_sha256
+                else {}
+            ),
         },
     )
     return path

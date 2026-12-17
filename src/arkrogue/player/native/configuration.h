@@ -182,6 +182,7 @@ struct BattleConfiguration {
     std::optional<GeneratedEffectsInput> generated_effects;
     std::optional<std::vector<PackedRuneInput>> rune_packages;
     std::optional<OperationRecordContext> operation_record;
+    unsigned scout_interval = 0;
     std::optional<AxisSessionContext> axis;
 };
 

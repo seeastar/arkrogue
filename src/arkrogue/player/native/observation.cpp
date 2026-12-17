@@ -2,6 +2,7 @@
 
 #include "battle.h"
 #include "battle_inspection.h"
+#include "battle_state_view.h"
 #include "bootstrap.h"
 #include "configuration.h"
 
@@ -153,7 +154,8 @@ struct PlayerObservation::Impl {
                 ",\"elapsed_seconds\":" + Number(frame.elapsed_seconds) +
                 ",\"paused\":" + (frame.paused ? "true" : "false") +
                 ",\"wave_count\":" + std::to_string(frame.wave_count) +
-                ",\"active_wave\":" + NullableInteger(frame.active_wave) + "}";
+                ",\"active_wave\":" + NullableInteger(frame.active_wave) +
+                BattleStateView(runtime, controller, inspection).GlobalFields() + "}";
         } else {
             reply += "null";
         }
@@ -168,14 +170,15 @@ struct PlayerObservation::Impl {
     }
 
     std::string Units(BattleStartup& battle, il2cpp::Runtime& runtime,
-                        const BattleInspection& inspection, std::string_view collection, int offset) const {
+                        const BattleInspection& inspection, std::string_view collection,
+                        int offset, bool extended) const {
         auto* controller = battle.ObservedController();
         if (!controller) return Error("battle_unavailable");
         static constexpr std::array<std::string_view, 10> names{
             "max_hp", "attack", "defense", "magic_resistance", "block_count",
             "move_speed", "attack_speed", "attack_interval", "cost", "base_attack_interval"
         };
-        const auto page = inspection.ReadUnitDetails(runtime, controller, collection == "character", offset);
+        const auto page = inspection.ReadUnitDetails(runtime, controller, collection == "character", offset, extended);
         auto reply = Header("units") + ",\"session\":" + std::to_string(battle.SessionNumber()) +
             ",\"frame\":" + std::to_string(page.frame) + ",\"collection\":" + QuoteJson(collection) +
             ",\"offset\":" + std::to_string(offset) + ",\"total\":" + std::to_string(page.total) +
@@ -198,7 +201,7 @@ struct PlayerObservation::Impl {
                 if (i) row += ',';
                 row += QuoteJson(names[i]) + ":" + (detail.baseline[i] ? Number(*detail.baseline[i]) : "null");
             }
-            row += "},\"effects_available\":false,\"effects\":[]}";
+            row += "},\"effects_available\":false,\"effects\":[]" + detail.state_fields + "}";
             if (reply.size() + row.size() > kResponseBytes - 64) {
                 if (first) return Error("response_too_large");
                 next_offset = detail.unit.collection_index;
@@ -209,6 +212,29 @@ struct PlayerObservation::Impl {
             reply += row;
         }
         return reply + "],\"next_offset\":" + NullableInteger(next_offset) + "}\n";
+    }
+
+    std::string Items(BattleStartup& battle, il2cpp::Runtime& runtime,
+                      const BattleInspection& inspection, std::string_view kind, int offset) const {
+        auto* controller = battle.ObservedController();
+        if (!controller) return Error("battle_unavailable");
+        BattleStateView view(runtime, controller, inspection);
+        const auto rows = kind == "cards" ? view.Cards() : view.Devices();
+        auto reply = Header(kind) + ",\"session\":" + std::to_string(battle.SessionNumber()) +
+            ",\"frame\":" + std::to_string(BattleInspection::FrameNumber(runtime)) +
+            ",\"offset\":" + std::to_string(offset) + ",\"total\":" + std::to_string(rows.size()) +
+            "," + QuoteJson(kind) + ":[";
+        const auto start = static_cast<std::size_t>(offset);
+        auto i = start;
+        for (; i < rows.size() && i - start < kPage; ++i) {
+            if (reply.size() + rows[i].size() > kResponseBytes - 64) {
+                if (i == start) return Error("response_too_large");
+                break;
+            }
+            if (i != start) reply += ',';
+            reply += rows[i];
+        }
+        return reply + "],\"next_offset\":" + (i < rows.size() ? std::to_string(i) : "null") + "}\n";
     }
 
     std::string Waves(BattleStartup& battle, il2cpp::Runtime& runtime,
@@ -273,17 +299,27 @@ struct PlayerObservation::Impl {
         request.remove_suffix(1);
         if (request == "snapshot") return Snapshot(battle, runtime, inspection);
         if (request == "waves") return Waves(battle, runtime, inspection);
+        for (std::string_view kind : {"cards", "devices"}) {
+            if (request == kind) return Items(battle, runtime, inspection, kind, 0);
+            if (request.starts_with(kind) && request.substr(kind.size()).starts_with(" ")) {
+                auto offset = ParseNumber<int>(request.substr(kind.size() + 1));
+                if (offset && *offset >= 0) return Items(battle, runtime, inspection, kind, *offset);
+            }
+        }
         if (request.starts_with("events ")) {
             const auto cursor = ParseNumber<std::uint64_t>(request.substr(7));
             if (cursor) return Events(*cursor);
         }
         if (request.starts_with("units ")) {
+            constexpr std::string_view suffix = " detail";
+            const bool extended = request.ends_with(suffix);
+            if (extended) request.remove_suffix(suffix.size());
             const auto separator = request.find(' ', 6);
             if (separator != request.npos) {
                 const auto collection = request.substr(6, separator - 6);
                 const auto offset = ParseNumber<int>(request.substr(separator + 1));
                 if ((collection == "character" || collection == "enemy") && offset && *offset >= 0) {
-                    return Units(battle, runtime, inspection, collection, *offset);
+                    return Units(battle, runtime, inspection, collection, *offset, extended);
                 }
             }
         }

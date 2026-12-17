@@ -23,6 +23,8 @@ def add_session_commands(commands):
         "diagnostics": "增量读取原版日志、BGM 与资源诊断（需 --enable-diagnostics）",
         "snapshot": "读取当前战斗快照",
         "units": "分页读取场上我方或敌方单位属性",
+        "cards": "分页读取手牌和再部署状态",
+        "devices": "分页读取场上装置",
         "waves": "读取波次调度组、计划数量与已出场数量",
         "events": "按游标增量读取生命周期、波次与敌人事件",
         "status": "查询当前 Player 宿主会话状态",
@@ -44,7 +46,7 @@ def add_session_commands(commands):
             "wait",
             "diagnostics",
         ),
-        "observe": ("snapshot", "units", "waves", "events"),
+        "observe": ("snapshot", "units", "devices", "cards", "waves", "events"),
         "session": ("status", "end", "restart", "quit"),
     }.items():
         parser = commands.add_parser(group, help=group_help[group])
@@ -61,6 +63,7 @@ def add_session_commands(commands):
                 sub.add_argument(
                     "kind", choices=("character", "enemy"), help="单位集合类型"
                 )
+            if name in {"units", "cards", "devices"}:
                 sub.add_argument(
                     "--offset", type=int, default=0, help="分页起始偏移（默认 0）"
                 )
@@ -115,6 +118,8 @@ def session_command(args, service, publish):
     dispatch = service.observe if args.command == "observe" else service.control
     arguments = {
         "units": ("kind", "offset"),
+        "cards": ("offset",),
+        "devices": ("offset",),
         "events": ("after",),
         "diagnostics": ("after",),
         "speed": ("level",),

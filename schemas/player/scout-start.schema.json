@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-scout-start-v1"
+    },
+    "prepared": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sample_interval": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "schema",
+    "prepared",
+    "sample_interval"
+  ],
+  "additionalProperties": false
+}

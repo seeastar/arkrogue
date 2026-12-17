@@ -1,5 +1,6 @@
 import unittest
 
+from arkrogue.core.errors import DomainError
 from arkrogue.player.observe import ObserverClient
 
 
@@ -35,12 +36,131 @@ class ObservationClientTests(unittest.TestCase):
 
         def transport(pipe, request):
             requests.append((pipe, request))
+            if request.endswith(" detail\n"):
+                return {
+                    "schema": response["schema"],
+                    "api": response["api"],
+                    "pid": response["pid"],
+                    "stream_id": response["stream_id"],
+                    "kind": "error",
+                    "code": "invalid_request",
+                }
             return response
 
         client = ObserverClient(1234, transport=transport)
         result = client.units("character")
         self.assertEqual(result["units"][0]["attributes"]["attack"], 200)
-        self.assertEqual(requests[0][1], "units character 0\n")
+        client.units("character")
+        self.assertEqual(
+            [request for _, request in requests],
+            [
+                "units character 0 detail\n",
+                "units character 0\n",
+                "units character 0\n",
+            ],
+        )
+        requests.clear()
+        response["units"][0]["attack_range_tiles"] = [{"row": 2, "col": 3}]
+
+        def current_player(pipe, request):
+            requests.append((pipe, request))
+            return response
+
+        current = ObserverClient(1234, transport=current_player)
+        unit = current.units("character")["units"][0]
+        self.assertEqual(unit["attack_range_tiles"], [{"row": 2, "col": 3}])
+        self.assertEqual(requests[0][1], "units character 0 detail\n")
+
+    def test_devices_and_cards_validate_distinct_pages(self):
+        response = {
+            "schema": "arkrogue-observation-v1",
+            "api": {"major": 1, "minor": 0},
+            "pid": 1234,
+            "stream_id": "1234-5678",
+            "kind": "devices",
+            "session": 4,
+            "frame": 100,
+            "offset": 1,
+            "total": 2,
+            "next_offset": None,
+            "devices": [
+                {
+                    "instance_uid": 47,
+                    "kind": "tile",
+                    "id": "tile_start",
+                    "row": 1,
+                    "col": 4,
+                    "trigger_count": 1,
+                }
+            ],
+        }
+        requests = []
+        client = ObserverClient(
+            1234, transport=lambda _, message: requests.append(message) or response
+        )
+        self.assertEqual(client.devices(1)["devices"][0]["trigger_count"], 1)
+        response["devices"] = [
+            {
+                "instance_uid": 42,
+                "kind": "trap",
+                "collection": "enemy",
+                "id": "trap_037_airsup",
+                "row": 5,
+                "col": 8,
+                "predefined": True,
+                "interactable": False,
+                "active": False,
+                "sp": 0,
+                "charge": 0,
+                "cooldown": None,
+            }
+        ]
+        self.assertEqual(client.devices()["devices"][0]["collection"], "enemy")
+        response["kind"] = "cards"
+        with self.assertRaises(DomainError):
+            client.cards(1)
+        response["cards"] = response.pop("devices")
+        with self.assertRaises(DomainError):
+            client.cards(1)
+        self.assertEqual(
+            requests, ["devices 1\n", "devices 0\n", "cards 1\n", "cards 1\n"]
+        )
+
+    def test_enemy_collection_trap_and_token_owner_validate(self):
+        response = {
+            "schema": "arkrogue-observation-v1",
+            "api": {"major": 1, "minor": 0},
+            "pid": 1234,
+            "stream_id": "1234-5678",
+            "kind": "units",
+            "session": 4,
+            "frame": 100,
+            "collection": "enemy",
+            "offset": 0,
+            "total": 1,
+            "next_offset": None,
+            "units": [
+                {
+                    "instance_uid": 42,
+                    "id": "trap_037_airsup",
+                    "collection": "enemy",
+                    "kind": "trap",
+                    "hp": 100,
+                    "max_hp": 100,
+                    "row": 5,
+                    "col": 8,
+                    "owner_uid": None,
+                    "owner_card_uid": None,
+                    "attributes": {"max_hp": 100},
+                    "baseline_attributes": {"max_hp": None},
+                    "effects_available": False,
+                    "effects": [],
+                }
+            ],
+        }
+        client = ObserverClient(1234, transport=lambda _pipe, _request: response)
+        unit = client.units("enemy")["units"][0]
+        self.assertEqual((unit["kind"], unit["row"], unit["col"]), ("trap", 5, 8))
 
     def test_waves_returns_group_schedule(self):
         response = {

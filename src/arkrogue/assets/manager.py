@@ -626,22 +626,32 @@ class AssetManager:
                 if reader.sources["manifest"]["sha256"] != version.manifest_sha256:
                     raise ValueError("场景复用映射的固定材料清单已变化")
                 raw, source = reader.extract_text(TABLE_NAME)
-                yield raw, source, reader.public_key
+                yield raw, source, reader
             finally:
                 reader.close()
 
-    def needs_scene_pairs(self, version):
+    def needs_scene_pairs(self, version, *, include_ranges=False):
         from arkrogue.assets.deploy.scene_pairs import has_valid_scene_pairs
+        from arkrogue.materials.catalog.range_templates import read_ranges
 
-        with self._scene_pairs_source(version) as (raw, _, key):
-            return not has_valid_scene_pairs(self.layout, version, raw, key)
+        with self._scene_pairs_source(version) as (raw, _, reader):
+            return not has_valid_scene_pairs(
+                self.layout, version, raw, reader.public_key
+            ) or (include_ranges and not read_ranges(self.layout, version, reader))
 
     def publish_scene_pairs(self, version, exported_path):
         from arkrogue.assets.deploy.scene_pairs import publish_scene_pairs
+        from arkrogue.materials.catalog.range_templates import range_digest
 
-        with self._scene_pairs_source(version) as (raw, source, key):
+        with self._scene_pairs_source(version) as (raw, source, reader):
             return publish_scene_pairs(
-                self.layout, version, source, raw, key, exported_path
+                self.layout,
+                version,
+                source,
+                raw,
+                reader.public_key,
+                exported_path,
+                range_table_sha256=range_digest(reader),
             )
 
     def deploy(

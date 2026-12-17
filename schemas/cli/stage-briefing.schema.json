@@ -1,0 +1,452 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schema",
+    "stage",
+    "map",
+    "devices",
+    "cards",
+    "waves",
+    "routes",
+    "timeline",
+    "panels"
+  ],
+  "properties": {
+    "schema": {
+      "const": "arkrogue-stage-briefing-v1"
+    },
+    "stage": {
+      "type": "object",
+      "required": [
+        "id",
+        "difficulty"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "difficulty": {
+          "type": "integer"
+        }
+      }
+    },
+    "map": {
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "ascii",
+        "origin",
+        "tiles"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "ascii": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "const": "bottom_left"
+        },
+        "tiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "row",
+              "col",
+              "tile_key",
+              "buildable_type",
+              "deployment_forbidden",
+              "blackboard",
+              "effects"
+            ],
+            "properties": {
+              "row": {
+                "type": "integer"
+              },
+              "col": {
+                "type": "integer"
+              },
+              "tile_key": {
+                "type": "string"
+              },
+              "buildable_type": {
+                "type": "string"
+              },
+              "deployment_forbidden": {
+                "type": "boolean"
+              },
+              "blackboard": {
+                "type": "array"
+              },
+              "effects": {
+                "type": "array"
+              }
+            }
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "row",
+          "col",
+          "id",
+          "alias",
+          "field",
+          "hidden",
+          "blackboard"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer"
+          },
+          "col": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "blackboard": {
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "kind",
+          "id",
+          "initial_count",
+          "hidden",
+          "blackboard"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "initial_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "blackboard": {
+            "type": "array"
+          }
+        }
+      }
+    },
+    "waves": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "wave",
+          "pre_delay",
+          "post_delay",
+          "fragments"
+        ],
+        "properties": {
+          "wave": {
+            "type": "integer"
+          },
+          "pre_delay": {
+            "type": "number"
+          },
+          "post_delay": {
+            "type": "number"
+          },
+          "fragments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "fragment",
+                "pre_delay",
+                "actions"
+              ],
+              "properties": {
+                "fragment": {
+                  "type": "integer"
+                },
+                "pre_delay": {
+                  "type": "number"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "action_type",
+                      "enemy_id",
+                      "count",
+                      "pre_delay",
+                      "interval",
+                      "route_index",
+                      "extra",
+                      "random"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "action_type": {
+                        "type": "integer"
+                      },
+                      "enemy_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "pre_delay": {
+                        "type": "number"
+                      },
+                      "interval": {
+                        "type": "number"
+                      },
+                      "route_index": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "extra": {
+                        "type": "boolean"
+                      },
+                      "random": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "route_index",
+          "extra",
+          "nodes"
+        ],
+        "properties": {
+          "route_index": {
+            "type": "integer"
+          },
+          "extra": {
+            "type": "boolean"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "required": [
+        "estimated",
+        "assumptions",
+        "spawns",
+        "peak"
+      ],
+      "properties": {
+        "estimated": {
+          "const": true
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spawns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "action_id",
+              "enemy_id",
+              "ordinal",
+              "spawn_seconds",
+              "spawn_frame",
+              "node_seconds",
+              "end_seconds",
+              "end_frame"
+            ],
+            "properties": {
+              "action_id": {
+                "type": "string"
+              },
+              "enemy_id": {
+                "type": "string"
+              },
+              "ordinal": {
+                "type": "integer"
+              },
+              "spawn_seconds": {
+                "type": "number"
+              },
+              "spawn_frame": {
+                "type": "integer"
+              },
+              "node_seconds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "end_seconds": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "end_frame": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "peak": {
+          "type": "object",
+          "required": [
+            "count",
+            "seconds"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "seconds": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "panels": {
+      "type": "object",
+      "required": [
+        "estimated",
+        "enemies",
+        "operators"
+      ],
+      "properties": {
+        "estimated": {
+          "const": true
+        },
+        "enemies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "move_speed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "move_speed": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "operators": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

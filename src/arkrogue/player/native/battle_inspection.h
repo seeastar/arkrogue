@@ -48,6 +48,7 @@ public:
         UnitState unit;
         AttributeValues attributes{};
         AttributeValues baseline{};
+        std::string state_fields;
     };
     struct UnitDetailsPage {
         std::uint32_t frame;
@@ -77,7 +78,8 @@ public:
     static std::uint32_t UnitIdentity(il2cpp::Runtime&, il2cpp::Object* unit);
     Frame ReadFrame(il2cpp::Runtime&, il2cpp::Object* controller) const;
     UnitPage ReadUnits(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset) const;
-    UnitDetailsPage ReadUnitDetails(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset) const;
+    UnitDetailsPage ReadUnitDetails(il2cpp::Runtime&, il2cpp::Object* controller, bool character,
+                                    int offset, bool extended) const;
     WaveSchedule ReadWaveSchedule(il2cpp::Runtime&, il2cpp::Object* controller) const;
     void QueueAdvanced(il2cpp::Runtime&, il2cpp::Object* queue, bool yielded);
     void QueueWaitTick(il2cpp::Runtime&, il2cpp::Object* wait, bool yielded);

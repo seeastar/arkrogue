@@ -205,6 +205,7 @@ class BattleDetails:
         self.handbook = None
         self.tokens = None
         self.characters = None
+        self._enemy_mode_counts = {}
         from arkrogue.materials.formats.index_reader import (
             ResourceIndex,
             Materials,
@@ -296,7 +297,25 @@ class BattleDetails:
                 return name
         return None
 
-    def stage(self, key, *, preview=False):
+    def _enemy_mode_count(self, prefab_key):
+        if not prefab_key:
+            return None
+        if prefab_key not in self._enemy_mode_counts:
+            mode_count = None
+            asset = self.index.asset(
+                f"battle/prefabs/enemies/{prefab_key}", allow_missing=True
+            )
+            if asset is not None:
+                for _, type_name, data in self.objects.graph(asset):
+                    if type_name == "MonoBehaviour" and isinstance(
+                        data.get("_modes"), list
+                    ):
+                        mode_count = len(data["_modes"])
+                        break
+            self._enemy_mode_counts[prefab_key] = mode_count
+        return self._enemy_mode_counts[prefab_key]
+
+    def stage(self, key, *, preview=False, briefing=False):
         from arkrogue.materials.formats.signed_assets import verify_signature
 
         stage = self._level(key)
@@ -442,6 +461,18 @@ class BattleDetails:
                 rows.append(row)
                 continue
             attrs = value.get("attributes") or {}
+            if briefing:
+                row.update(
+                    range_radius=value.get("rangeRadius"),
+                    attack_speed=attrs.get("attackSpeed"),
+                    tags=value.get("enemyTags"),
+                    life_point_reduce=value.get("lifePointReduce"),
+                    skills=value.get("skills"),
+                    talent_blackboard=value.get("talentBlackboard"),
+                    mode_count=self._enemy_mode_count(
+                        value.get("prefabKey") or ref["id"]
+                    ),
+                )
             rows.append(
                 {
                     "id": row["id"],
@@ -531,7 +562,7 @@ class BattleDetails:
         }
 
 
-def read_stage_details(catalog, stage_id):
+def read_stage_details(catalog, stage_id, *, briefing=False):
     """Read from the catalog's fixed materials for a standalone query."""
     version = (
         catalog.version
@@ -539,7 +570,14 @@ def read_stage_details(catalog, stage_id):
     )
     reader = BattleDetails(catalog, state=catalog.state, version=version)
     try:
-        return reader.stage(stage_id)
+        result = reader.stage(stage_id, briefing=briefing)
+        if briefing:
+            from arkrogue.materials.catalog.range_templates import read_ranges
+
+            result["ranges"] = read_ranges(
+                ResourceLayout(catalog.state), version, reader.reader
+            )
+        return result
     finally:
         reader.close()
 

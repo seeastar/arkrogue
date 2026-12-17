@@ -152,6 +152,27 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 | `--json` | 输出 JSON（`session` 默认即输出 JSON） |
 
 
+### 8. `brief` 与 `scout` — 战前简报与空过侦察
+
+```powershell
+arkrogue brief ro6_n_1_2 --json
+arkrogue brief examples/rogue6-normal.json --out .local/brief.json
+arkrogue scout examples/rogue6-normal.json --sample-interval 15 --out .local/scout.json
+arkrogue scout battle-input.json --pid 12345 --json
+```
+
+两个命令都接受单场规格或冻结输入，按文件中的 `schema` 区分。默认在终端输出完整 JSON。指定 `--out` 时写入文件并显示路径，同时加 `--json` 可以在终端也显示完整内容。
+
+`brief` 只读取本地材料。仅提供关卡编号时使用关卡原始数据，不带编队与本场加成。也可用 `编号@变体序号` 选择替换地图。使用规格或冻结输入时先校验配置与材料身份。[简报格式](../../schemas/cli/stage-briefing.schema.json)中各部分的含义如下。
+
+- `map.ascii` 从地图顶部开始显示。`tiles`、`devices` 和 `routes` 使用左下角为原点的行列坐标。装置列表保留隐藏候选及其别名，可结合波次动作判断出现条件。
+- `waves` 保留片段和动作编号，应用已选的随机出怪与隐藏组。`timeline` 按每秒 30 帧、基础移速和路径节点之间的直线距离估算。未确定的随机候选不计入峰值，路径终点时间不能用作实测进门时间。
+- `panels` 根据关卡覆盖、干员养成与能静态折算的入场效果估算属性。详见 `scope` 和 `unmodeled_effects`。独立 Player 初始化时缓存原版攻击范围模板，缺少匹配模板时范围格为 `null`。无法确认的首领阶段总数同样留空。
+
+`scout` 启动独立无头 Player，默认使用 16 倍速，可用 `--speed-scale` 指定 1 到 32 的倍率。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动倍率。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
+
+[侦察报告](../../schemas/cli/scout-report.schema.json)保存在本场归档旁，文件名以 `.scout.json` 结尾。`events` 记录原版事件帧，`samples` 记录定期位置，`snapshots` 保存进门、倒地、敌人模式改变和终局等关键时刻的状态。同名单位用 `instance_uid` 区分。对照 `snapshot_sha256`、`pid` 和 `session` 可确认报告属于哪一场。
+
 ## 输出与排查
 
 ### 输出与退出码

@@ -1,4 +1,5 @@
 #include "battle_inspection.h"
+#include "battle_state_view.h"
 #include "battle_inspection_format.h"
 #include "native_bindings.h"
 
@@ -391,11 +392,14 @@ BattleInspection::UnitPage BattleInspection::ReadUnits(
 }
 
 BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
-        Runtime& runtime, Object* controller, bool character, int offset) const {
+        Runtime& runtime, Object* controller, bool character, int offset, bool extended) const {
     constexpr int page_size = 32;
     auto* manager = runtime.Call(controller, "get_unitManager");
     auto* collection = manager ? runtime.Call(manager, character ? "get_characters" : "get_enemies") : nullptr;
     const auto count = collection ? Value<int>(runtime, runtime.Call(collection, "get_count")) : 0;
+    BattleStateView view(runtime, controller, *this);
+    auto* char_type = runtime.FindClass("Torappu.Battle", "Character");
+    auto* enemy_type = runtime.FindClass("Torappu.Battle", "Enemy");
     UnitDetailsPage page{BattleFrame(runtime), count, std::nullopt, {}};
     const auto start = std::min(offset, count);
     const auto end = start + std::min(page_size, count - start);
@@ -404,6 +408,8 @@ BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
         std::array<void*, 1> index{&i};
         auto* unit = runtime.Call(collection, "get_Item", index);
         if (!unit) continue;
+        const bool is_char = runtime.IsInstance(unit, char_type);
+        const bool is_enemy = !is_char && runtime.IsInstance(unit, enemy_type);
         UnitDetail detail;
         detail.unit = {
             i,
@@ -414,13 +420,13 @@ BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
         };
         if (const auto baseline = baselines_.find(detail.unit.uid); baseline != baselines_.end()) {
             detail.baseline = baseline->second;
-        } else if (character) {
+        } else if (character && is_char) {
             auto* data = runtime.Call(unit, "get_data");
             if (data) {
                 if (const auto input = BaselineFor(runtime, data, false)) detail.baseline = *input;
             }
         }
-        auto* card = character ? CardFor(runtime, controller, unit) : nullptr;
+        auto* card = (character && is_char) ? CardFor(runtime, controller, unit) : nullptr;
         for (std::size_t attribute = 0; attribute < kAttributes.size(); ++attribute) {
             const auto& stat = kAttributes[attribute];
             std::optional<float> current;
@@ -430,6 +436,7 @@ BattleInspection::UnitDetailsPage BattleInspection::ReadUnitDetails(
             else if (stat.getter) current = Seconds(runtime, runtime.Call(unit, stat.getter));
             detail.attributes[attribute] = current;
         }
+        if (extended && (is_char || is_enemy)) detail.state_fields = view.UnitFields(unit, is_char);
         page.units.push_back(std::move(detail));
     }
     return page;

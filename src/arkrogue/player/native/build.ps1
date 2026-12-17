@@ -209,7 +209,7 @@ try {
         linker = $msvc.Linker; linker_sha256 = (Get-FileHash -LiteralPath $msvc.Linker -Algorithm SHA256).Hash.ToLowerInvariant()
         sdk_root = $sdk.Root; sdk_version = $sdk.Version
     }
-    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
+    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_state_view.cpp', 'battle_event_recorder.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
     if ($VerifyOperations) {
         $projectSources += '..\..\..\..\tools\player\verify_operations.cpp'
     }

@@ -29,6 +29,8 @@
       "enum": [
         "snapshot",
         "units",
+        "cards",
+        "devices",
         "waves",
         "events",
         "error"
@@ -43,7 +45,45 @@
         "object",
         "integer",
         "null"
-      ]
+      ],
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "cost": {
+          "type": "integer"
+        },
+        "max_cost": {
+          "type": "integer"
+        },
+        "life_point": {
+          "type": "integer"
+        },
+        "temp_life_point": {
+          "type": "integer"
+        },
+        "max_life_point": {
+          "type": "integer"
+        },
+        "remaining_enemies": {
+          "type": "integer"
+        },
+        "remaining_deploy_limit": {
+          "type": "integer"
+        },
+        "cost_rate": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cost_timer_period_seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
     },
     "units": {
       "type": "array",
@@ -131,6 +171,428 @@
           },
           "effects_available": {
             "type": "boolean"
+          },
+          "row": {
+            "type": "integer"
+          },
+          "col": {
+            "type": "integer"
+          },
+          "finish_reason": {
+            "type": "integer"
+          },
+          "taunt_level": {
+            "type": "integer"
+          },
+          "block_cnt": {
+            "type": "integer"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "mode_index": {
+            "type": "integer"
+          },
+          "card_uid": {
+            "type": "integer"
+          },
+          "skill_charges": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_sp": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "owner_uid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "owner_card_uid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "route_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cursor_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "blocked_by_uid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skill_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skill_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "world_x": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "world_y": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "shield": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "barrier": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "atk": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "def": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "magic_res": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "attack_speed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "move_speed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sp": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "skill_remaining_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "distance_to_exit": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "is_invincible": {
+            "type": "boolean"
+          },
+          "is_boss": {
+            "type": "boolean"
+          },
+          "is_transitioning": {
+            "type": "boolean"
+          },
+          "is_blocking": {
+            "type": "boolean"
+          },
+          "predefined": {
+            "type": "boolean"
+          },
+          "skill_active": {
+            "type": "boolean"
+          },
+          "can_trigger_skill": {
+            "type": "boolean"
+          },
+          "can_retrigger_skill": {
+            "type": "boolean"
+          },
+          "can_manual_stop": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "operator",
+              "token",
+              "trap",
+              "unknown",
+              "enemy"
+            ]
+          },
+          "attack_range_tiles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "row",
+                "col"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "current_target_uids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "blocked_enemy_uids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "abnormal_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "elemental_damage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "ep_by_type": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "max_ep": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "recovery_remaining_seconds": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "recovery_type": {
+                "type": "integer"
+              },
+              "recovering": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ep_by_type",
+              "max_ep",
+              "recovery_remaining_seconds",
+              "recovery_type",
+              "recovering"
+            ],
+            "additionalProperties": false
+          },
+          "buffs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "source_uid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "stack": {
+                  "type": "integer"
+                },
+                "remaining_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "source_uid",
+                "stack",
+                "remaining_seconds",
+                "enabled"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "abilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "uid": {
+                  "type": "integer"
+                },
+                "signal_id": {
+                  "type": "string"
+                },
+                "cooldown": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "remaining_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "casting": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "uid",
+                "signal_id",
+                "cooldown",
+                "remaining_seconds",
+                "ready",
+                "casting"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "attack_range_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attack_range_radius": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "enemy_skills": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill_id": {
+                  "type": "string"
+                },
+                "ability_uid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "trigger_count": {
+                  "type": "integer"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "used_up": {
+                  "type": "boolean"
+                },
+                "cooldown": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "remaining_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "skill_id",
+                "ability_uid",
+                "trigger_count",
+                "enabled",
+                "used_up",
+                "cooldown",
+                "remaining_seconds"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -263,6 +725,137 @@
         "observation_unavailable",
         "response_too_large"
       ]
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "operator",
+              "token",
+              "trap",
+              "unknown"
+            ]
+          },
+          "card_uid": {
+            "type": "integer"
+          },
+          "cost": {
+            "type": "integer"
+          },
+          "remaining_count": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "in_hand": {
+            "type": "boolean"
+          },
+          "ready_to_spawn": {
+            "type": "boolean"
+          },
+          "occupies_deploy_limit": {
+            "type": "boolean"
+          },
+          "respawn_remaining_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "card_uid",
+          "cost",
+          "remaining_count",
+          "id",
+          "in_hand",
+          "ready_to_spawn",
+          "occupies_deploy_limit",
+          "respawn_remaining_seconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "trap",
+              "tile"
+            ]
+          },
+          "collection": {
+            "enum": [
+              "character",
+              "enemy"
+            ]
+          },
+          "instance_uid": {
+            "type": "integer"
+          },
+          "row": {
+            "type": "integer"
+          },
+          "col": {
+            "type": "integer"
+          },
+          "trigger_count": {
+            "type": "integer"
+          },
+          "max_trigger_count": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "predefined": {
+            "type": "boolean"
+          },
+          "interactable": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "triggerable": {
+            "type": "boolean"
+          },
+          "sp": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cooldown": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "charge": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "instance_uid",
+          "id",
+          "row",
+          "col"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -272,5 +865,55 @@
     "stream_id",
     "kind"
   ],
-  "additionalProperties": true
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "cards"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "session",
+          "frame",
+          "offset",
+          "total",
+          "next_offset",
+          "cards"
+        ],
+        "properties": {
+          "frame": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "devices"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "session",
+          "frame",
+          "offset",
+          "total",
+          "next_offset",
+          "devices"
+        ],
+        "properties": {
+          "frame": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  ]
 }

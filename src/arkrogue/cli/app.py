@@ -150,6 +150,20 @@ def _parser():
     _source(start)
     _quick_flags(start)
     _validation_flags(start, battle=True)
+    brief = commands.add_parser("brief", help="生成战前静态简报")
+    brief.add_argument("source", help="规格、冻结输入文件或关卡编号")
+    scout = commands.add_parser("scout", help="无头空过一场并记录事件与位置")
+    scout.add_argument("source", help="规格或冻结输入文件")
+    scout.add_argument("--pid", type=int, help="使用指定的无头常驻 Player")
+    scout.add_argument(
+        "--speed-scale", type=_speed_scale, help="独立启动默认 16 倍，常驻沿用启动倍率"
+    )
+    scout.add_argument(
+        "--sample-interval", type=int, default=15, help="位置采样间隔，单位为逻辑帧"
+    )
+    for command in (brief, scout):
+        command.add_argument("--json", action="store_true", help="在终端输出完整 JSON")
+        command.add_argument("--out", type=Path, help="将完整 JSON 写入文件")
     add_session_commands(commands)
     add_axis_commands(commands)
     ui = commands.add_parser("ui", help="启动本地浏览器可视化配置与开战界面")
@@ -311,7 +325,38 @@ def main(argv=None):
                 open_browser=not args.no_browser,
             )
         service = service_type(state=paths.state, progress=progress)
-        if args.command == "setup":
+        if args.command in {"brief", "scout"}:
+            from arkrogue.core.files import atomic_json
+            from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA
+
+            source = Path(args.source)
+            if args.out and args.out.resolve() == source.resolve():
+                raise ValueError("输出路径不能覆盖输入")
+            if args.command == "brief" and not source.exists() and not source.suffix:
+                result = service.brief(stage_id=args.source)
+            else:
+                value = _load(source)
+                frozen = (
+                    isinstance(value, dict)
+                    and value.get("schema") == BATTLE_INPUT_SCHEMA
+                )
+                inputs = {"frozen" if frozen else "spec": value}
+                if args.command == "brief":
+                    result = service.brief(**inputs)
+                else:
+                    result = service.scout(
+                        **inputs,
+                        pid=args.pid,
+                        speed_scale=args.speed_scale,
+                        sample_interval=args.sample_interval,
+                    )
+            if args.out:
+                atomic_json(args.out, result)
+            if args.json or not args.out:
+                _publish(result)
+            else:
+                print(args.out)
+        elif args.command == "setup":
             _publish(
                 service.setup(
                     client=args.client,

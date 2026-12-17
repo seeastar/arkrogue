@@ -24,6 +24,7 @@ class ObserverClient:
         self._pipe = rf"\\.\pipe\ArkRogueObserve.{pid}"
         self._transport = transport
         self._stream_id = None
+        self._legacy_units = False
 
     def _request(self, message: str, kind: str) -> dict:
         response = self._transport(self._pipe, message)
@@ -53,7 +54,25 @@ class ObserverClient:
             raise ValueError("单位集合须为 character 或 enemy")
         if type(offset) is not int or not 0 <= offset < 2**31:
             raise ValueError("单位分页偏移无效")
-        return self._request(f"units {collection} {offset}\n", "units")
+        request = f"units {collection} {offset}"
+        if not self._legacy_units:
+            try:
+                return self._request(f"{request} detail\n", "units")
+            except ObservationError as exc:
+                if exc.code != "invalid_request":
+                    raise
+                self._legacy_units = True
+        return self._request(f"{request}\n", "units")
+
+    def cards(self, offset: int = 0) -> dict:
+        if type(offset) is not int or not 0 <= offset < 2**31:
+            raise ValueError("手牌分页偏移无效")
+        return self._request(f"cards {offset}\n", "cards")
+
+    def devices(self, offset: int = 0) -> dict:
+        if type(offset) is not int or not 0 <= offset < 2**31:
+            raise ValueError("装置分页偏移无效")
+        return self._request(f"devices {offset}\n", "devices")
 
     def waves(self) -> dict:
         return self._request("waves\n", "waves")

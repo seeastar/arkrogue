@@ -1,4 +1,5 @@
 #include "bootstrap.h"
+#include "battle_event_recorder.h"
 
 #include "battle.h"
 #include "battle_deployment.h"
@@ -152,6 +153,13 @@ struct PlayerSession::Impl {
     StormInit original_storm_init = nullptr;
     bool storm_init_active = false;
     EnemyDisappear original_enemy_disappear = nullptr;
+    void (*original_unit_deployed)(Object*, const Method*) = nullptr;
+    void (*original_finish)(Object*, int, const Method*) = nullptr;
+    void (*original_skill_started)(Object*, const Method*) = nullptr;
+    void (*original_skill_ended)(Object*, const Method*) = nullptr;
+    void (*original_controller_exit)(Object*, Object*, Object*, const Method*) = nullptr;
+    void (*original_enemy_finish)(Object*, int, const Method*) = nullptr;
+    bool (*original_tile_trigger)(Object*, const Method*) = nullptr;
     EnemyExit original_enemy_exit = nullptr;
     EnemyExit original_enemy_born = nullptr;
     ULONGLONG last_inspection = 0;
@@ -748,6 +756,65 @@ struct PlayerSession::Impl {
         }
     }
 
+    static void OnCharacterBorn(Object* unit, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) {
+            self->battle.Recorder().Character(self->runtime, self->battle.ObservedController(),
+                                              self->inspection, unit, "unit_deployed");
+        }
+        self->original_unit_deployed(unit, method);
+    }
+
+    static void OnCharacterFinish(Object* unit, int reason, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) {
+            self->battle.Recorder().Character(self->runtime, self->battle.ObservedController(),
+                                              self->inspection, unit, "finish", reason);
+        }
+        self->original_finish(unit, reason, method);
+    }
+
+    static void OnSkillStart(Object* unit, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) {
+            self->battle.Recorder().Character(self->runtime, self->battle.ObservedController(),
+                                              self->inspection, unit, "skill_started");
+        }
+        self->original_skill_started(unit, method);
+    }
+
+    static void OnSkillFinish(Object* unit, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) {
+            self->battle.Recorder().Character(self->runtime, self->battle.ObservedController(),
+                                              self->inspection, unit, "skill_ended");
+        }
+        self->original_skill_ended(unit, method);
+    }
+
+    static bool OnTileTrigger(Object* tile, const Method* method) {
+        auto* self = active;
+        const bool triggered = self->original_tile_trigger(tile, method);
+        if (triggered && self->InspectionActive()) self->battle.Recorder().Tile(self->runtime, tile);
+        return triggered;
+    }
+
+    static void OnControllerExit(Object* controller, Object* enemy, Object* tile, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive() && controller == self->battle.ObservedController()) {
+            self->battle.Recorder().Enemy(self->runtime, controller, self->inspection, enemy, true);
+        }
+        self->original_controller_exit(controller, enemy, tile, method);
+    }
+
+    static void OnEnemyFinish(Object* enemy, int reason, const Method* method) {
+        auto* self = active;
+        if (reason == 1 && self->InspectionActive()) {
+            self->battle.Recorder().Enemy(self->runtime, self->battle.ObservedController(), self->inspection, enemy, true);
+        }
+        self->original_enemy_finish(enemy, reason, method);
+    }
+
     static void OnEnemyExit(Object* enemy, const Method* method) {
         auto* self = active;
         if (self->InspectionActive() && self->unit_inspection_error.empty()) {
@@ -764,6 +831,7 @@ struct PlayerSession::Impl {
         auto* self = active;
         self->original_enemy_born(enemy, method);
         if (!self->InspectionActive()) return;
+        self->battle.Recorder().Enemy(self->runtime, self->battle.ObservedController(), self->inspection, enemy, false);
         self->observation.EnemyBorn(self->battle.SessionNumber(), self->runtime, enemy);
         if (self->sample_error_logged) return;
         try {
@@ -818,6 +886,7 @@ struct PlayerSession::Impl {
         try {
             self->SyncInspectionSession();
             if (auto index = self->inspection.WaveStarted(self->runtime, controller, wave)) {
+                self->battle.Recorder().Wave(self->runtime, *index);
                 self->observation.WaveStarted(self->battle.SessionNumber(), self->runtime, *index);
             }
         } catch (const std::exception& error) {
@@ -861,6 +930,9 @@ struct PlayerSession::Impl {
             }
             if (!self->InspectionRetained() && self->inspection.Session()) self->ResetInspection();
             self->battle.Tick();
+            if (self->battle.State() == BattleStartupState::Finished) {
+                self->battle.Recorder().Terminal(self->runtime, self->battle.ObservedController(), self->inspection);
+            }
             self->TickWindowClose();
             self->LogProgress();
             if (self->player_options.enable_diagnostics) {
@@ -1131,6 +1203,9 @@ struct PlayerSession::Impl {
 #if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
         self->LogAxisTiming("fixed_update", before, self->ReadAxisTiming(controller));
 #endif
+        if (self->InspectionActive() && controller == self->battle.ObservedController()) {
+            self->battle.Recorder().AfterTick(self->runtime, controller, self->inspection);
+        }
         if (!self->battle.ObserveAxisTick(controller, false)) return;
         if (self->dev_channel.Enabled()) {
             self->dev_channel.OnBattleFixedUpdate(self->runtime, controller);
@@ -1186,6 +1261,13 @@ struct PlayerSession::Impl {
                          original_assign_enemy_skill_blackboard, "ESkillBlackboardAssign.DoPreProcess");
         QueueHook(HookId::StormInit, &OnStormInit, original_storm_init, "StormManager.Init");
         QueueHook(HookId::EnemyDisappear, &OnEnemyDisappear, original_enemy_disappear, "Enemy.OnDisappearChanged");
+        QueueHook(HookId::CharacterBorn, &OnCharacterBorn, original_unit_deployed, "Character.OnBorn");
+        QueueHook(HookId::CharacterFinish, &OnCharacterFinish, original_finish, "Character.OnFinish");
+        QueueHook(HookId::SkillStart, &OnSkillStart, original_skill_started, "Character.OnSkillStart");
+        QueueHook(HookId::SkillFinish, &OnSkillFinish, original_skill_ended, "Character.OnSkillFinish");
+        QueueHook(HookId::TileTrigger, &OnTileTrigger, original_tile_trigger, "Tile.Trigger");
+        QueueHook(HookId::ControllerEnemyExit, &OnControllerExit, original_controller_exit, "BattleController.OnEnemyReachedExit");
+        QueueHook(HookId::EnemyFinish, &OnEnemyFinish, original_enemy_finish, "Enemy.OnFinish");
         QueueHook(HookId::EnemyExit, &OnEnemyExit, original_enemy_exit, "Enemy.ReachExit");
         QueueHook(HookId::EnemyBorn, &OnEnemyBorn, original_enemy_born, "Enemy.Born");
         QueueHook(HookId::AdvanceActionQueue, &OnQueueAdvance, original_queue_advance,

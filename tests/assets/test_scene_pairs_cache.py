@@ -70,6 +70,37 @@ class ScenePairsCacheTests(TestCase):
             self.layout, self.version, self.raw if raw is None else raw, self.public_key
         )
 
+    def test_range_templates_are_bound_to_their_own_signed_table(self):
+        from arkrogue.materials.catalog.range_templates import range_digest, read_ranges
+
+        raw_range = sign(self.private_key, b"range table")
+
+        def extract_text(name):
+            self.assertEqual(name, "gamedata/excel/range_table")
+            return raw_range, {}
+
+        reader = SimpleNamespace(public_key=self.public_key, extract_text=extract_text)
+        template = {"id": "r", "direction": 1, "grids": [{"row": -1, "col": 2}]}
+        self.export({"a": "map-a"}, ranges={"r": template, "other": template})
+        publish_scene_pairs(
+            self.layout,
+            self.version,
+            self.source,
+            self.raw,
+            self.public_key,
+            self.exported,
+            range_table_sha256=range_digest(reader),
+        )
+        self.assertEqual(
+            read_ranges(self.layout, self.version, reader), {"r": template}
+        )
+        raw_range = sign(self.private_key, b"new range table")
+        self.assertEqual(read_ranges(self.layout, self.version, reader), {})
+        self.assertEqual(self.load(), {"a": "map-a"})
+        raw_range += b"modified"
+        with self.assertRaises(InvalidSignature):
+            read_ranges(self.layout, self.version, reader)
+
     def test_publishes_sorted_normalized_mapping_bound_to_signed_table(self):
         self.export({"Z": {"sceneId": "map-z", "levelId": "Z"}, "a": "map-a"})
         path = self.publish()

@@ -629,6 +629,8 @@ class ArkRogue:
             )
             host.forget_preparations([record])
             host.connect(record, self.progress, input_key=input_key)
+        if request.get("scout_interval") is not None:
+            return host.start(record, scout_interval=request["scout_interval"])
         if axis is None:
             return host.start(record)
         from arkrogue.core.wire_ids import INPUT_FILE_LIMIT
@@ -654,6 +656,87 @@ class ArkRogue:
             raise
         axis["identity"]["session"] = accepted["session"]
         return accepted
+
+    def brief(self, spec=None, *, frozen=None, stage_id=None, topic_id=None):
+        from arkrogue.core.contracts import validate
+        from arkrogue.materials.catalog.battle_details import read_stage_details
+        from arkrogue.spec.battle_configuration import catalog_collection
+        from arkrogue.spec.briefing import build_briefing
+        from arkrogue.spec.brief_panels import build_panels
+
+        version = self._version()
+        if stage_id is None:
+            snapshot = self._frozen(_battle_request(spec, frozen))
+            stage = snapshot["stage"]
+            stage_id = stage["id"]
+            topic_id = snapshot["roguelike"]["topic_id"]
+        else:
+            if spec is not None or frozen is not None:
+                raise ValueError("关卡编号与战斗输入不能同时指定")
+            snapshot = None
+        identity = stage_id.partition("@")[0]
+        topics = [topic_id] if topic_id else [item["id"] for item in self.list_topics()]
+        for topic in topics:
+            catalog = self._catalogs.catalog(version, topic_id=topic, read_only=True)
+            row = catalog_collection(catalog.data, "stages").get(identity)
+            if row is not None:
+                break
+        else:
+            raise ValueError(f"未找到关卡 {stage_id}")
+        levels = [row["levelId"], *(row.get("levelReplaceIds") or [])]
+        if snapshot is None:
+            index = stage_id.partition("@")[2]
+            if "@" in stage_id and (
+                not index.isdecimal() or not 0 < int(index) < len(levels)
+            ):
+                raise ValueError("所选关卡没有此地图变体")
+            stage = {
+                "id": stage_id,
+                "name": row["name"],
+                "difficulty": row["difficulty"],
+                "level_id": levels[int(index or 0)],
+            }
+        elif stage["level_id"] not in levels:
+            raise ValueError("冻结输入的地图与当前关卡目录不一致")
+        variant = levels.index(stage["level_id"])
+        key = f"{identity}@{variant}" if variant else identity
+        details = read_stage_details(catalog, key, briefing=True)
+        panels = build_panels(snapshot or {"stage": stage}, details, catalog)
+        result = build_briefing(snapshot or {"stage": stage}, details, panels)
+        validate("cli/stage-briefing.schema.json", result)
+        return result
+
+    def scout(
+        self, spec=None, *, frozen=None, pid=None, speed_scale=None, sample_interval=15
+    ):
+        from arkrogue.player.scout import read_report, wait_for_record
+
+        if type(sample_interval) is not int or not 1 <= sample_interval < 2**31:
+            raise ValueError("采样间隔必须是正整数且小于 2^31")
+        snapshot = self._frozen(_battle_request(spec, frozen))
+        request = dict(kind="frozen", value=snapshot, scout_interval=sample_interval)
+        if pid is None:
+            events = []
+            self._run(
+                request,
+                resident=False,
+                headless=True,
+                speed_scale=16 if speed_scale is None else speed_scale,
+                publish=events.append,
+                battle_timeout=600,
+            )
+            finished = events[-1]
+        else:
+            status = self.session(pid=pid)
+            if not status.get("headless"):
+                raise ValueError("空过侦察需要无头常驻 Player")
+            if speed_scale is not None and speed_scale != status["speed_scale"]:
+                raise ValueError("指定倍率与常驻 Player 启动倍率不一致")
+            accepted = self.session("start", pid=pid, **request)
+            finished = wait_for_record(
+                lambda: self.session(pid=pid), pid, accepted["session"]
+            )
+        return read_report(finished, snapshot, sample_interval)
 
     def replay_axis(self, frozen, context, *, publish, timeout):
         self._run(
@@ -702,7 +785,7 @@ class ArkRogue:
         return send(self.state, pid, {"operation": action, **data})
 
     def observe(self, action="snapshot", *args, pid=None, **options):
-        if action not in {"snapshot", "units", "waves", "events"}:
+        if action not in {"snapshot", "units", "cards", "devices", "waves", "events"}:
             raise ValueError("未知观察操作")
         return self._session_client(pid, action, args, options)
 
@@ -757,7 +840,7 @@ class ArkRogue:
                 if topic_id is not None and topic_id != actual_topic:
                     raise ValueError("指定主题与战斗输入的主题不一致")
                 topic_id = actual_topic
-                request = {"kind": "frozen", "value": frozen}
+                request = {**request, "kind": "frozen", "value": frozen}
             topic_id = self._topic(topic_id, version=version).ID
             with FileVerifier(self.state) as verifier:
                 unity = resolve_unity_runtime(
@@ -898,7 +981,7 @@ class ArkRogue:
             if not resident and not announced and time.monotonic() > deadline:
                 raise TimeoutError("等待本场战斗开始超时")
             if battle_deadline is not None and time.monotonic() > battle_deadline:
-                raise TimeoutError("等待作战轴回放归档超时")
+                raise TimeoutError("等待战斗归档超时")
             endpoint.poll()
 
 

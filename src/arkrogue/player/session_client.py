@@ -52,6 +52,12 @@ class BattleSessionClient:
     def units(self, kind, offset=0):
         return self.observer.units(kind, offset=offset)
 
+    def cards(self, offset=0):
+        return self.observer.cards(offset=offset)
+
+    def devices(self, offset=0):
+        return self.observer.devices(offset=offset)
+
     def waves(self):
         return self.observer.waves()
 

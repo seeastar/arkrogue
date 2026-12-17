@@ -322,7 +322,7 @@ class PlayerHost:
             _, inventory, digest = self.resources.preparation_details(record, context)
             output = None
             if self.version is not None and self.resources.needs_scene_pairs(
-                self.version
+                self.version, include_ranges=True
             ):
                 output = (
                     self.layout.staging
@@ -574,7 +574,14 @@ class PlayerHost:
             }
 
     def start(
-        self, record, *, run=None, use_record=False, axis=None, checkpoint=lambda: None
+        self,
+        record,
+        *,
+        run=None,
+        use_record=False,
+        axis=None,
+        scout_interval=None,
+        checkpoint=lambda: None,
     ):
         with self._lock:
             self.require_idle()
@@ -586,7 +593,26 @@ class PlayerHost:
             if data.get("schema") != "arkrogue-prepared-battle-v1":
                 raise ValueError("开战必须提供完整单场准备记录")
             path = record
-            if axis is not None:
+            if scout_interval is not None:
+                if (
+                    not self._headless
+                    or run is not None
+                    or use_record
+                    or axis is not None
+                ):
+                    raise ValueError("空过侦察需要独立的无头场次")
+                if type(scout_interval) is not int or not 1 <= scout_interval < 2**31:
+                    raise ValueError("采样间隔必须是正整数且小于 2^31")
+                path = self.state / "cache/session-starts/scout.json"
+                atomic_json(
+                    path,
+                    {
+                        "schema": "arkrogue-scout-start-v1",
+                        "prepared": str(record),
+                        "sample_interval": scout_interval,
+                    },
+                )
+            elif axis is not None:
                 from .axis import ATTEMPT_ID
 
                 if (

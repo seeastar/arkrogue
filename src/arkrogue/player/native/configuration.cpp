@@ -1346,7 +1346,8 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     if (schema == "arkrogue-prepared-battle-v1") {
         return ReadPreparedBattleData(runtime, record, resources, json);
     }
-    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2") {
+    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2" &&
+            schema != "arkrogue-scout-start-v1") {
         throw std::runtime_error("Unsupported prepared battle or session start schema");
     }
     const auto prepared = PathFromUtf8(json.Text(json.root, "prepared"));
@@ -1355,6 +1356,10 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     }
     JsonInput prepared_json(runtime, ReadJson(prepared));
     auto result = ReadPreparedBattleData(runtime, prepared, resources, prepared_json);
+    if (schema == "arkrogue-scout-start-v1") {
+        result.scout_interval = json.Integer(json.root, "sample_interval", 1);
+        return result;
+    }
     if (schema == "arkrogue-session-start-v2") {
         result.axis = ReadAxisSession(json, result);
         return result;
