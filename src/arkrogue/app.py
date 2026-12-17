@@ -92,6 +92,8 @@ class ArkRogue:
         topic_id,
         control=False,
         diagnostics=False,
+        headless=False,
+        speed_scale=1.0,
         review=False,
     ):
         from arkrogue.player.host import PlayerHost
@@ -102,6 +104,8 @@ class ArkRogue:
             resource_context=lambda: resources.context(version, topic_id=topic_id),
             version=version,
             review_result=review,
+            headless=headless,
+            speed_scale=speed_scale,
             enable_battle_commands=control,
             enable_diagnostics=diagnostics,
             authenticate_host=False,

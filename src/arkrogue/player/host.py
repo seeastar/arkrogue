@@ -70,11 +70,17 @@ class PlayerHost:
         resource_context,
         records_directory=None,
         review_result=False,
+        headless=False,
+        speed_scale=1.0,
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
     ):
         self.state = Path(state)
+        if headless and review_result:
+            raise ValueError("无头模式无法等待窗口确认结算")
+        self._headless = headless
+        self._speed_scale = speed_scale
         self._review_result = review_result
         self.resources = resources
         self.resource_context = resource_context
@@ -91,6 +97,8 @@ class PlayerHost:
                 records_directory=records_directory,
                 enable_battle_commands=enable_battle_commands,
                 enable_diagnostics=enable_diagnostics,
+                headless=headless,
+                speed_scale=speed_scale,
                 authenticate_host=authenticate_host,
             )
         )
@@ -140,6 +148,8 @@ class PlayerHost:
         return copy.deepcopy(
             {
                 **self._last,
+                "headless": self._headless,
+                "speed_scale": self._speed_scale,
                 "launch_id": self._generation or self._last.get("launch_id"),
                 "host_operation": self._operation,
                 "active_session": self._last.get("session")
@@ -329,6 +339,30 @@ class PlayerHost:
             return metrics
 
     def initialize(
+        self, record, progress, *, checkpoint=lambda: None, on_launched=None
+    ):
+        with self._lock:
+            try:
+                previous_launch = getattr(self._process, "directory", None)
+                return self._initialize_once(
+                    record, progress, checkpoint=checkpoint, on_launched=on_launched
+                )
+            except (DomainError, TimeoutError) as error:
+                if (
+                    not self._headless
+                    or self._process.directory == previous_launch
+                    or not self._process.no_graphics
+                    or self.running
+                    or not self._process.graphics_initialization_failed()
+                ):
+                    raise
+                self._process.no_graphics = False
+                progress(f"无图形设备初始化失败，改用隐藏窗口重试一次（{error}）")
+                return self._initialize_once(
+                    record, progress, checkpoint=checkpoint, on_launched=on_launched
+                )
+
+    def _initialize_once(
         self, record, progress, *, checkpoint=lambda: None, on_launched=None
     ):
         with self._lock:
@@ -660,7 +694,7 @@ class PlayerHost:
     def refresh(self, *, confirm_failure=False):
         with self._lock:
             self._observe()
-            if confirm_failure:
+            if confirm_failure and not self._headless:
                 self._confirm_failure_if_ready()
             if self._verification_due and self._last.get("state") in (
                 PlayerState.Ready,

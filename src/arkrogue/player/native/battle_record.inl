@@ -643,7 +643,13 @@ bool DecideOperationRecord(bool save) {
 }
 
 void PollRecordDecision() {
-    if (!configuration.operation_record || !presentation_complete) return;
+    if (!configuration.operation_record) return;
+    if (headless && record_decision == "playing") {
+        // Without an explicit save decision, preserve the existing replay.
+        record_decision = "discarded";
+        return;
+    }
+    if (!presentation_complete) return;
     if (record_decision == "playing") {
         record_decision = "pending";
         OpenRecordPrompt();

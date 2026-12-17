@@ -172,6 +172,9 @@ class PlayerProcess:
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
+        headless: bool = False,
+        speed_scale: float = 1.0,
+        no_graphics: bool = True,
     ):
         self.state = Path(state)
         self.runtime_directory = (
@@ -192,6 +195,11 @@ class PlayerProcess:
         self.enable_battle_commands = bool(enable_battle_commands)
         self.enable_diagnostics = bool(enable_diagnostics)
         self.authenticate_host = bool(authenticate_host)
+        if not 1 <= speed_scale <= 32:
+            raise ValueError("倍率须在 1 到 32 之间")
+        self.headless = headless
+        self.speed_scale = float(speed_scale)
+        self.no_graphics = no_graphics
         self.kernel = _apis()
         self.process = None
         self.job = None
@@ -248,6 +256,53 @@ class PlayerProcess:
             self.kernel.CloseHandle(self.process.process)
             self.process = None
 
+    def graphics_initialization_failed(self):
+        if self.started_ns is None:
+            return False
+        for name in ("engine.log", "arkrogue-startup.log"):
+            path = self.runtime_directory / name
+            try:
+                info = path.stat()
+                if info.st_mtime_ns < self.started_ns:
+                    continue
+                with path.open("rb") as stream:
+                    stream.seek(max(0, info.st_size - 65536))
+                    tail = stream.read().lower()
+            except OSError:
+                continue
+            if any(
+                marker in tail
+                for marker in (
+                    b"failed to initialize graphics",
+                    b"failed to create graphics device",
+                    b"cannot create gfxdevice",
+                    b"null graphics device is not supported",
+                )
+            ):
+                return True
+        return False
+
+    def _playback_arguments(self):
+        args = []
+        if self.headless:
+            # Unity also interprets --headless as a request for a null graphics device.
+            args.append("--headless" if self.no_graphics else "--hidden-window")
+        if self.headless or self.speed_scale != 1:
+            args.extend(["--speed-scale", str(self.speed_scale)])
+        if self.headless:
+            args.append("-batchmode")
+            if self.no_graphics:
+                return [*args, "-nographics"]
+        return [
+            *args,
+            "-screen-width",
+            "1600",
+            "-screen-height",
+            "900",
+            "-screen-fullscreen",
+            "0",
+        ]
+
     def _spawn(self, executable, snapshot, checkpoint):
         self.pipe_token = secrets.token_hex(32) if self.authenticate_host else None
         checkpoint()
@@ -277,12 +332,7 @@ class PlayerProcess:
                     ),
                     "--records",
                     str(self.records_directory),
-                    "-screen-width",
-                    "1600",
-                    "-screen-height",
-                    "900",
-                    "-screen-fullscreen",
-                    "0",
+                    *self._playback_arguments(),
                     *(
                         ["--enable-battle-commands"]
                         if self.enable_battle_commands

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -79,6 +80,9 @@ T ReadBox(il2cpp::Runtime& runtime, Object* value) {
 
 struct BattleStartup::Impl {
     HANDLE log = nullptr;
+    bool headless = false;
+    bool hide_camera = false;
+    float speed_scale = 1.0f;
     il2cpp::Runtime* runtime = nullptr;
     BattleStartupState state = BattleStartupState::Idle;
     BattleConfiguration configuration;
@@ -1720,6 +1724,29 @@ end)
 
     bool mode_table_loaded = false;
 
+    void ConfigurePlayback() {
+        if (headless) {
+            // The managed listener setters are stripped from the game assembly.
+            std::bit_cast<void (*)(float)>(runtime->ResolveICall("UnityEngine.AudioListener::set_volume"))(0.0f);
+            std::bit_cast<void (*)(bool)>(runtime->ResolveICall("UnityEngine.AudioListener::set_pause"))(true);
+        }
+        if (headless || speed_scale > 1) {
+            std::bit_cast<void (*)(int)>(runtime->ResolveICall("UnityEngine.QualitySettings::set_vSyncCount"))(0);
+        }
+        if (speed_scale > 1) {
+            std::bit_cast<void (*)(float)>(runtime->ResolveICall("UnityEngine.Time::set_maximumDeltaTime"))(1.0f);
+        }
+    }
+
+    void SetPlaybackSpeed(bool playing) {
+        if (speed_scale == 1) return;
+        auto* time = Type("UnityEngine", "Time", "UnityEngine.CoreModule");
+        float scale = playing && !ReadBox<bool>(*runtime, Call(controller, "get_isPaused")) ? speed_scale : 1.0f;
+        if (ReadBox<float>(*runtime, Static(time, "get_timeScale")) != scale) {
+            Static(time, "set_timeScale", {&scale});
+        }
+    }
+
     void SetIdleFrameRate(bool idle) {
         try {
             int rate = idle ? 10 : -1;
@@ -1889,12 +1916,13 @@ end)
         if (restart && configuration.axis) return false;
         if (!environment_ready || controller == nullptr) return false;
         if (state == BattleStartupState::Finished) {
-            if (!presentation_complete) return false;
+            if (!presentation_complete && !headless) return false;
             if (record_decision == "pending" || record_decision == "playing") return false;
         } else if (restart || (state != BattleStartupState::Ready &&
                                state != BattleStartupState::Running)) {
             return false;
         }
+        SetPlaybackSpeed(false);
         ArchiveSession(state == BattleStartupState::Finished);
         restart_after_cleanup = restart;
         cleanup_requested_at = update_number;
@@ -2090,6 +2118,7 @@ end)
             step = "initialize_text_input_and_lua";
             InitializePresentationAndLua();
             InitializeAudio();
+            ConfigurePlayback();
             EnsurePersistentPresentationServices();
             if (prepared_resources.scene_pairs_output) {
                 ExportScenePairs(*prepared_resources.scene_pairs_output);
@@ -2148,9 +2177,19 @@ end)
         } else if (battle_state == 2) {  // 本版本 State.PLAYING。
             ConfirmRandomTargets();
             ConfirmOpening();
+            if (hide_camera && state != BattleStartupState::Running) {
+                auto* cameras = Static(Type("Torappu.Battle", "CameraController"), "get_instance");
+                auto* camera = cameras ? Call(cameras, "get_camera") : nullptr;
+                if (IsAlive(camera)) {
+                    bool enabled = false;
+                    Call(camera, "set_enabled", {&enabled});
+                }
+            }
             state = BattleStartupState::Running;
             step = "original_battle_playing";
+            SetPlaybackSpeed(true);
         } else if (battle_state == 3) {  // 本版本 State.FINISHED。
+            SetPlaybackSpeed(false);
             state = BattleStartupState::Finished;
             step = presentation_complete ? "original_battle_presentation_complete"
                                          : "original_battle_finished_local";
@@ -2165,7 +2204,12 @@ end)
     }
 };
 
-BattleStartup::BattleStartup(void* log) : impl_(std::make_unique<Impl>()) { impl_->log = log; }
+BattleStartup::BattleStartup(void* log, const PlayerOptions& options) : impl_(std::make_unique<Impl>()) {
+    impl_->log = log;
+    impl_->headless = options.headless;
+    impl_->hide_camera = options.headless && !options.no_graphics;
+    impl_->speed_scale = options.speed_scale;
+}
 
 // Shutdown 在 domain 关闭前配对释放根；析构不触碰可能已经关闭的 IL2CPP。
 BattleStartup::~BattleStartup() = default;
@@ -2301,6 +2345,11 @@ void BattleStartup::Tick() {
         case BattleStartupState::Ready:
         case BattleStartupState::Running:
         case BattleStartupState::Finished:
+            // Publish Finished to observers for one update before starting cleanup.
+            if (impl_->headless && impl_->state == BattleStartupState::Finished) {
+                if (FailureConfirmationReady()) ConfirmFailure();
+                if (End()) break;
+            }
             impl_->PollBattle();
             break;
         case BattleStartupState::Cleaning:

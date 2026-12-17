@@ -88,6 +88,8 @@ arkrogue run (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --op
 | `--strict` | 否 | 开关 | `false` | 有生效警告时拒绝开战并返回 `1` |
 | `--dry-run` | 否 | 开关 | `false` | 只校验输入并打印完整报告 |
 | `--json` | 否 | 开关 | `false` | 空跑或校验拒绝时，以 JSON 输出完整报告 |
+| `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
+| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 32，允许单独用于有窗模式 |
 | `--review-result` | 否 | 开关 | `false` | 战败或结算时保留原版结算界面，等待在窗口中手动确认 |
 
 规格预检会编译本场输入。冻结文件预检核对格式、大小和材料身份，并列出文件中的设置。资源准备和 Player 的运行检查在正式开战时执行。
@@ -101,7 +103,7 @@ arkrogue run --stage ro6_n_1_2 --op 维什戴尔:3
 ### 5. `serve` — 启动常驻 Player 等待多场提交
 
 ```powershell
-arkrogue serve [--detach] [--topic <主题编号>] [--spec <spec.json> | --frozen <battle-input.json>] [--review-result]
+arkrogue serve [--detach] [--topic <主题编号>] [--spec <spec.json> | --frozen <battle-input.json>] [--headless | --review-result] [--speed-scale <倍率>]
 ```
 
 | 参数 | 必填 | 类型 | 默认值 | 说明 |
@@ -109,7 +111,13 @@ arkrogue serve [--detach] [--topic <主题编号>] [--spec <spec.json> | --froze
 | `--spec <路径>` | 否 | 路径 | 不立即开战 | 启动后立即以该规格文件开始第一场（与 `--frozen` 互斥） |
 | `--frozen <路径>` | 否 | 路径 | 不立即开战 | 启动后立即以该冻结输入开始第一场（与 `--spec` 互斥） |
 | `--detach` | 否 | 开关 | `false` | 后台启动，打印 `listening` 后返回。日志路径见事件的 `log` 字段 |
+| `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
+| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 32，允许单独用于有窗模式 |
 | `--review-result` | 否 | 开关 | `false` | 保留结算画面等待窗口确认 |
+
+例如，运行 `arkrogue serve --topic rogue_6 --detach --headless --speed-scale 16` 后，用 `arkrogue session status --json` 查看 `headless` 和 `speed_scale`。这两个值表示启动配置，后续各场沿用。场景加载、暂停和清理期间不加速，实际耗时取决于机器性能与关卡。
+
+无头模式优先使用 Unity 无图形设备模式。如果公共环境初始化失败且日志明确报告图形设备不兼容，宿主会改用隐藏窗口重试一次。战斗结束后按原版胜负归档，可以在结算动画结束前清理，此时记录中的 `presentation_complete` 为 `false`。无头模式不会覆盖已有的代理作战记录。
 
 常驻 Player 在启动时绑定主题。同一主题可以连续换关。已构建多个主题时，启动空闲会话用 `--topic` 选定主题。
 

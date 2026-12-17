@@ -58,6 +58,19 @@ void WriteStage(HANDLE log, const char* stage, DWORD error = ERROR_SUCCESS) {
     FlushFileBuffers(log);
 }
 
+// Only the independent Player's Unity thread is affected.
+LRESULT CALLBACK PreventActivation(int code, WPARAM window, LPARAM data) {
+    if (code == HCBT_ACTIVATE || code == HCBT_SETFOCUS) return 1;
+    if (code == HCBT_CREATEWND) {
+        auto* create = reinterpret_cast<CBT_CREATEWNDW*>(data)->lpcs;
+        if (!(create->style & WS_CHILD)) {
+            create->dwExStyle |= WS_EX_NOACTIVATE;
+            create->style &= ~WS_VISIBLE;
+        }
+    }
+    return CallNextHookEx(nullptr, code, window, data);
+}
+
 struct Library {
     HMODULE handle;
 
@@ -72,7 +85,7 @@ int StartEngine(HINSTANCE instance, PWSTR arguments, HANDLE log,
                 const std::filesystem::path& launch_directory) {
     const auto configuration = ark::ConfigurationPathFromCommandLine(launch_directory);
     const auto records = ark::RecordsPathFromCommandLine(launch_directory);
-    const auto dev_options = ark::DevChannelOptionsFromCommandLine();
+    const auto player_options = ark::PlayerOptionsFromCommandLine();
     WriteStage(log, "runtime_verification");
     const auto verification_started = GetTickCount64();
     ark::VerifyRuntimeFiles(std::filesystem::current_path());
@@ -99,7 +112,7 @@ int StartEngine(HINSTANCE instance, PWSTR arguments, HANDLE log,
 
     ark::PlayerSession session(game.handle, engine.handle, log,
                                std::filesystem::current_path() / L"ArkRoguePlayer_Data",
-                               configuration, records, dev_options);
+                               configuration, records, player_options);
     session.Install();
 
     // Windows x64 UnityMain 的四参数契约已由同版本启动调用核对。
@@ -114,7 +127,13 @@ int StartEngine(HINSTANCE instance, PWSTR arguments, HANDLE log,
     const auto entry = std::bit_cast<UnityMain>(address);
     WriteStage(log, "engine_entering");
     // 初始化只在内部空场景完成，由主线程在战斗就绪后显示窗口。
+    HHOOK activation_hook = nullptr;
+    if (player_options.headless) {
+        activation_hook = SetWindowsHookExW(WH_CBT, PreventActivation, nullptr, GetCurrentThreadId());
+        if (!activation_hook) throw std::runtime_error("Cannot prevent headless Player activation");
+    }
     const int result = entry(instance, nullptr, arguments, SW_HIDE);
+    if (activation_hook) UnhookWindowsHookEx(activation_hook);
     WriteStage(log, "engine_returned", static_cast<DWORD>(result));
     return result;
 }

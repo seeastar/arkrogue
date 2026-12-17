@@ -131,9 +131,9 @@ struct PlayerSession::Impl {
     std::filesystem::path data_directory;
     std::filesystem::path configuration_path;
     std::filesystem::path records_directory;
-    DevChannelOptions dev_options;
+    PlayerOptions player_options;
     il2cpp::Runtime runtime;
-    BattleStartup battle{log};
+    BattleStartup battle{log, player_options};
     SessionControl control;
     PlayerObservation observation;
     BattleDiagnostics diagnostics;
@@ -210,10 +210,10 @@ struct PlayerSession::Impl {
 
     Impl(HMODULE module, HMODULE engine_module, HANDLE output, const std::filesystem::path& data,
          const std::filesystem::path& configuration, const std::filesystem::path& records,
-         const DevChannelOptions& options)
+         const PlayerOptions& options)
         : game(module), engine(engine_module), log(output), data_directory(data),
-          configuration_path(configuration), records_directory(records), dev_options(options) {
-        dev_channel.Configure(dev_options.enable_commands, dev_options.enable_diagnostics);
+          configuration_path(configuration), records_directory(records), player_options(options) {
+        dev_channel.Configure(player_options.enable_commands, player_options.enable_diagnostics);
     }
 
 
@@ -242,6 +242,7 @@ struct PlayerSession::Impl {
             RequestQuit(2);
             return;
         }
+        if (player_options.headless) return;
         if (window_shown && battle.State() == BattleStartupState::EnvironmentReady) {
             ShowWindow(battle_window, SW_HIDE);
             window_shown = false;
@@ -418,7 +419,7 @@ struct PlayerSession::Impl {
     void Begin(Object* bootstrap) {
         RequireRuntimeReady();
         started = true;
-        if (dev_options.enable_diagnostics) {
+        if (player_options.enable_diagnostics) {
             diagnostics.ActivateOnUnityThread(runtime);
             PlayerLog(log, "stage=diagnostics_activated");
         }
@@ -862,7 +863,7 @@ struct PlayerSession::Impl {
             self->battle.Tick();
             self->TickWindowClose();
             self->LogProgress();
-            if (self->dev_options.enable_diagnostics) {
+            if (self->player_options.enable_diagnostics) {
                 const auto cur_session = self->battle.SessionNumber();
                 if (cur_session != self->last_diag_session) {
                     self->diagnostics.OnSessionChanged(cur_session);
@@ -1192,7 +1193,7 @@ struct PlayerSession::Impl {
         QueueHook(HookId::WaitActionQueue, &OnQueueWait, original_queue_wait,
                          "AsyncUtil.WaitWhileForFixedSeconds.MoveNext");
         QueueHook(HookId::MoveToCheckpoint, &OnCheckpointMove, original_checkpoint_move, "BasicCursor._MoveNext");
-        if (dev_options.enable_diagnostics) {
+        if (player_options.enable_diagnostics) {
             diagnostics.InstallHooks(runtime);
         }
     }
@@ -1263,8 +1264,8 @@ PlayerSession::PlayerSession(HMODULE game, HMODULE engine, HANDLE log,
                              const std::filesystem::path& data_directory,
                              const std::filesystem::path& configuration_path,
                              const std::filesystem::path& records_directory,
-                             const DevChannelOptions& dev_options)
-    : impl_(std::make_unique<Impl>(game, engine, log, data_directory, configuration_path, records_directory, dev_options)) {}
+                             const PlayerOptions& player_options)
+    : impl_(std::make_unique<Impl>(game, engine, log, data_directory, configuration_path, records_directory, player_options)) {}
 PlayerSession::~PlayerSession() = default;
 void PlayerSession::Install() { impl_->Install(); }
 

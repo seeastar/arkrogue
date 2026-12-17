@@ -35,7 +35,19 @@ def _source(parser, *, named=False):
     )
 
 
+def _speed_scale(value):
+    scale = float(value)
+    if not 1 <= scale <= 32:
+        raise argparse.ArgumentTypeError("倍率须在 1 到 32 之间")
+    return scale
+
+
 def _battle_flags(parser):
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--headless", action="store_true", help="后台静音运行并自动结算")
+    parser.add_argument(
+        "--speed-scale", type=_speed_scale, default=1.0, help="战斗时间倍率（1 到 32）"
+    )
     parser.add_argument(
         "--enable-control", action="store_true", help="启用 BattleDevChannel 实时控制"
     )
@@ -44,7 +56,7 @@ def _battle_flags(parser):
         action="store_true",
         help="启用原版日志、BGM 与资源诊断采集",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--review-result", action="store_true", help="保留原版结算界面，等待窗口内确认"
     )
 
@@ -251,6 +263,8 @@ def _rejected(result, strict):
 
 def _host_flags(args):
     return {
+        "headless": args.headless,
+        "speed_scale": args.speed_scale,
         "control": args.enable_control,
         "diagnostics": args.enable_diagnostics,
         "review": args.review_result,

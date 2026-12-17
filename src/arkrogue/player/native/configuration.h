@@ -201,7 +201,10 @@ struct PreparedResources {
     std::map<std::string, std::string> file_hashes;
 };
 
-struct DevChannelOptions {
+struct PlayerOptions {
+    bool headless = false;
+    bool no_graphics = false;
+    float speed_scale = 1.0f;
     bool enable_commands = false;
     bool enable_diagnostics = false;
 };
@@ -211,7 +214,7 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime,
                                             const std::filesystem::path& path);
 std::filesystem::path ConfigurationPathFromCommandLine(const std::filesystem::path& launch_directory);
 std::filesystem::path RecordsPathFromCommandLine(const std::filesystem::path& launch_directory);
-DevChannelOptions DevChannelOptionsFromCommandLine();
+PlayerOptions PlayerOptionsFromCommandLine();
 PreparedResources ReadPreparedResources(il2cpp::Runtime& runtime, const std::filesystem::path& path,
                                        const std::filesystem::path& data_directory, void* log = nullptr);
 BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime,

@@ -704,15 +704,29 @@ std::filesystem::path RecordsPathFromCommandLine(const std::filesystem::path& la
     return result;
 }
 
-DevChannelOptions DevChannelOptionsFromCommandLine() {
+PlayerOptions PlayerOptionsFromCommandLine() {
     int count = 0;
     auto** args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (args == nullptr) throw std::runtime_error("Cannot parse Player command line");
-    DevChannelOptions options;
+    PlayerOptions options;
+    bool has_speed = false;
     try {
         for (int index = 1; index < count; ++index) {
             const std::wstring_view arg(args[index]);
-            if (arg == L"--enable-battle-commands") {
+            if (arg == L"-nographics") {
+                options.no_graphics = true;
+            } else if (arg == L"--headless" || arg == L"--hidden-window") {
+                options.headless = true;
+            } else if (arg == L"--speed-scale") {
+                if (has_speed || ++index == count) throw std::runtime_error("Expected one --speed-scale value");
+                has_speed = true;
+                const std::wstring value(args[index]);
+                std::size_t end = 0;
+                options.speed_scale = std::stof(value, &end);
+                if (end != value.size() || !(options.speed_scale >= 1 && options.speed_scale <= 32)) {
+                    throw std::runtime_error("Expected --speed-scale between 1 and 32");
+                }
+            } else if (arg == L"--enable-battle-commands") {
                 if (options.enable_commands) {
                     throw std::runtime_error("Expected at most one --enable-battle-commands");
                 }

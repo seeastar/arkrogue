@@ -14,6 +14,7 @@ struct Method;
 
 namespace ark {
 struct BattleConfiguration;
+struct PlayerOptions;
 
 
 
@@ -21,7 +22,7 @@ struct BattleConfiguration;
 // data_directory 是已准备的 ArkRoguePlayer_Data，所有资源读取均留在原版加载器内。
 class BattleStartup final {
 public:
-    explicit BattleStartup(void* log = nullptr);
+    BattleStartup(void* log, const PlayerOptions& options);
     ~BattleStartup();
     BattleStartup(const BattleStartup&) = delete;
     BattleStartup& operator=(const BattleStartup&) = delete;

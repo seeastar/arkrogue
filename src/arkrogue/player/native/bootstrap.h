@@ -11,7 +11,7 @@
 
 namespace ark {
 
-struct DevChannelOptions;
+struct PlayerOptions;
 
 void PlayerLog(HANDLE log, std::string_view message);
 void SetStartupClock(ULONGLONG started_ms);
@@ -25,7 +25,7 @@ public:
                   const std::filesystem::path& data_directory,
                   const std::filesystem::path& configuration_path,
                   const std::filesystem::path& records_directory,
-                  const DevChannelOptions& dev_options);
+                  const PlayerOptions& player_options);
     ~PlayerSession();
     PlayerSession(const PlayerSession&) = delete;
     PlayerSession& operator=(const PlayerSession&) = delete;
