@@ -151,6 +151,13 @@ struct TemporaryOperatorInput {
     std::int32_t player_instance_id;
 };
 
+struct LuaScriptContext {
+    std::string path;
+    std::string sha256;
+    std::string source;
+    std::uint32_t max_instructions_per_tick = 200000;
+};
+
 struct BattleConfiguration {
     std::string topic_id;
     std::string material_version;
@@ -183,6 +190,7 @@ struct BattleConfiguration {
     std::optional<std::vector<PackedRuneInput>> rune_packages;
     std::optional<OperationRecordContext> operation_record;
     unsigned scout_interval = 0;
+    std::optional<LuaScriptContext> lua_script;
     std::optional<AxisSessionContext> axis;
 };
 

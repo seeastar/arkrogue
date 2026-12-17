@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -24,6 +25,7 @@ COMPATIBILITY = ROOT / "src/arkrogue/materials/compatibility.json"
 
 PROFILE = ROOT / "src/arkrogue/release/profile.json"
 DEFAULT_MINHOOK = ROOT / ".local/installation/minhook/minhook-1.3.4"
+DEFAULT_LUA = ROOT / ".local/installation/lua/lua-5.4.7"
 ROOT_FILES = {
     ".gitattributes",
     ".gitignore",
@@ -76,6 +78,13 @@ MINHOOK_REQUIRED_FILES = (
     "src/hook.c",
     "src/trampoline.c",
     "src/hde/hde64.c",
+)
+LUA_REQUIRED_FILES = (
+    "src/lua.h",
+    "src/lauxlib.h",
+    "src/lualib.h",
+    "src/lapi.c",
+    "src/lvm.c",
 )
 
 
@@ -202,7 +211,45 @@ def _stage_minhook_source(package, minhook_source, profile):
     }
 
 
-def _check_package_files(package, minhook):
+def _stage_lua_source(package, lua_source, profile):
+    spec = profile["lua"]
+    name = f"lua-{spec['version']}"
+    relative = f"dependencies/sources/{name}"
+    target = package / relative
+    if lua_source.is_file() and lua_source.name.lower().endswith(".tar.gz"):
+        with tarfile.open(
+            verified(lua_source, spec["source_archive_sha256"]), "r:gz"
+        ) as archive:
+            archive.extractall(target.parent, filter="data")
+    elif lua_source.is_dir():
+        if lua_source.is_symlink() or lua_source.is_junction():
+            raise ValueError(f"请指定实际的 Lua 源码目录：{lua_source}")
+        shutil.copytree(lua_source, target, ignore=_ignore_minhook_build_files)
+    else:
+        raise ValueError(f"找不到 Lua 源码目录或归档：{lua_source}")
+
+    for filename in LUA_REQUIRED_FILES:
+        if not (target / filename).is_file():
+            raise ValueError(f"Lua 源码缺少必需文件：{filename}")
+    tree = {
+        path.relative_to(target).as_posix(): digest(path)
+        for path in target.rglob("*")
+        if path.is_file()
+    }
+    tree_manifest = json.dumps(tree, sort_keys=True, separators=(",", ":")).encode(
+        "ascii"
+    )
+    if hashlib.sha256(tree_manifest).hexdigest() != spec["source_tree_sha256"]:
+        raise ValueError("Lua 源码目录与锁定的上游源码不一致，请使用官方归档")
+    return {
+        "version": spec["version"],
+        "path": relative,
+        "archive_url": spec["source_archive_url"],
+        "archive_sha256": spec["source_archive_sha256"],
+    }
+
+
+def _check_package_files(package, minhook, lua):
     files = sorted(path for path in package.rglob("*") if path.is_file())
     prohibit = [
         path.relative_to(package).as_posix()
@@ -228,11 +275,22 @@ def _check_package_files(package, minhook):
     for name in ("LICENSE.txt", "include/MinHook.h"):
         if not (package / minhook["path"] / name).is_file():
             raise ValueError(f"便携包缺少 MinHook 对应源码文件：{name}")
+    for name in ("src/lua.h", "src/lapi.c"):
+        if not (package / lua["path"] / name).is_file():
+            raise ValueError(f"便携包缺少 Lua 对应源码文件：{name}")
     return files
 
 
 def build(
-    version, output, cache, player, codec, *, minhook=DEFAULT_MINHOOK, smoke=True
+    version,
+    output,
+    cache,
+    player,
+    codec,
+    *,
+    minhook=DEFAULT_MINHOOK,
+    lua=DEFAULT_LUA,
+    smoke=True,
 ):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
         raise ValueError("发行版本必须是语义版本")
@@ -254,6 +312,7 @@ def build(
         ):
             _copy(package, path, name)
         minhook_sources = _stage_minhook_source(package, minhook, profile)
+        lua_sources = _stage_lua_source(package, lua, profile)
         compatibility = json.loads(COMPATIBILITY.read_bytes())
         if (
             compatibility["pe_core_files"]["GameAssembly.dll"]
@@ -268,7 +327,7 @@ def build(
             "product": "arkrogue",
             "version": version,
             "target": "windows-x86_64",
-            "corresponding_sources": {"minhook": minhook_sources},
+            "corresponding_sources": {"minhook": minhook_sources, "lua": lua_sources},
             "supported_adaptations": [
                 {
                     "client_profile_id": compatibility["profile_id"],
@@ -289,7 +348,7 @@ def build(
             json.dumps(release) + "\n", encoding="utf-8"
         )
         _install_python(package, cache, profile)
-        files = _check_package_files(package, minhook_sources)
+        files = _check_package_files(package, minhook_sources, lua_sources)
         if smoke:
             subprocess.run(
                 [
@@ -352,6 +411,12 @@ def main():
         default=DEFAULT_MINHOOK,
         help="MinHook 1.3.4 source directory or pinned upstream ZIP",
     )
+    parser.add_argument(
+        "--lua",
+        type=Path,
+        default=DEFAULT_LUA,
+        help="Lua 5.4.7 source directory or pinned upstream tar.gz",
+    )
     args = parser.parse_args()
     print(
         build(
@@ -361,6 +426,7 @@ def main():
             args.player,
             args.codec,
             minhook=args.minhook,
+            lua=args.lua,
             smoke=not args.skip_smoke,
         )
     )

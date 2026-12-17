@@ -629,6 +629,8 @@ class ArkRogue:
             )
             host.forget_preparations([record])
             host.connect(record, self.progress, input_key=input_key)
+        if request.get("lua_script") is not None:
+            return host.start(record, lua_script=request["lua_script"])
         if request.get("scout_interval") is not None:
             return host.start(record, scout_interval=request["scout_interval"])
         if axis is None:
@@ -737,6 +739,45 @@ class ArkRogue:
                 lambda: self.session(pid=pid), pid, accepted["session"]
             )
         return read_report(finished, snapshot, sample_interval)
+
+    def run_lua(
+        self,
+        script_path,
+        *,
+        spec=None,
+        frozen=None,
+        pid=None,
+        headless=True,
+        speed_scale=16.0,
+        max_instructions=200000,
+    ):
+        from arkrogue.player.lua_runner import load_lua_script, read_lua_report
+        from arkrogue.player.scout import wait_for_record
+
+        script = load_lua_script(script_path)
+        script_payload = {
+            **script,
+            "max_instructions_per_tick": int(max_instructions),
+        }
+        snapshot = self._frozen(_battle_request(spec, frozen))
+        request = dict(kind="frozen", value=snapshot, lua_script=script_payload)
+        if pid is None:
+            events = []
+            self._run(
+                request,
+                resident=False,
+                headless=headless,
+                speed_scale=speed_scale,
+                publish=events.append,
+                battle_timeout=600,
+            )
+            finished = events[-1]
+        else:
+            accepted = self.session("start", pid=pid, **request)
+            finished = wait_for_record(
+                lambda: self.session(pid=pid), pid, accepted["session"]
+            )
+        return read_lua_report(finished, snapshot, script)
 
     def replay_axis(self, frozen, context, *, publish, timeout):
         self._run(

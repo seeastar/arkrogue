@@ -73,6 +73,7 @@ def _validation_flags(parser, *, battle=False):
 def _parser():
     from .session_cmd import add_session_commands
     from .axis_cmd import add_axis_commands
+    from .lua_cmd import add_lua_commands
 
     parser = argparse.ArgumentParser(
         prog="arkrogue",
@@ -166,6 +167,7 @@ def _parser():
         command.add_argument("--out", type=Path, help="将完整 JSON 写入文件")
     add_session_commands(commands)
     add_axis_commands(commands)
+    add_lua_commands(commands)
     ui = commands.add_parser("ui", help="启动本地浏览器可视化配置与开战界面")
     ui.add_argument(
         "--host",
@@ -466,6 +468,10 @@ def main(argv=None):
                 )
             else:
                 _publish(service.start(frozen=result["battle_input"], pid=args.pid))
+        elif args.command == "lua":
+            from .lua_cmd import lua_command
+
+            return lua_command(args, service, _publish)
         else:
             from .session_cmd import session_command
 

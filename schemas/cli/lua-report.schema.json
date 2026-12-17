@@ -1,0 +1,332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-lua-report-v1"
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "session": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "script_path": {
+      "type": "string"
+    },
+    "script_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "outcome": {
+      "enum": [
+        "win",
+        "lose",
+        "user_ended",
+        "script_error"
+      ]
+    },
+    "duration_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "script_error": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "failure_diagnosis": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "leaked_enemies": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "died_units": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "pending_coroutines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "wait_kind": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "wait_kind",
+              "line"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "action_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "frame",
+              "kind",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "leaked_enemies",
+        "died_units",
+        "pending_coroutines",
+        "action_errors"
+      ],
+      "additionalProperties": false
+    },
+    "executed_axis": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "phase": {
+            "enum": [
+              "queue",
+              "paused_ui"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "deploy",
+              "skill",
+              "withdraw",
+              "interact_device"
+            ]
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "instance_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "card_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "col": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extra": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "frame",
+          "seq",
+          "phase",
+          "kind",
+          "target_id",
+          "instance_uid",
+          "card_uid",
+          "row",
+          "col",
+          "direction",
+          "extra",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "human_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "time_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "action": {
+            "enum": [
+              "deploy",
+              "skill",
+              "withdraw",
+              "interact_device"
+            ]
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "col": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "time_seconds",
+          "action",
+          "target_id",
+          "row",
+          "col",
+          "direction",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "snapshots": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "unit_lifecycle": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "anomalies": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "pid",
+    "session",
+    "snapshot_sha256",
+    "script_path",
+    "script_sha256",
+    "outcome",
+    "duration_frames",
+    "script_error",
+    "failure_diagnosis",
+    "executed_axis",
+    "human_steps",
+    "events",
+    "snapshots"
+  ],
+  "additionalProperties": false
+}

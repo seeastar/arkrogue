@@ -18,9 +18,9 @@
 
 在 `units character 0` 或 `units enemy 0` 末尾加 ` detail` 可读取位置、当前攻击范围、属性、异常状态、元素值、增益效果、召唤物宿主与技能等详情。旧请求保留原有字段。Python 客户端默认请求详情，旧版 Player 拒绝该语法时会回退。手牌、装置和单位查询均用 `next_offset` 翻页。装置查询包含敌我场上装置与特殊地块，场上装置带 `collection` 区分阵营。召唤物的 `owner_uid` 在宿主在场时指向宿主的 `instance_uid`，并附带 `owner_card_uid`。
 
-`snapshot.frame.cost_rate` 根据原版费用计时周期估算，锁费时为零。`elemental_damage.ep_by_type` 是原版当前元素值，顺序为无类型、神经、侵蚀、灼燃、凋亡、愤怒。`distance_to_exit` 来自原版游标，等待节点可能使它远大于实际格数。`is_transitioning` 表示复活状态，`mode_index` 为当前模式。能再次触发的技能未必可以手动终止，无法区分时 `can_manual_stop` 为 `null`。
+`snapshot.frame.cost_rate` 根据原版费用计时周期估算，锁费时为零。`elemental_damage.ep_by_type` 是原版当前元素值，顺序为无类型、神经、侵蚀、灼燃、凋亡、愤怒。`distance_to_exit` 来自原版游标，等待节点可能使它远大于实际格数。`is_transitioning` 表示复活状态，`mode_index` 为当前模式。`can_manual_stop` 取自原版 `BasicSkill.IsSuspendable()`，同时提供弹药数（`skill_is_ammo`/`skill_ammo`/`skill_max_ammo`）、过载状态与进度（`skill_is_overload`/`skill_is_overloaded`/`skill_overload_ratio`/`skill_overload_remaining_progress`）、蓄力状态（`skill_has_chant`/`skill_in_chant`/`skill_chant_progress`）、已释放次数（`skill_trigger_count`）与切换态（`skill_toggled`）。
 
-[空过侦察启动请求](../../schemas/player/scout-start.schema.json)通过现有 `start` 提交准备记录路径和位置采样间隔，采集器只在该场生效。普通启动、作战轴与回放的请求格式不变。
+[空过侦察启动请求](../../schemas/player/scout-start.schema.json)通过现有 `start` 提交准备记录路径和位置采样间隔，采集器只在该场生效。[Lua 战术脚本启动请求](../../schemas/player/lua-session-start.schema.json)同样通过现有 `start` 提交准备记录路径与脚本路径/SHA-256，在 Native Lua 5.4 沙箱内按逻辑帧执行并在归档旁输出 `.lua.json` 战报。普通启动、作战轴与回放的请求格式不变。
 
 资源增量接入核对当前库存、材料与文件身份。终局记录保留本场输入的身份，作战记录保存原版操作日志及回放所需状态，狭路相逢的作战记录包含选敌确认帧。[资源请求](../../schemas/assets/request.schema.json) · [资源计划](../../schemas/assets/plan.schema.json) · [资源清单](../../schemas/player/prepared-resources.schema.json) · [资源增量](../../schemas/player/resource-delta.schema.json) · [会话启动](../../schemas/player/session-start.schema.json) · [会话结果](../../schemas/player/session-result.schema.json) · [作战记录](../../schemas/player/operation-record.schema.json)
 

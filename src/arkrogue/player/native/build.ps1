@@ -1,4 +1,4 @@
-param([switch]$VerifyOperations, [switch]$VerifyShutdown, [switch]$VerifySwitching, [switch]$VerifyFirstDeployCost, [switch]$VerifyAxisTiming, [string]$Python = 'python', [string]$MinHookDir, [string]$OutputDir)
+param([switch]$VerifyOperations, [switch]$VerifyShutdown, [switch]$VerifySwitching, [switch]$VerifyFirstDeployCost, [switch]$VerifyAxisTiming, [string]$Python = 'python', [string]$MinHookDir, [string]$LuaDir, [string]$OutputDir)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -16,9 +16,11 @@ $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 if ($LASTEXITCODE -ne 0) { throw 'Player contract check failed' }
 if (-not $OutputDir) { $OutputDir = Join-Path $project '.local/installation/player' }
 if (-not $MinHookDir) { $MinHookDir = Join-Path $project '.local/installation/minhook/minhook-1.3.4' }
+if (-not $LuaDir) { $LuaDir = Join-Path $project '.local/installation/lua/lua-5.4.7' }
 $outputDirectory = [IO.Path]::GetFullPath($OutputDir)
 $buildDirectory = Join-Path $outputDirectory 'build'
 $minHook = [IO.Path]::GetFullPath($MinHookDir)
+$luaRoot = [IO.Path]::GetFullPath($LuaDir)
 $reportPath = Join-Path $buildDirectory 'build.json'
 $outputPath = Join-Path $outputDirectory 'ArkRoguePlayer.exe'
 if ($VerifyFirstDeployCost) {
@@ -42,10 +44,16 @@ $report = [ordered]@{
     first_deploy_cost_verification = [bool]$VerifyFirstDeployCost
     axis_timing_verification = [bool]$VerifyAxisTiming
     toolchain = $null
-    dependencies = @([ordered]@{
-        name = 'MinHook'; version = '1.3.4'; source = 'https://github.com/TsudaKageyu/minhook/tree/v1.3.4'
-        directory = $minHook; license = 'src/arkrogue/player/native/licenses/minhook.txt'
-    })
+    dependencies = @(
+        [ordered]@{
+            name = 'MinHook'; version = '1.3.4'; source = 'https://github.com/TsudaKageyu/minhook/tree/v1.3.4'
+            directory = $minHook; license = 'src/arkrogue/player/native/licenses/minhook.txt'
+        },
+        [ordered]@{
+            name = 'Lua'; version = '5.4.7'; source = 'https://www.lua.org/ftp/lua-5.4.7.tar.gz'
+            directory = $luaRoot; license = 'src/arkrogue/player/native/licenses/lua.txt'
+        }
+    )
     sources = @()
     commands = @()
     output = $null
@@ -209,21 +217,30 @@ try {
         linker = $msvc.Linker; linker_sha256 = (Get-FileHash -LiteralPath $msvc.Linker -Algorithm SHA256).Hash.ToLowerInvariant()
         sdk_root = $sdk.Root; sdk_version = $sdk.Version
     }
-    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_state_view.cpp', 'battle_event_recorder.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
+    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_state_view.cpp', 'battle_action_executor.cpp', 'battle_event_recorder.cpp', 'battle_lua_runtime.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
     if ($VerifyOperations) {
         $projectSources += '..\..\..\..\tools\player\verify_operations.cpp'
     }
     $minHookSources = @('src\buffer.c', 'src\hook.c', 'src\trampoline.c', 'src\hde\hde64.c')
+    $luaSrcDir = Join-Path $luaRoot 'src'
+    $luaExcluded = @('lua.c', 'luac.c', 'onelua.c')
+    $luaSources = @(Get-ChildItem -LiteralPath $luaSrcDir -Filter '*.c' -File |
+        Where-Object { $luaExcluded -notcontains $_.Name } |
+        Sort-Object Name |
+        Select-Object -ExpandProperty Name)
+    if ($luaSources.Count -eq 0) { throw "Lua source files not found in $luaSrcDir" }
     $files = @($projectSources | ForEach-Object { Join-Path $PSScriptRoot $_ })
     $files += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.h' -File | Select-Object -ExpandProperty FullName)
     $files += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.inl' -File | Select-Object -ExpandProperty FullName)
     $files += @($minHookSources | ForEach-Object { Join-Path $minHook $_ })
+    $files += @($luaSources | ForEach-Object { Join-Path $luaSrcDir $_ })
     if ($VerifyOperations) { $files += (Join-Path $project 'tools\player\verify_operations.h') }
     $files += @(Get-ChildItem -LiteralPath (Join-Path $minHook 'src') -Filter '*.h' -File -Recurse | Select-Object -ExpandProperty FullName)
-    $checks = @('contract', 'axis_manual', 'axis_auto')
+    $files += @(Get-ChildItem -LiteralPath $luaSrcDir -Filter '*.h' -File | Select-Object -ExpandProperty FullName)
+    $checks = @('contract', 'axis_manual', 'axis_auto', 'lua_sandbox')
     $files += @($checks | ForEach-Object { Join-Path $project "tools/player/check_$_.cpp" })
     $files += (Join-Path $project 'tools/player/contract_examples.h')
-    $files += @(Join-Path $minHook 'include\MinHook.h'; Join-Path $minHook 'LICENSE.txt'; Join-Path $PSScriptRoot 'licenses\minhook.txt'; Join-Path $PSScriptRoot 'ArkRoguePlayer.manifest'; $PSCommandPath)
+    $files += @(Join-Path $minHook 'include\MinHook.h'; Join-Path $minHook 'LICENSE.txt'; Join-Path $PSScriptRoot 'licenses\minhook.txt'; Join-Path $PSScriptRoot 'licenses\lua.txt'; Join-Path $PSScriptRoot 'ArkRoguePlayer.manifest'; $PSCommandPath)
     $report.sources = @($files | Select-Object -Unique | ForEach-Object { Get-SourceRecord $_ })
     if ((Get-FileHash -LiteralPath (Join-Path $minHook 'LICENSE.txt') -Algorithm SHA256).Hash -ne
         (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'licenses\minhook.txt') -Algorithm SHA256).Hash) {
@@ -235,6 +252,7 @@ try {
         '/I' + (Join-Path $sdk.Root "Include\$($sdk.Version)\um")
         '/I' + (Join-Path $sdk.Root "Include\$($sdk.Version)\shared")
         '/I' + (Join-Path $minHook 'include')
+        '/I' + $luaSrcDir
     )
     $objects = @()
     $report.status = 'compiling'
@@ -257,16 +275,27 @@ try {
         $null = Invoke-BuildCommand ('compile_minhook_' + $source) $msvc.Compiler $arguments
         $objects += $object
     }
+    foreach ($source in $luaSources) {
+        $object = Join-Path $buildDirectory ('lua_' + [IO.Path]::GetFileNameWithoutExtension($source) + '.obj')
+        $arguments = @('/nologo', '/utf-8', '/TC', '/W3', '/WX-', '/O2', '/MD', '/D_CRT_SECURE_NO_WARNINGS', '/c') + $includes +
+            @(('/Fo' + $object), (Join-Path $luaSrcDir $source))
+        $null = Invoke-BuildCommand ('compile_lua_' + $source) $msvc.Compiler $arguments
+        $objects += $object
+    }
     foreach ($check in $checks) {
         $checkObject = Join-Path $buildDirectory "${check}_check.obj"
         $checkExe = Join-Path $buildDirectory "${check}_check.exe"
         $checkArguments = @('/nologo', '/utf-8', '/std:c++20', '/W4', '/WX', '/EHsc', '/MD', '/c') + $includes + @(
             ('/Fo' + $checkObject), (Join-Path $project "tools/player/check_${check}.cpp"))
         $null = Invoke-BuildCommand "compile_${check}_check" $msvc.Compiler $checkArguments
+        $checkObjects = @($checkObject)
+        if ($check -eq 'lua_sandbox') {
+            $checkObjects += @($luaSources | ForEach-Object { Join-Path $buildDirectory ('lua_' + [IO.Path]::GetFileNameWithoutExtension($_) + '.obj') })
+        }
         $checkArguments = @('/NOLOGO', '/SUBSYSTEM:CONSOLE', ('/OUT:' + $checkExe),
             ('/LIBPATH:' + (Join-Path $msvc.Root 'lib/x64')),
             ('/LIBPATH:' + (Join-Path $sdk.Root "Lib/$($sdk.Version)/ucrt/x64")),
-            ('/LIBPATH:' + (Join-Path $sdk.Root "Lib/$($sdk.Version)/um/x64")), $checkObject, 'kernel32.lib')
+            ('/LIBPATH:' + (Join-Path $sdk.Root "Lib/$($sdk.Version)/um/x64"))) + $checkObjects + @('kernel32.lib')
         $null = Invoke-BuildCommand "link_${check}_check" $msvc.Linker $checkArguments
         $null = Invoke-BuildCommand "run_${check}_check" $checkExe @()
     }

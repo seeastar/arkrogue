@@ -358,6 +358,72 @@
               "null"
             ]
           },
+          "skill_remaining_progress": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "skill_trigger_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "skill_is_used_up": {
+            "type": "boolean"
+          },
+          "skill_is_ammo": {
+            "type": "boolean"
+          },
+          "skill_ammo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "skill_max_ammo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "skill_is_overload": {
+            "type": "boolean"
+          },
+          "skill_is_overloaded": {
+            "type": "boolean"
+          },
+          "skill_overload_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "skill_overload_remaining_progress": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "skill_has_chant": {
+            "type": "boolean"
+          },
+          "skill_in_chant": {
+            "type": "boolean"
+          },
+          "skill_chant_progress": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "skill_toggled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "enum": [
               "operator",

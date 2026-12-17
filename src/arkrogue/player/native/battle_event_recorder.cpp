@@ -31,6 +31,12 @@ std::string Identity(Runtime& runtime, Object* unit) {
 void BattleEventRecorder::Reset(unsigned interval) {
     *this = BattleEventRecorder{};
     interval_ = interval;
+    active_ = interval > 0;
+}
+
+void BattleEventRecorder::ResetForLua() {
+    *this = BattleEventRecorder{};
+    active_ = true;
 }
 
 void BattleEventRecorder::Event(unsigned frame, std::string_view kind, const std::string& fields) {
@@ -43,7 +49,7 @@ void BattleEventRecorder::Snapshot(unsigned frame, std::string_view tag, const s
 }
 
 void BattleEventRecorder::Tile(Runtime& runtime, Object* tile) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         Event(BattleInspection::FrameNumber(runtime), "device_triggered",
               Identity(BattleInspection::UnitIdentity(runtime, tile), runtime.ReadString(runtime.Call(tile, "get_tileKey"))));
@@ -53,7 +59,7 @@ void BattleEventRecorder::Tile(Runtime& runtime, Object* tile) noexcept {
 }
 
 void BattleEventRecorder::Wave(Runtime& runtime, int wave) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         Event(BattleInspection::FrameNumber(runtime), "wave_started", ",\"wave\":" + std::to_string(wave));
     } catch (const std::exception& error) {
@@ -63,7 +69,7 @@ void BattleEventRecorder::Wave(Runtime& runtime, int wave) noexcept {
 
 void BattleEventRecorder::Enemy(Runtime& runtime, Object* controller, const BattleInspection& inspection,
                                 Object* enemy, bool exiting) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         const auto frame = BattleInspection::FrameNumber(runtime);
         auto fields = Identity(runtime, enemy);
@@ -71,7 +77,9 @@ void BattleEventRecorder::Enemy(Runtime& runtime, Object* controller, const Batt
             if (!exited_.insert(BattleInspection::UnitIdentity(runtime, enemy)).second) return;
             auto* hp = runtime.Call(runtime.Call(enemy, "get_hp"), "AsFloat");
             if (!hp) throw std::runtime_error("Missing exit HP");
-            fields += ",\"source\":\"exit_hook\",\"hp\":" + Number(*static_cast<const float*>(runtime.Unbox(hp)));
+            const auto hp_val = Number(*static_cast<const float*>(runtime.Unbox(hp)));
+            fields += ",\"source\":\"exit_hook\",\"hp\":" + hp_val;
+            Append(leaked_, "{\"frame\":" + std::to_string(frame) + fields + "}");
             Snapshot(frame, "before_exit", BattleStateView(runtime, controller, inspection).SnapshotJson());
         }
         Event(frame, exiting ? "enemy_leaked" : "enemy_spawned", fields);
@@ -82,7 +90,7 @@ void BattleEventRecorder::Enemy(Runtime& runtime, Object* controller, const Batt
 
 void BattleEventRecorder::Character(Runtime& runtime, Object* controller, const BattleInspection& inspection,
                                     Object* unit, std::string_view event, int reason) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         const auto frame = BattleInspection::FrameNumber(runtime);
         auto fields = Identity(runtime, unit);
@@ -92,9 +100,10 @@ void BattleEventRecorder::Character(Runtime& runtime, Object* controller, const 
             switch (reason) {
             case 2: case 3: case 8:
                 event = "unit_died";
+                Append(died_, "{\"frame\":" + std::to_string(frame) + fields + "}");
                 Snapshot(frame, event, BattleStateView(runtime, controller, inspection).SnapshotJson());
                 break;
-            case 4: case 5: case 6: event = "unit_withdrawn"; break;
+            case 4: event = "unit_withdrawn"; break;
             default: event = "unit_removed"; break;
             }
         }
@@ -111,8 +120,10 @@ void BattleEventRecorder::Compare(unsigned frame, const Unit& unit, bool is_char
     const auto old = previous_.find({is_character, unit.uid});
     const auto* prior = old == previous_.end() ? nullptr : &old->second;
     if (!is_character && unit.finish_reason == 1 && exited_.insert(unit.uid).second) {
-        Event(frame, "enemy_leaked", Identity(unit.uid, unit.id) + ",\"hp\":" + Number(unit.hp) +
-              ",\"source\":\"finish_reason\"");
+        const auto extra = Identity(unit.uid, unit.id) + ",\"hp\":" + Number(unit.hp) +
+            ",\"source\":\"finish_reason\"";
+        Event(frame, "enemy_leaked", extra);
+        Append(leaked_, "{\"frame\":" + std::to_string(frame) + extra + "}");
         Snapshot(frame, "at_exit", view.SnapshotJson());
     }
     if (!is_character && prior && unit.mode_index && prior->mode_index && unit.mode_index != prior->mode_index) {
@@ -129,7 +140,7 @@ void BattleEventRecorder::Compare(unsigned frame, const Unit& unit, bool is_char
 }
 
 void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const BattleInspection& inspection) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         const auto frame = BattleInspection::FrameNumber(runtime);
         if (frame_ == frame) return;
@@ -140,7 +151,7 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
         for (bool is_character : {true, false}) {
             for (auto& unit : view.Units(is_character)) {
                 Compare(frame, unit, is_character, view);
-                if (!is_character && frame % interval_ == 0) {
+                if (!is_character && interval_ > 0 && frame % interval_ == 0) {
                     Append(positions, "{\"world_x\":" + Number(unit.world_x) + ",\"world_y\":" + Number(unit.world_y) +
                            ",\"row\":" + std::to_string(unit.row) + ",\"col\":" + std::to_string(unit.col) +
                            Identity(unit.uid, unit.id) + "}");
@@ -149,7 +160,7 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
             }
         }
         previous_ = std::move(current);
-        if (frame % interval_ == 0) {
+        if (interval_ > 0 && frame % interval_ == 0) {
             Append(samples_, "{\"frame\":" + std::to_string(frame) + ",\"enemies\":[" + positions + "]}");
         }
     } catch (const std::exception& error) {
@@ -158,7 +169,7 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
 }
 
 void BattleEventRecorder::Terminal(Runtime& runtime, Object* controller, const BattleInspection& inspection) noexcept {
-    if (!interval_ || terminal_ || !error_.empty()) return;
+    if (!active_ || terminal_ || !error_.empty()) return;
     try {
         frame_ = BattleInspection::FrameNumber(runtime);
         Snapshot(*frame_, "terminal", BattleStateView(runtime, controller, inspection).SnapshotJson());

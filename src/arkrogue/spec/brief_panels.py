@@ -663,6 +663,28 @@ def _template(range_id, ranges):
     }
 
 
+_SKILL_TYPES = {0: "passive", 1: "manual", 2: "auto"}
+_DURATION_TYPES = {0: "none", 1: "ammo"}
+_SP_TYPES = {
+    1: "time",
+    2: "attack",
+    4: "taken_damage",
+    8: "passive",
+}
+
+
+def _duration_mode(duration_type, duration):
+    if duration_type == 1:
+        return "ammo"
+    if duration is None:
+        return None
+    if duration < 0:
+        return "infinite"
+    if duration == 0:
+        return "instant"
+    return "timed"
+
+
 def _skill(operator, catalog, ranges, skill_cost_scale=1.0):
     if not operator["skill_id"]:
         return None
@@ -675,14 +697,39 @@ def _skill(operator, catalog, ranges, skill_cost_scale=1.0):
         if base_sp_cost is not None and skill_cost_scale != 1.0
         else base_sp_cost
     )
+    raw_desc = row.get("description")
+    rendered_desc = (
+        render_description(raw_desc, row.get("blackboard"))["text"]
+        if isinstance(raw_desc, str)
+        else None
+    )
+    skill_type_code = row.get("skillType")
+    duration_type_code = row.get("durationType")
+    sp_type_code = sp.get("spType")
+    duration = row["duration"]
     result = {
         "id": operator["skill_id"],
         "name": row["name"],
         "level": operator["skill_level"],
+        "description": rendered_desc,
+        "skill_type": _SKILL_TYPES.get(skill_type_code, "unknown")
+        if skill_type_code is not None
+        else None,
+        "duration_type": _DURATION_TYPES.get(duration_type_code, "unknown")
+        if duration_type_code is not None
+        else None,
+        "duration_mode": _duration_mode(duration_type_code, duration),
+        "is_ammo": duration_type_code == 1,
+        "has_overload": isinstance(rendered_desc, str) and "过载" in rendered_desc,
         "initial_sp": sp.get("initSp"),
         "sp_cost": sp_cost,
-        "sp_type": sp.get("spType"),
-        "duration": row["duration"],
+        "sp_type": sp_type_code,
+        "sp_type_name": _SP_TYPES.get(sp_type_code, "unknown")
+        if sp_type_code is not None
+        else None,
+        "max_charges": sp.get("maxChargeTime"),
+        "sp_increment": sp.get("increment"),
+        "duration": duration,
         **_template(row.get("rangeId"), ranges),
         "blackboard": row.get("blackboard"),
     }
@@ -778,10 +825,19 @@ def _operator(operator, slot_index, emergency, catalog, modifiers, ranges):
         "buildable_bit": entry.get("position"),
     }
     adjusted, skill_cost_scale = _apply(base, identity, modifiers)
+    raw_trait = entry.get("description")
+    trait_desc = (
+        render_description(raw_trait, None)["text"]
+        if isinstance(raw_trait, str)
+        else None
+    )
     return {
         "id": operator["id"],
         "template_id": operator["template_id"],
         "name": entry["name"],
+        "profession": identity["profession"],
+        "sub_profession": identity["sub_profession"],
+        "trait_description": trait_desc,
         "base": base,
         **adjusted,
         "issue": attrs.get("issue"),

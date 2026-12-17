@@ -12,7 +12,7 @@ ArkRogue 通过 Windows x64 命令行协调四个引擎，并在独立 Player �
 | `core` | 提供路径、文件、租约、错误和跨模块契约 |
 | `release` | 锁定发行依赖和外部组件 |
 
-CLI 和外部 Python 界面通过公开门面 `arkrogue.ArkRogue` 调用同一套功能。目录发现使用 `status`、`list_topics`、`describe_topic`、`query_catalog`，战前配置使用 `draft_spec`、`validate` 和 `brief`，无头空过侦察使用 `scout`，运行和观察使用 `run`、`serve`、`start`、`session`、`observe` 和 `control`。门面复用已解析目录，按文件身份检测更新，并支持用 `with ArkRogue(state)` 释放关卡读取器。资源引擎读取材料引擎提供的固定文件和目录。规格引擎接收只读输入。Player 宿主通过 ResourceBridge 接收部署、准备记录和场景映射能力。候选 Player 到达 `EnvironmentReady` 并发布场景映射后，材料引擎原子启用该版本。
+CLI 和外部 Python 界面通过公开门面 `arkrogue.ArkRogue` 调用同一套功能。目录发现使用 `status`、`list_topics`、`describe_topic`、`query_catalog`，战前配置使用 `draft_spec`、`validate` 和 `brief`，无头空过侦察使用 `scout`，Native Lua 控轴使用 `run_lua`，运行和观察使用 `run`、`serve`、`start`、`session`、`observe` 和 `control`。门面复用已解析目录，按文件身份检测更新，并支持用 `with ArkRogue(state)` 释放关卡读取器。资源引擎读取材料引擎提供的固定文件和目录。规格引擎接收只读输入。Player 宿主通过 ResourceBridge 接收部署、准备记录和场景映射能力。候选 Player 到达 `EnvironmentReady` 并发布场景映射后，材料引擎原子启用该版本。
 
 公共干员等资料位于 `catalog/<版本>/common-catalog.json`，各主题位于 `catalog/<版本>/topics/<主题编号>.json`。材料层读取签名原表并运行目录提取器。规格层注册各主题的 Schema、字段元数据、编译与摘要规则，并把主题资源清单通过门面传给资源引擎。组合目录摘要取公共文件和所选主题文件的 SHA-256，用冒号拼接后再计算 SHA-256。编辑或新增其他主题的目录不会改变当前主题的组合摘要。
 

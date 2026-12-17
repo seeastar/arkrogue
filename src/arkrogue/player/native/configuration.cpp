@@ -1347,7 +1347,7 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
         return ReadPreparedBattleData(runtime, record, resources, json);
     }
     if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2" &&
-            schema != "arkrogue-scout-start-v1") {
+            schema != "arkrogue-scout-start-v1" && schema != "arkrogue-lua-session-start-v1") {
         throw std::runtime_error("Unsupported prepared battle or session start schema");
     }
     const auto prepared = PathFromUtf8(json.Text(json.root, "prepared"));
@@ -1358,6 +1358,32 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     auto result = ReadPreparedBattleData(runtime, prepared, resources, prepared_json);
     if (schema == "arkrogue-scout-start-v1") {
         result.scout_interval = json.Integer(json.root, "sample_interval", 1);
+        return result;
+    }
+    if (schema == "arkrogue-lua-session-start-v1") {
+        auto* script = json.Get(json.root, "lua_script");
+        LuaScriptContext ctx{};
+        ctx.path = json.Text(script, "path");
+        ctx.sha256 = json.Text(script, "sha256");
+        if (json.Has(script, "max_instructions_per_tick") &&
+                !json.IsNull(json.Get(script, "max_instructions_per_tick"))) {
+            ctx.max_instructions_per_tick = static_cast<std::uint32_t>(
+                json.Integer(script, "max_instructions_per_tick", 1000));
+        }
+        const auto script_fs = PathFromUtf8(ctx.path);
+        if (!script_fs.is_absolute()) {
+            throw std::runtime_error("Lua script path must be absolute");
+        }
+        std::ifstream input(script_fs, std::ios::binary);
+        if (!input) throw std::runtime_error("Cannot open Lua script file");
+        std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        if (!input && !input.eof()) throw std::runtime_error("Cannot read Lua script file");
+        if (source.size() > 262144) throw std::runtime_error("Lua script exceeds 256 KiB limit");
+        if (TextSha256(source) != ctx.sha256) {
+            throw std::runtime_error("Lua script SHA-256 does not match request");
+        }
+        ctx.source = std::move(source);
+        result.lua_script = std::move(ctx);
         return result;
     }
     if (schema == "arkrogue-session-start-v2") {

@@ -14,6 +14,7 @@ struct Method;
 
 namespace ark {
 class BattleEventRecorder;
+class BattleLuaRuntime;
 struct BattleConfiguration;
 struct PlayerOptions;
 
@@ -58,6 +59,7 @@ public:
     void RecordAxisSpawn(il2cpp::Object* controller, std::uint32_t card_uid, std::int32_t direction,
                          bool spawned, std::uint32_t consumed_frame) noexcept;
     BattleEventRecorder& Recorder() noexcept;
+    BattleLuaRuntime& LuaRuntime() noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;

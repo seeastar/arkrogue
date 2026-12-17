@@ -581,6 +581,7 @@ class PlayerHost:
         use_record=False,
         axis=None,
         scout_interval=None,
+        lua_script=None,
         checkpoint=lambda: None,
     ):
         with self._lock:
@@ -593,7 +594,24 @@ class PlayerHost:
             if data.get("schema") != "arkrogue-prepared-battle-v1":
                 raise ValueError("开战必须提供完整单场准备记录")
             path = record
-            if scout_interval is not None:
+            if lua_script is not None:
+                if (
+                    run is not None
+                    or use_record
+                    or axis is not None
+                    or scout_interval is not None
+                ):
+                    raise ValueError("Lua 脚本会话不能与作战轴、侦察或录像回放混用")
+                path = self.state / "cache/session-starts/lua.json"
+                atomic_json(
+                    path,
+                    {
+                        "schema": "arkrogue-lua-session-start-v1",
+                        "prepared": str(record),
+                        "lua_script": lua_script,
+                    },
+                )
+            elif scout_interval is not None:
                 if (
                     not self._headless
                     or run is not None

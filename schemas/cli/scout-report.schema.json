@@ -58,7 +58,8 @@
               "enemy_mode_changed",
               "abnormal_applied",
               "script_action",
-              "script_log"
+              "script_log",
+              "assertion_failed"
             ]
           },
           "wave": {
@@ -205,7 +206,8 @@
                 "kind": {
                   "enum": [
                     "script_action",
-                    "script_log"
+                    "script_log",
+                    "assertion_failed"
                   ]
                 }
               }

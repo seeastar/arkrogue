@@ -1,6 +1,7 @@
 #include "battle_dev_channel.h"
 
 #include "battle.h"
+#include "battle_action_executor.h"
 #include "battle_diagnostics.h"
 #include "bootstrap.h"
 #include "configuration.h"
@@ -75,15 +76,12 @@ std::string_view DirectionName(std::int32_t value) noexcept {
     }
 }
 
-std::optional<std::int32_t> ParseDirection(il2cpp::Runtime& runtime, std::string_view text) {
-    const char* field = nullptr;
-    if (text == "up" || text == "UP") field = "UP";
-    else if (text == "right" || text == "RIGHT") field = "RIGHT";
-    else if (text == "down" || text == "DOWN") field = "DOWN";
-    else if (text == "left" || text == "LEFT") field = "LEFT";
-    else return std::nullopt;
-    auto* dir_type = runtime.FindClass("Torappu", "SharedConsts+Direction", "Torappu.Common");
-    return runtime.GetStaticField<std::int32_t>(dir_type, field);
+std::string NormalizeDirection(std::string_view text) {
+    std::string result(text);
+    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) {
+        return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    });
+    return result;
 }
 
 std::string_view SpeedLevelName(std::int32_t value) noexcept {
@@ -330,105 +328,6 @@ struct BattleDevChannel::Impl {
                                  "Battle is not in Running/PLAYING state");
         }
         return controller;
-    }
-
-    il2cpp::Object* FindDeckCard(il2cpp::Runtime& runtime, il2cpp::Object* controller,
-                                 std::optional<std::uint32_t> card_uid,
-                                 const std::optional<std::string>& char_id) const {
-        auto side = PlayerSideDefault(runtime);
-        std::array<void*, 1> side_args{&side};
-        auto* deck = runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::GetSideDeck),
-                                  side_args);
-        if (deck == nullptr) throw CommandFailure("deck_unavailable", "Battle deck is unavailable");
-
-        if (card_uid) {
-            std::uint32_t uid = *card_uid;
-            std::array<void*, 1> args{&uid};
-            auto* card = runtime.Call(deck, "FindCard", args);
-            if (card == nullptr) {
-                throw CommandFailure("card_not_found",
-                                     "No card with unique_id=" + std::to_string(uid));
-            }
-            return card;
-        }
-        if (!char_id || char_id->empty()) {
-            throw CommandFailure("invalid_request", "deploy requires card_uid or char_id");
-        }
-        auto* cards = runtime.Call(deck, "get_cards");
-        const auto len = runtime.ArrayLength(cards);
-        il2cpp::Object* matched = nullptr;
-        std::size_t match_count = 0;
-        for (std::size_t i = 0; i < len; ++i) {
-            auto* card = runtime.ArrayGetValue(cards, i);
-            if (card == nullptr) continue;
-            if (OptionalManagedString(runtime, runtime.Call(card, "get_key")) == *char_id) {
-                matched = card;
-                ++match_count;
-            }
-        }
-        if (match_count == 0) {
-            throw CommandFailure("card_not_found", "No card with char_id=" + *char_id);
-        }
-        if (match_count > 1) {
-            throw CommandFailure("ambiguous_card",
-                                 "Multiple cards share char_id=" + *char_id + "; specify card_uid");
-        }
-        return matched;
-    }
-
-    il2cpp::Object* FindAliveCharacter(il2cpp::Runtime& runtime, il2cpp::Object* controller,
-                                       std::optional<std::uint32_t> unit_uid,
-                                       const std::optional<std::string>& char_id) const {
-        auto* manager = runtime.Call(controller, "get_unitManager");
-        auto* collection = manager ? runtime.Call(manager, "get_characters") : nullptr;
-        if (collection == nullptr) {
-            throw CommandFailure("unit_not_found", "Character collection is unavailable");
-        }
-        auto* char_class = runtime.FindClass("Torappu.Battle", "Character");
-        const auto count = UnboxValue<std::int32_t>(runtime, runtime.Call(collection, "get_count"));
-
-        if (unit_uid) {
-            for (std::int32_t i = 0; i < count; ++i) {
-                std::array<void*, 1> index{&i};
-                auto* unit = runtime.Call(collection, "get_Item", index);
-                if (!runtime.IsInstance(unit, char_class) ||
-                    !UnboxValue<bool>(runtime, runtime.Call(unit, "get_alive"))) {
-                    continue;
-                }
-                const auto uid = UnboxValue<std::uint32_t>(
-                    runtime, runtime.Call(unit, "get_instanceUid"));
-                if (uid == *unit_uid) return unit;
-            }
-            throw CommandFailure("unit_not_found",
-                                 "No alive character with instance_uid=" + std::to_string(*unit_uid));
-        }
-
-        if (!char_id || char_id->empty()) {
-            throw CommandFailure("invalid_request", "Command requires unit_uid or char_id");
-        }
-
-        il2cpp::Object* matched = nullptr;
-        std::size_t match_count = 0;
-        for (std::int32_t i = 0; i < count; ++i) {
-            std::array<void*, 1> index{&i};
-            auto* unit = runtime.Call(collection, "get_Item", index);
-            if (!runtime.IsInstance(unit, char_class) ||
-                !UnboxValue<bool>(runtime, runtime.Call(unit, "get_alive"))) {
-                continue;
-            }
-            if (OptionalManagedString(runtime, runtime.Call(unit, "get_id")) == *char_id) {
-                matched = unit;
-                ++match_count;
-            }
-        }
-        if (match_count == 0) {
-            throw CommandFailure("unit_not_found", "No alive character with id=" + *char_id);
-        }
-        if (match_count > 1) {
-            throw CommandFailure("ambiguous_unit",
-                                 "Multiple alive units share id=" + *char_id + "; specify unit_uid");
-        }
-        return matched;
     }
 
     std::string HandleState(BattleStartup& battle, il2cpp::Runtime& runtime,
@@ -939,70 +838,24 @@ struct BattleDevChannel::Impl {
             throw CommandFailure("pending_operation_exists",
                                  "An un-drained player operation is already queued");
         }
-        if (UnboxValue<bool>(runtime, runtime.Call(controller, "get_isAutoReplayOn"))) {
-            throw CommandFailure("auto_replay_active",
-                                 "Cannot deploy while auto replay is active");
+        if (!card_uid && (!char_id || char_id->empty())) {
+            throw CommandFailure("invalid_request", "deploy requires card_uid or char_id");
         }
-        const auto dir = ParseDirection(runtime, direction_str);
-        if (!dir) {
-            throw CommandFailure("invalid_request",
-                                 "direction must be one of up, right, down, left");
-        }
-        auto* card = FindDeckCard(runtime, controller, card_uid, char_id);
-        const auto actual_uid = UnboxValue<std::uint32_t>(
-            runtime, runtime.Call(card, "get_uniqueId"));
-        const auto actual_char = OptionalManagedString(runtime, runtime.Call(card, "get_key"));
-
-        if (!UnboxValue<bool>(runtime, runtime.Call(card, "get_readyToSpawn"))) {
-            if (UnboxValue<bool>(runtime, runtime.Call(card, "get_readyToSpawnWithoutCheckCost"))) {
-                throw CommandFailure("insufficient_cost",
-                                     "Not enough deployment cost for " + actual_char);
-            }
-            throw CommandFailure("card_not_ready",
-                                 "Card is not ready to spawn: " + actual_char);
-        }
-
-        auto* map = runtime.Call(controller, "get_map");
-        if (map == nullptr) throw CommandFailure("battle_unavailable", "Battle map is unavailable");
-        const auto width = UnboxValue<std::int32_t>(runtime, runtime.Call(map, "get_width"));
-        const auto height = UnboxValue<std::int32_t>(runtime, runtime.Call(map, "get_height"));
-        if (row < 0 || row >= height || col < 0 || col >= width) {
-            throw CommandFailure("invalid_tile",
-                                 "Tile (" + std::to_string(row) + ", " + std::to_string(col) + ") is out of bounds");
-        }
-        std::array<void*, 2> tile_args{&row, &col};
-        auto* tile = runtime.Call(map, runtime.FindBoundMethod(native::MethodId::GetMapTile), tile_args);
-        if (tile == nullptr) {
-            throw CommandFailure("invalid_tile",
-                                 "Tile (" + std::to_string(row) + ", " + std::to_string(col) + ") does not exist");
-        }
-        bool check_host = true;
-        bool manual = true;
-        bool ignore_advanced = false;
-        std::array<void*, 4> check_args{tile, &check_host, &manual, &ignore_advanced};
-        if (!UnboxValue<bool>(runtime,
-                runtime.Call(card, runtime.FindBoundMethod(native::MethodId::CardCheckBuildable), check_args))) {
-            throw CommandFailure("tile_not_buildable",
-                                 "Tile (" + std::to_string(row) + ", " + std::to_string(col) +
-                                     ") is not buildable for " + actual_char);
-        }
-
-        auto uid_arg = actual_uid;
-        auto dir_arg = *dir;
-        std::array<void*, 3> spawn_args{&uid_arg, &dir_arg, tile};
-        const bool queued = UnboxValue<bool>(
-            runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpSpawn), spawn_args));
-        if (!queued) {
-            throw CommandFailure("operation_rejected",
-                                 "PlayerOp_Spawn rejected deployment of " + actual_char);
+        const auto dir = NormalizeDirection(direction_str);
+        BattleActionExecutor executor(runtime, controller);
+        const auto out = executor.Deploy(
+            card_uid, char_id.value_or(""), row, col, dir, /*immediate_paused=*/false);
+        if (!out.ok) {
+            const auto code = out.code == "invalid_direction" ? std::string("invalid_request") : out.code;
+            throw CommandFailure(code, out.message);
         }
         return Header(true, "deploy") +
             ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
-            ",\"card_uid\":" + std::to_string(actual_uid) +
-            ",\"char_id\":" + QuoteJson(actual_char) +
+            ",\"card_uid\":" + std::to_string(out.card_uid) +
+            ",\"char_id\":" + QuoteJson(out.target_id) +
             ",\"row\":" + std::to_string(row) +
             ",\"col\":" + std::to_string(col) +
-            ",\"direction\":" + QuoteJson(DirectionName(*dir)) + "}\n";
+            ",\"direction\":" + QuoteJson(dir) + "}\n";
     }
 
     std::string HandleSkill(BattleStartup& battle, il2cpp::Runtime& runtime,
@@ -1010,71 +863,32 @@ struct BattleDevChannel::Impl {
                             const std::optional<std::string>& char_id,
                             const std::string& extra) {
         auto* controller = RequirePlayingController(battle, runtime);
-        if (UnboxValue<bool>(runtime, runtime.Call(controller, "get_isAutoReplayOn"))) {
-            throw CommandFailure("auto_replay_active",
-                                 "Cannot trigger skill while auto replay is active");
-        }
-        auto* unit = FindAliveCharacter(runtime, controller, unit_uid, char_id);
-        const auto actual_uid = UnboxValue<std::uint32_t>(
-            runtime, runtime.Call(unit, "get_instanceUid"));
-        const auto actual_id = OptionalManagedString(runtime, runtime.Call(unit, "get_id"));
-
-        auto* skill = runtime.Call(unit, "get_skill");
-        if (skill == nullptr) {
-            throw CommandFailure("skill_unavailable",
-                                 "Unit " + actual_id + " has no active skill");
-        }
-        auto side = PlayerSideDefault(runtime);
-        std::array<void*, 1> side_args{&side};
-        if (!UnboxValue<bool>(runtime,
-                runtime.Call(skill, runtime.FindBoundMethod(native::MethodId::SkillIsOpTriggerable), side_args))) {
-            throw CommandFailure("skill_not_ready",
-                                 "Skill is not triggerable for " + actual_id);
-        }
-
-        RootScope scope(runtime);
-        auto* extra_obj = scope.Hold(runtime.NewString(extra));
-        std::array<void*, 2> trig_args{unit, extra_obj};
-        const bool queued = UnboxValue<bool>(
-            runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpTrigSkill), trig_args));
-        if (!queued) {
-            throw CommandFailure("operation_rejected",
-                                 "PlayerOp_TrigSkill rejected for " + actual_id);
+        BattleActionExecutor executor(runtime, controller);
+        const auto out = executor.TriggerSkill(
+            unit_uid, char_id.value_or(""), extra, /*immediate_paused=*/false);
+        if (!out.ok) {
+            throw CommandFailure(out.code, out.message);
         }
         return Header(true, "skill") +
             ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
-            ",\"instance_uid\":" + std::to_string(actual_uid) +
-            ",\"char_id\":" + QuoteJson(actual_id) + "}\n";
+            ",\"instance_uid\":" + std::to_string(out.instance_uid) +
+            ",\"char_id\":" + QuoteJson(out.target_id) + "}\n";
     }
 
     std::string HandleWithdraw(BattleStartup& battle, il2cpp::Runtime& runtime,
                                std::optional<std::uint32_t> unit_uid,
                                const std::optional<std::string>& char_id) {
         auto* controller = RequirePlayingController(battle, runtime);
-        if (UnboxValue<bool>(runtime, runtime.Call(controller, "get_isAutoReplayOn"))) {
-            throw CommandFailure("auto_replay_active",
-                                 "Cannot withdraw while auto replay is active");
-        }
-        auto* unit = FindAliveCharacter(runtime, controller, unit_uid, char_id);
-        const auto actual_uid = UnboxValue<std::uint32_t>(
-            runtime, runtime.Call(unit, "get_instanceUid"));
-        const auto actual_id = OptionalManagedString(runtime, runtime.Call(unit, "get_id"));
-
-        if (!UnboxValue<bool>(runtime, runtime.Call(unit, "get_manuallyWithdrawable"))) {
-            throw CommandFailure("not_withdrawable",
-                                 "Unit " + actual_id + " is not manually withdrawable");
-        }
-        std::array<void*, 1> args{unit};
-        const bool queued = UnboxValue<bool>(
-            runtime, runtime.Call(controller, runtime.FindBoundMethod(native::MethodId::PlayerOpWithdraw), args));
-        if (!queued) {
-            throw CommandFailure("operation_rejected",
-                                 "PlayerOp_Withdraw rejected for " + actual_id);
+        BattleActionExecutor executor(runtime, controller);
+        const auto out = executor.Withdraw(
+            unit_uid, char_id.value_or(""), /*immediate_paused=*/false);
+        if (!out.ok) {
+            throw CommandFailure(out.code, out.message);
         }
         return Header(true, "withdraw") +
             ",\"queued\":true,\"pending_ops\":" + std::to_string(PendingOpsCount(runtime, controller)) +
-            ",\"instance_uid\":" + std::to_string(actual_uid) +
-            ",\"char_id\":" + QuoteJson(actual_id) + "}\n";
+            ",\"instance_uid\":" + std::to_string(out.instance_uid) +
+            ",\"char_id\":" + QuoteJson(out.target_id) + "}\n";
     }
 
     std::string Execute(std::string_view raw, BattleStartup& battle, il2cpp::Runtime& runtime,

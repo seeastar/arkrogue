@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-lua-session-start-v1"
+    },
+    "prepared": {
+      "type": "string",
+      "minLength": 1
+    },
+    "lua_script": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "max_instructions_per_tick": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "prepared",
+    "lua_script"
+  ],
+  "additionalProperties": false
+}

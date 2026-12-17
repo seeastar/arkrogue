@@ -1,5 +1,6 @@
 #include "battle.h"
 #include "battle_event_recorder.h"
+#include "battle_lua_runtime.h"
 #include "axis_auto_contract.h"
 #include "battle_deployment.h"
 #include "battle_inspection.h"
@@ -88,6 +89,7 @@ struct BattleStartup::Impl {
     BattleStartupState state = BattleStartupState::Idle;
     BattleConfiguration configuration;
     BattleEventRecorder recorder;
+    BattleLuaRuntime lua_runtime;
     HANDLE axis_receipts = INVALID_HANDLE_VALUE;
     std::uint64_t axis_receipt_session = 0;
     bool axis_receipt_terminal = false;
@@ -1776,7 +1778,13 @@ end)
     }
 
     void StartSession() {
-        recorder.Reset(configuration.scout_interval);
+        if (configuration.lua_script) {
+            recorder.ResetForLua();
+            lua_runtime.Start(*configuration.lua_script);
+        } else {
+            recorder.Reset(configuration.scout_interval);
+            lua_runtime.Reset();
+        }
         manual_axis.reset();
         if (configuration.axis) {
             axis_receipt_session = session_number;
@@ -1849,6 +1857,7 @@ end)
         std::filesystem::create_directories(records_directory);
         const auto path = records_directory / ("player-" + record_identity + "-" + std::to_string(session_number) + ".json");
         recorder.Finish(path, session_number, configuration.snapshot_sha256, outcome);
+        lua_runtime.Finish(path, session_number, configuration.snapshot_sha256, outcome, recorder);
         auto recorded_path = Utf8(path);
         auto temporary = path;
         temporary += L".tmp";
@@ -2346,6 +2355,7 @@ void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, 
 }
 
 BattleEventRecorder& BattleStartup::Recorder() noexcept { return impl_->recorder; }
+BattleLuaRuntime& BattleStartup::LuaRuntime() noexcept { return impl_->lua_runtime; }
 
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&

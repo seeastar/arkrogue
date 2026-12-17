@@ -241,6 +241,57 @@ class ObservationClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pid_mismatch"):
             client.waves()
 
+    def test_units_accepts_extended_skill_semantics_fields(self):
+        response = {
+            "schema": "arkrogue-observation-v1",
+            "api": {"major": 1, "minor": 0},
+            "pid": 1234,
+            "stream_id": "1234-5678",
+            "kind": "units",
+            "session": 1,
+            "frame": 120,
+            "collection": "character",
+            "offset": 0,
+            "total": 1,
+            "units": [
+                {
+                    "instance_uid": 18,
+                    "id": "char_1035_wisdel",
+                    "collection": "character",
+                    "hp": 1600,
+                    "max_hp": 1600,
+                    "attributes": {},
+                    "baseline_attributes": {},
+                    "effects_available": False,
+                    "effects": [],
+                    "skill_active": True,
+                    "can_trigger_skill": False,
+                    "can_retrigger_skill": True,
+                    "can_manual_stop": True,
+                    "skill_remaining_progress": 0.5,
+                    "skill_trigger_count": 1,
+                    "skill_is_used_up": False,
+                    "skill_is_ammo": True,
+                    "skill_ammo": 4,
+                    "skill_max_ammo": 6,
+                    "skill_is_overload": False,
+                    "skill_is_overloaded": False,
+                    "skill_overload_ratio": None,
+                    "skill_overload_remaining_progress": None,
+                    "skill_has_chant": False,
+                    "skill_in_chant": False,
+                    "skill_chant_progress": None,
+                    "skill_toggled": None,
+                }
+            ],
+            "next_offset": None,
+        }
+        client = ObserverClient(1234, transport=lambda _pipe, _request: response)
+        unit = client.units("character")["units"][0]
+        self.assertTrue(unit["skill_is_ammo"])
+        self.assertEqual((unit["skill_ammo"], unit["skill_max_ammo"]), (4, 6))
+        self.assertTrue(unit["can_manual_stop"])
+
 
 if __name__ == "__main__":
     unittest.main()

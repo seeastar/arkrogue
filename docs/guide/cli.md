@@ -173,6 +173,17 @@ arkrogue scout battle-input.json --pid 12345 --json
 
 [侦察报告](../../schemas/cli/scout-report.schema.json)保存在本场归档旁，文件名以 `.scout.json` 结尾。`events` 记录原版事件帧，`samples` 记录定期位置，`snapshots` 保存进门、倒地、敌人模式改变和终局等关键时刻的状态。同名单位用 `instance_uid` 区分。对照 `snapshot_sha256`、`pid` 和 `session` 可确认报告属于哪一场。
 
+### 9. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
+
+```powershell
+arkrogue lua run strategy.lua --spec examples/rogue6-normal.json --headless --speed-scale 16 --out .local/lua-report.json --guide-out .local/guide.md
+arkrogue lua verify .local/lua-report.json --spec examples/rogue6-normal.json --standard-render --jitter-frames 3 --samples 5 --seeds 101,202 --json
+```
+
+`lua run` 将脚本路径与 SHA-256 交由 Native Player 内嵌的受限 Lua 5.4 沙箱执行，支持主协程剧本（`main()`）、`spawn()`、`when()` 并行触发器及合法原版操作（`deploy`、`skill`、`withdraw`、`interact_device`、`paused_batch`）。战后在本场归档旁落盘 `.lua.json` [Lua 战报](../../schemas/cli/lua-report.schema.json)，包含 `failure_diagnosis`、`executed_axis` 与 `human_steps`，并可通过 `--guide-out` 导出人类可读 Markdown 作业。
+
+`lua verify` 将 `executed_axis`（及可选 ±N 帧微扰变体）编译为确定性帧回放脚本，支持标准渲染模式终验（`--standard-render`）、操作微扰采样（`--jitter-frames` / `--samples`）与多随机种子验证（`--seeds`）。
+
 ## 输出与排查
 
 ### 输出与退出码

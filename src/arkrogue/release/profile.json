@@ -9,6 +9,12 @@
     "source_archive_sha256": "172708123daa0c98d20d3a980b16a50be14af243dc95dee6f79c24193ad010e4",
     "source_tree_sha256": "80a970fb172df8b51da21a4bc96429e7f315086c5e89d25be974490542764262"
   },
+  "lua": {
+    "version": "5.4.7",
+    "source_archive_url": "https://www.lua.org/ftp/lua-5.4.7.tar.gz",
+    "source_archive_sha256": "9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30",
+    "source_tree_sha256": "fc958f291f374950bfac09b182ac8fcc7a476326b5631c154d602e130f1a781d"
+  },
   "unity_version": "2021.3.39f1",
   "vc_redist_version": "14.44.35112",
   "vc_files": {

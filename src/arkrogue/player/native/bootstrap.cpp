@@ -1,5 +1,6 @@
 #include "bootstrap.h"
 #include "battle_event_recorder.h"
+#include "battle_lua_runtime.h"
 
 #include "battle.h"
 #include "battle_deployment.h"
@@ -1194,6 +1195,16 @@ struct PlayerSession::Impl {
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
         if (self->PausedDragActive()) return;
         if (!self->battle.ObserveAxisTick(controller, true)) return;
+        if (self->InspectionActive() && controller == self->battle.ObservedController() &&
+                self->battle.LuaRuntime().Active()) {
+            self->battle.LuaRuntime().BeforeTick(
+                self->runtime, controller, self->inspection, self->battle.Recorder());
+            if (self->battle.LuaRuntime().HasError()) {
+                PlayerLog(self->log, "lua_script_error=" + self->battle.LuaRuntime().ErrorMessage());
+                self->battle.End();
+                return;
+            }
+        }
         const auto issue = self->battle.ReplayDuelSelection(controller);
         if (!issue.empty()) PlayerLog(self->log, "duel_replay_error=" + std::string(issue));
 #if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)

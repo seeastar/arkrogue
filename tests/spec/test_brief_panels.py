@@ -364,3 +364,85 @@ class BriefPanelTests(unittest.TestCase):
             (en["hp"], en["atk"], en["mass"], en["range_radius"], en["mode_count"]),
             (1500.0, 600.0, 3.0, 3.0, 3),
         )
+
+    def test_skill_semantics_and_operator_trait_in_panels(self):
+        entry = {
+            "name": "维什戴尔",
+            "profession": 2,
+            "subProfessionId": "bombarder",
+            "position": 2,
+            "max_levels": {"0": 50},
+            "max_potential": 6,
+            "description": "攻击造成<@ba.kw>群体物理伤害</>",
+            "phases": [
+                {
+                    "attributesKeyFrames": [
+                        {
+                            "level": 1,
+                            "data": {
+                                "maxHp": 1000,
+                                "atk": 600,
+                                "def": 100,
+                                "magicResistance": 0,
+                                "cost": 25,
+                                "blockCnt": 1,
+                                "attackSpeed": 100,
+                                "baseAttackTime": 2.1,
+                                "respawnTime": 70,
+                            },
+                        }
+                    ]
+                }
+            ],
+            "favorKeyFrames": [],
+            "potentialRanks": [],
+            "talents": [],
+        }
+        skill = {
+            "name": "爆裂黎明",
+            "description": "攻击装有{ammo}发弹药，打完后结束（可随时停止技能）",
+            "skillType": 1,
+            "durationType": 1,
+            "duration": -1.0,
+            "spData": {
+                "spType": 1,
+                "spCost": 50,
+                "initSp": 40,
+                "maxChargeTime": 1,
+                "increment": 1.0,
+            },
+            "blackboard": [{"key": "ammo", "value": 6.0}],
+        }
+        catalog = SimpleNamespace(
+            data={
+                "operators": {"char_1035_wisdel": entry},
+                "skills": {"skchr_wisdel_3": {"levels": [skill]}},
+                "favor": {"by_percent": {"0": {"battle_phase": 0}}},
+            }
+        )
+        snapshot = {
+            "stage": {"id": "s1", "difficulty": 1},
+            "operators": [
+                {
+                    "id": "char_1035_wisdel",
+                    "template_id": None,
+                    "phase": 0,
+                    "level": 1,
+                    "potential_rank": 0,
+                    "favor_battle_phase": 0,
+                    "skill_id": "skchr_wisdel_3",
+                    "skill_level": 1,
+                    "module": None,
+                }
+            ],
+        }
+        panels = build_panels(snapshot, {"geometry": {}, "enemies": []}, catalog)
+        op = panels["operators"][0]
+        self.assertEqual(op["trait_description"], "攻击造成群体物理伤害")
+        self.assertEqual(op["skill"]["skill_type"], "manual")
+        self.assertEqual(op["skill"]["duration_type"], "ammo")
+        self.assertEqual(op["skill"]["duration_mode"], "ammo")
+        self.assertTrue(op["skill"]["is_ammo"])
+        self.assertEqual(op["skill"]["sp_type_name"], "time")
+        self.assertEqual(op["skill"]["max_charges"], 1)
+        self.assertIn("6发弹药", op["skill"]["description"])
