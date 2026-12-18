@@ -204,6 +204,7 @@ class BattleDetails:
         self.enemy_rows = {}
         self.handbook = None
         self.tokens = None
+        self.device_skills = None
         self.characters = None
         self._enemy_mode_counts = {}
         from arkrogue.materials.formats.index_reader import (
@@ -230,6 +231,8 @@ class BattleDetails:
     def close(self):
         if self.enemies is not None:
             self.enemies.close()
+        if self.device_skills is not None:
+            self.device_skills.close()
         if self.tokens is not None:
             self.tokens.close()
         if self.characters is not None:
@@ -373,6 +376,7 @@ class BattleDetails:
                 "level",
                 {
                     "mapData",
+                    "options",
                     "tilesDisallowToLocate",
                     "routes",
                     "extraRoutes",
@@ -463,8 +467,13 @@ class BattleDetails:
             attrs = value.get("attributes") or {}
             if briefing:
                 row.update(
+                    motion_mode={0: "GROUND", 1: "FLY"}.get(value.get("motion")),
+                    attack_type_name={0: "none", 1: "melee", 2: "ranged", 3: "all"}.get(
+                        value.get("applyWay")
+                    ),
                     range_radius=value.get("rangeRadius"),
                     attack_speed=attrs.get("attackSpeed"),
+                    base_attack_time=attrs.get("baseAttackTime"),
                     tags=value.get("enemyTags"),
                     life_point_reduce=value.get("lifePointReduce"),
                     skills=value.get("skills"),
@@ -539,6 +548,7 @@ class BattleDetails:
                         data = char_row["value"]
                 devices.append(
                     {
+                        **(self._device_data(data, token) if briefing else {}),
                         "id": identity,
                         "alias": token["alias"],
                         "name": data.get("name") or identity,
@@ -553,12 +563,91 @@ class BattleDetails:
             "description": stage.get("description"),
             "enemies": rows,
             "enemy_references": references,
+            **(
+                {"tile_definitions": self._tile_definitions(geometry)}
+                if briefing
+                else {}
+            ),
             "devices": devices,
             "geometry": geometry,
             "waves": waves,
             **summary,
             "scope": "关卡基础信息，包含原版等级与关卡覆盖，不包含本场难度和藏品等加成",
             "source": source,
+        }
+
+    def _device_data(self, data, token):
+        skills = []
+        for item in data.get("skills") or ():
+            key = item.get("skillId")
+            if not key:
+                continue
+            if self.device_skills is None:
+                self.device_skills, _ = self.reader.keyed_table(
+                    "gamedata/excel/skill_table"
+                )
+            row = self.device_skills.read_entry_by_key(
+                "Torappu.SkillDataBundle", None, "key", key
+            )
+            levels = ((row or {}).get("value") or {}).get("levels") or []
+            lv = token.get("mainSkillLvl") or 1
+            selected = levels[lv - 1] if 1 <= lv <= len(levels) else {}
+            skills.append(
+                {
+                    "id": key,
+                    "level": lv,
+                    "name": selected.get("name"),
+                    "description": selected.get("description"),
+                    "blackboard": selected.get("blackboard") or [],
+                    "sp_data": selected.get("spData"),
+                }
+            )
+        inst = token["inst"]
+        phases = data.get("phases") or []
+        phase = inst.get("phase") or 0
+        frames = (
+            phases[phase].get("attributesKeyFrames") if 0 <= phase < len(phases) else []
+        )
+        return {
+            "mechanics": {
+                "description": data.get("description"),
+                "position": data.get("position"),
+                "profession": data.get("profession"),
+                "tag_list": data.get("tagList") or [],
+                "skills": skills,
+                "talents": [
+                    candidate
+                    for bundle in data.get("talents") or []
+                    for candidate in bundle.get("candidates") or []
+                ],
+                "frames": frames,
+                "level": inst.get("level"),
+            }
+        }
+
+    def _tile_definitions(self, geometry):
+        keys = {tile["tileKey"] for tile in geometry["mapData"]["tiles"]} - {
+            "tile_road",
+            "tile_floor",
+            "tile_wall",
+            "tile_forbidden",
+        }
+        if not keys:
+            return {}
+        root = "Torappu.StageTable"
+        table, _ = self.reader.read_table(
+            "gamedata/excel/stage_table", root, projection={root: {"tileInfo"}}
+        )
+        info = table.get("tileInfo") or {}
+        return {
+            key: {
+                "name": item.get("name"),
+                "description": item.get("description"),
+                "is_passable": item.get("isPassable"),
+                "height_type": item.get("heightType"),
+            }
+            for key in sorted(keys)
+            if (item := info.get(key))
         }
 
 

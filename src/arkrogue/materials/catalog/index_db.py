@@ -14,11 +14,19 @@ from arkrogue.core.layout import logical_path, os_path
 from arkrogue.materials.verification import file_identity
 
 
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 10
 _COLLECTIONS = frozenset(
     ("operators", "skills", "modules", "templates", "stages", "relics", "squads")
 )
 _OPERATOR_FIELDS = (
+    "rarity",
+    "profession",
+    "subProfessionId",
+    "position",
+    "description",
+    "talents",
+    "trait",
+    "base_id",
     "name",
     "max_levels",
     "max_potential",
@@ -125,10 +133,47 @@ def common_metadata(layout, directory, manifest_sha256):
 
 def _summary(field, row):
     if field in ("operators", "templates"):
-        return {key: row[key] for key in _OPERATOR_FIELDS if key in row}
+        summary = {key: row[key] for key in _OPERATOR_FIELDS if key in row}
+        phases = row.get("phases")
+        frames = phases and phases[-1].get("attributesKeyFrames")
+        if frames:
+            stats = frames[-1]["data"]
+            summary["max_attributes"] = {
+                key: stats.get(key)
+                for key in (
+                    "maxHp",
+                    "atk",
+                    "def",
+                    "magicResistance",
+                    "cost",
+                    "blockCnt",
+                    "attackSpeed",
+                    "baseAttackTime",
+                    "respawnTime",
+                )
+            }
+        return summary
     if field == "skills":
         levels = row.get("levels")
-        return {"levels": [{"name": levels[0]["name"]}]} if levels else row
+        if not levels:
+            return row
+        return {
+            "levels": [
+                {"name": levels[0]["name"]},
+                {
+                    key: levels[-1].get(key)
+                    for key in (
+                        "name",
+                        "description",
+                        "blackboard",
+                        "spData",
+                        "duration",
+                        "durationType",
+                        "skillType",
+                    )
+                },
+            ]
+        }
     if field == "modules":
         return {key: row[key] for key in _MODULE_FIELDS if key in row}
     return None

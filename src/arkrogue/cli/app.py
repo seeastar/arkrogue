@@ -105,10 +105,17 @@ def _parser():
     catalog.add_argument(
         "kind",
         metavar="类别",
-        help="topics、topic、stages、stage、operators、relics、squads 或主题声明的类别",
+        help="topics、topic、stages、stage、operator、operators、relics、squads 或主题声明的类别",
     )
-    catalog.add_argument("identifier", nargs="?", help="主题或关卡标识")
+    catalog.add_argument("identifier", nargs="?", help="主题、干员或关卡标识")
     catalog.add_argument("--topic", help="主题标识")
+    catalog.add_argument("--profession")
+    catalog.add_argument(
+        "--position", type=str.upper, choices=("MELEE", "RANGED", "ALL")
+    )
+    catalog.add_argument("--level", type=int)
+    catalog.add_argument("--mastery", type=int)
+    catalog.add_argument("--module")
     catalog.add_argument("--query", help="按关键词过滤目录")
     catalog.add_argument("--limit", type=int, help="最多返回的条数")
     catalog.add_argument(
@@ -151,7 +158,11 @@ def _parser():
     _source(start)
     _quick_flags(start)
     _validation_flags(start, battle=True)
+    from .range_cmd import register_range
+
+    register_range(commands)
     brief = commands.add_parser("brief", help="生成战前静态简报")
+    brief.add_argument("--summary", action="store_true", help="输出紧凑战前摘要")
     brief.add_argument("source", help="规格、冻结输入文件或关卡编号")
     scout = commands.add_parser("scout", help="无头空过一场并记录事件与位置")
     scout.add_argument("source", help="规格或冻结输入文件")
@@ -327,7 +338,11 @@ def main(argv=None):
                 open_browser=not args.no_browser,
             )
         service = service_type(state=paths.state, progress=progress)
-        if args.command in {"brief", "scout"}:
+        if args.command == "range":
+            from .range_cmd import range_command
+
+            range_command(args, service, _load, _publish)
+        elif args.command in {"brief", "scout"}:
             from arkrogue.core.files import atomic_json
             from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA
 
@@ -354,7 +369,11 @@ def main(argv=None):
                     )
             if args.out:
                 atomic_json(args.out, result)
-            if args.json or not args.out:
+            if args.command == "brief" and args.summary:
+                from arkrogue.spec.tactical import format_summary
+
+                print(format_summary(result))
+            elif args.json or not args.out:
                 _publish(result)
             else:
                 print(args.out)
@@ -375,8 +394,8 @@ def main(argv=None):
 
                 print(format_status(result))
         elif args.command == "catalog":
-            if args.identifier and args.kind not in {"topic", "stage"}:
-                raise ValueError("只有 topic 和 stage 接受位置标识")
+            if args.identifier and args.kind not in {"topic", "stage", "operator"}:
+                raise ValueError("只有 topic、operator 和 stage 接受位置标识")
             if (
                 args.identifier
                 and args.kind == "topic"
@@ -389,6 +408,11 @@ def main(argv=None):
                 args.identifier,
                 topic_id=args.topic,
                 full=args.full,
+                **{
+                    k: v
+                    for k in ("profession", "position", "level", "mastery", "module")
+                    if (v := getattr(args, k)) is not None
+                },
                 query=args.query,
                 limit=args.limit,
             )
@@ -401,7 +425,11 @@ def main(argv=None):
                     for rows in result.values()
                 )
             )
-            if grouped and not args.json:
+            if args.kind in ("operators", "operator") and not args.json:
+                from .report import format_operators
+
+                print(format_operators(result))
+            elif grouped and not args.json:
                 from .report import format_catalog_groups
 
                 fields = service.describe_topic(args.topic)["fields"]

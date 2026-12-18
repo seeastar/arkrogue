@@ -2,6 +2,19 @@
 
 本文档说明 `brief`、`scout` 与 `lua run` 三类 JSON 产物的核心阅读路径，帮助快速定位问题而不浪费上下文。
 
+先读地图下的费用行。用 `economy.base` 与 `economy.effective` 比较关卡原值和入场估值。`initial_cost`、`max_cost` 是初始费用与上限，`cost_increase_time` 是每费秒数，`cost_per_second` 是每秒费用，`character_limit` 是部署上限。`max_life_point` 来自关卡选项，入场生命、上限与护盾另见 `economy.entry_life`。查 `modifiers` 追溯修正，查 `notes` 确认遗漏。缺少选项时 `economy` 为 `null`。
+
+`panels.operators[]` 与 `panels.enemies[]` 的 `base_attack_time` 是基础攻击间隔，`attack_interval` 是按面板攻速折算的秒数。已使用后者时不要重复折算攻速。空值代表未知。
+
+首先执行 `arkrogue brief <规格> --summary --out .local/brief.json`。禁止把 `.local/brief.json` 或 `.local/scout.json` 全文读入对话。先用 `catalog operator` 查单人、用 `range check` 查单个站位。需要原始细节时，仅输出目标字段，例如在 PowerShell 中执行以下命令。
+
+~~~powershell
+python -c "import json; d=json.load(open('.local/brief.json', encoding='utf8')); print(d['tactical_summary']['special_devices'])"
+python -c "import json; d=json.load(open('.local/scout.json', encoding='utf8')); print(d['events'][:3])"
+~~~
+
+`tactical_summary` 汇总装置机制、特殊地块坐标、敌人标签和波次。先核对 `devices[].skills`、`talents`、`base_stats` 与 `map.tile_definitions`。装置基础面板未计入场强化。仅在完成战前方案确认或本次明确授权全自动执行后进行侦察与脚本试跑。
+
 ## 1. 离线静态简报（`arkrogue-stage-briefing-v1`）
 
 - **`map`**：

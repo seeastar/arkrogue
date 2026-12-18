@@ -1,6 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "$defs": {
+    "economyValues": {
+      "type": "object",
+      "required": ["initial_cost", "max_cost", "cost_increase_time", "character_limit", "max_life_point"],
+      "properties": {
+        "initial_cost": {"type": ["number", "null"]},
+        "max_cost": {"type": ["number", "null"]},
+        "cost_increase_time": {"type": ["number", "null"]},
+        "character_limit": {"type": ["number", "null"]},
+        "max_life_point": {"type": ["number", "null"]},
+        "cost_per_second": {"type": ["number", "null"]}
+      }
+    }
+  },
   "type": "object",
   "required": [
     "schema",
@@ -16,6 +30,33 @@
   "properties": {
     "schema": {
       "const": "arkrogue-stage-briefing-v1"
+    },
+    "economy": {
+      "type": ["object", "null"],
+      "required": ["estimated", "base", "effective", "modifiers", "notes"],
+      "properties": {
+        "estimated": {"const": true},
+        "base": {"$ref": "#/$defs/economyValues"},
+        "effective": {
+          "$ref": "#/$defs/economyValues",
+          "required": ["cost_per_second"]
+        },
+        "entry_life": {"type": "object"},
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "key", "field", "value"],
+            "properties": {
+              "source": {"type": "string"},
+              "key": {"type": "string"},
+              "field": {"type": "string"},
+              "value": {"type": "number"}
+            }
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
     },
     "stage": {
       "type": "object",
@@ -94,6 +135,12 @@
               }
             }
           }
+        },
+        "tile_definitions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
         }
       }
     },
@@ -137,6 +184,21 @@
               "array",
               "null"
             ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "talents": {
+            "type": "array"
+          },
+          "skills": {
+            "type": "array"
+          },
+          "base_stats": {
+            "type": "object"
+          },
+          "tag_list": {
+            "type": "array"
           }
         }
       }
@@ -420,6 +482,8 @@
               "move_speed"
             ],
             "properties": {
+              "base_attack_time": {"type": ["number", "null"]},
+              "attack_interval": {"type": ["number", "null"]},
               "id": {
                 "type": "string"
               },
@@ -427,6 +491,22 @@
                 "type": [
                   "number",
                   "null"
+                ]
+              },
+              "motion_mode": {
+                "enum": [
+                  "GROUND",
+                  "FLY",
+                  null
+                ]
+              },
+              "attack_type_name": {
+                "enum": [
+                  "none",
+                  "melee",
+                  "ranged",
+                  "all",
+                  null
                 ]
               }
             }
@@ -440,11 +520,36 @@
               "id"
             ],
             "properties": {
+              "base_attack_time": {"type": ["number", "null"]},
+              "attack_interval": {"type": ["number", "null"]},
               "id": {
                 "type": "string"
               }
             }
           }
+        }
+      }
+    },
+    "tactical_summary": {
+      "type": "object",
+      "required": [
+        "special_devices",
+        "special_tiles",
+        "enemy_highlights",
+        "wave_overview"
+      ],
+      "properties": {
+        "special_devices": {
+          "type": "array"
+        },
+        "special_tiles": {
+          "type": "array"
+        },
+        "enemy_highlights": {
+          "type": "object"
+        },
+        "wave_overview": {
+          "type": "object"
         }
       }
     }

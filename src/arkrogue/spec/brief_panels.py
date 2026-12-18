@@ -35,6 +35,7 @@ _ENEMY_FIELDS = (
     "move_speed",
     "mass",
     "attack_speed",
+    "base_attack_time",
 )
 _CHAR_INT_FIELDS = {
     "hp" if key == "max_hp" else key
@@ -47,7 +48,18 @@ _RESOURCE_KEYS = {
     "rogue_5_shield": "shield",
     "rogue_6_shield": "shield",
 }
+_ECONOMY = {
+    "level_init_cost_add": "initial_cost",
+    "level_init_cost_add_by_layer": "initial_cost",
+    "level_cost_increase_time_mul": "cost_increase_time",
+    "level_char_limit_add": "character_limit",
+    "layer_level_char_limit_add": "character_limit",
+    "level_max_cost_set": "max_cost",
+    "level_max_cost_add": "max_cost",
+    "level_life_point_add": "max_life_point",
+}
 _NON_PANEL_KEYS = {
+    *_ECONOMY,
     "ban_buff",
     "battle_extra_gold_per_layer",
     "battle_extra_reward",
@@ -73,12 +85,10 @@ _NON_PANEL_KEYS = {
     "layer_scrap_owned",
     "layer_zone_end_battle",
     "layer_zone_in_up_elite_down",
-    "level_char_limit_add",
     "level_enemy_replace",
     "level_hidden_group_disable",
     "level_hidden_group_enable",
     "level_hidden_group_enable_layer",
-    "level_init_cost_add",
     "level_life_point_modify_add",
     "limited_direct_upgrade",
     "map_gen_delta",
@@ -367,7 +377,7 @@ def _bound_modifiers(rogue, catalog, skipped):
     del operators
 
 
-def _rune_modifiers(battle_input, details, skipped):
+def _runes(battle_input, details):
     difficulty = (battle_input.get("stage") or {}).get("difficulty") or 1
     runes = []
     for rune in active_level_runes(details, difficulty):
@@ -377,7 +387,107 @@ def _rune_modifiers(battle_input, details, skipped):
     ).get("runes") or ()
     for rune in generated:
         runes.append(("generated_rune", rune))
-    for source, rune in runes:
+    return runes
+
+
+def _economy_records(battle_input, details, catalog):
+    for source, rune in _runes(battle_input, details):
+        yield source, rune, None
+    rogue = battle_input.get("roguelike") or {}
+    for source, _, buffs, layer in _sources(rogue, catalog):
+        for buff in buffs:
+            yield source, buff, layer
+
+
+def build_economy(battle_input, details, catalog):
+    options = details["geometry"].get("options")
+    if not options:
+        return None
+    base = {
+        "initial_cost": options.get("initialCost"),
+        "max_cost": options.get("maxCost"),
+        "cost_increase_time": options.get("costIncreaseTime"),
+        "character_limit": options.get("characterLimit"),
+        "max_life_point": options.get("maxLifePoint"),
+    }
+    effective = base.copy()
+    modifiers = []
+    rogue = battle_input.get("roguelike") or {}
+    entry = rogue.get("entry") or {}
+    if "initial_cost" in entry:
+        effective["initial_cost"] = entry["initial_cost"]
+        modifiers.append(
+            {
+                "source": "entry",
+                "key": "initial_cost",
+                "field": "initial_cost",
+                "value": entry["initial_cost"],
+            }
+        )
+    notes = [
+        "按符文与入场效果顺序估算，未计停止回费时段、局内条件回费及生命值动态变化。"
+    ]
+    for source, record, layer in _economy_records(battle_input, details, catalog):
+        key = record["key"]
+        field = _ECONOMY.get(key)
+        if not field:
+            if key.startswith("level_") and ("cost" in key or "life_point" in key):
+                notes.append(f"未折算 {source} 的 {key}")
+            continue
+        board = _bb_values(record)
+        if board.get("trig_type") or any(k.startswith("selector.") for k in board):
+            notes.append(f"未折算有触发或筛选条件的 {source} 的 {key}")
+            continue
+        value = board.get("value")
+        if key.endswith("_mul"):
+            value = board.get("scale")
+        elif field == "max_cost":
+            value = board.get("max_cost", value)
+        if key in ("level_init_cost_add_by_layer", "layer_level_char_limit_add"):
+            if "stack_by_res" in board:
+                amount = _resource_amount(rogue, board["stack_by_res"])
+                step = board.get("stack_by_res_cnt")
+                layer = (
+                    int(amount // step)
+                    if amount is not None
+                    and isinstance(step, (float, int))
+                    and step > 0
+                    else None
+                )
+            value = (
+                value * layer
+                if layer is not None and isinstance(value, (float, int))
+                else None
+            )
+        current = effective[field]
+        if not isinstance(value, (float, int)) or (
+            current is None and not key.endswith("_set")
+        ):
+            notes.append(f"缺少参数，未折算 {source} 的 {key}")
+            continue
+        if key.endswith("_set"):
+            effective[field] = value
+        elif key.endswith("_mul"):
+            effective[field] *= value
+        else:
+            effective[field] += value
+        modifiers.append({"source": source, "key": key, "field": field, "value": value})
+    interval = effective["cost_increase_time"]
+    effective["cost_per_second"] = (
+        round(1 / interval, 4) if interval and interval > 0 else None
+    )
+    return {
+        "estimated": True,
+        "entry_life": {k: rogue.get(k) for k in ("hp", "max_hp", "shield")},
+        "base": base,
+        "effective": effective,
+        "modifiers": modifiers,
+        "notes": notes,
+    }
+
+
+def _rune_modifiers(battle_input, details, skipped):
+    for source, rune in _runes(battle_input, details):
         key = rune["key"]
         if key in _NON_PANEL_KEYS:
             continue
@@ -628,7 +738,15 @@ def _apply(base, identity, modifiers):
         result["cost"] = max(0, result["cost"])
     if side == "enemy" and result.get("mass") is not None:
         result["mass"] = max(0.0, result["mass"])
+    result["attack_interval"] = panel_interval(result)
     return result, skill_cost_scale
+
+
+def panel_interval(stats):
+    base, speed = stats.get("base_attack_time"), stats.get("attack_speed")
+    if base and base > 0 and speed and speed > 0:
+        return round(base * 100 / speed, 4)
+    return None
 
 
 def _enemy(row, modifiers):
@@ -690,6 +808,16 @@ def _skill(operator, catalog, ranges, skill_cost_scale=1.0):
         return None
     skill = catalog_collection(catalog.data, "skills")[operator["skill_id"]]
     row = skill["levels"][operator["skill_level"] - 1]
+    result = skill_parameters(row, skill_cost_scale)
+    return {
+        "id": operator["skill_id"],
+        "level": operator["skill_level"],
+        **result,
+        **_template(row.get("rangeId"), ranges),
+    }
+
+
+def skill_parameters(row, skill_cost_scale=1.0):
     sp = row.get("spData") or {}
     base_sp_cost = sp.get("spCost")
     sp_cost = (
@@ -706,11 +834,9 @@ def _skill(operator, catalog, ranges, skill_cost_scale=1.0):
     skill_type_code = row.get("skillType")
     duration_type_code = row.get("durationType")
     sp_type_code = sp.get("spType")
-    duration = row["duration"]
+    duration = row.get("duration")
     result = {
-        "id": operator["skill_id"],
         "name": row["name"],
-        "level": operator["skill_level"],
         "description": rendered_desc,
         "skill_type": _SKILL_TYPES.get(skill_type_code, "unknown")
         if skill_type_code is not None
@@ -730,7 +856,6 @@ def _skill(operator, catalog, ranges, skill_cost_scale=1.0):
         "max_charges": sp.get("maxChargeTime"),
         "sp_increment": sp.get("increment"),
         "duration": duration,
-        **_template(row.get("rangeId"), ranges),
         "blackboard": row.get("blackboard"),
     }
     if base_sp_cost != sp_cost:

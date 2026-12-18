@@ -163,6 +163,19 @@ def _module_change(candidate, part, operator):
     }
 
 
+def range_warnings(description, board):
+    text = render_description(description, board)["text"]
+    if re.search(
+        r"攻击距离|射程|攻击范围(?:扩大|变|增加|扩展|缩小|[+＋])|扩大攻击范围", text
+    ):
+        return [text]
+    return [
+        item["key"]
+        for item in board or []
+        if re.search("range.*(extend|expand|add)", item["key"], re.I)
+    ]
+
+
 def operator_details(operator, catalog, *, archive=False):
     entry = entry_for(catalog, operator["id"], operator["template_id"])
     talents = _base_talents(entry, operator)
@@ -227,6 +240,8 @@ def operator_details(operator, catalog, *, archive=False):
                 for row in phase.get("attributeBlackboard") or []
             ]
             text, traits, talent_changes = [], [], []
+            range_ids = set()
+            range_notes = []
             preview_phase, preview_level = max(
                 (operator["phase"] or 0, operator["level"] or 1),
                 (data["unlock_phase"], data["unlock_level"]),
@@ -244,12 +259,22 @@ def operator_details(operator, catalog, *, archive=False):
                             or candidate.get("overrideDescripton")
                             or candidate.get("description")
                         )
+                        status = _module_change(candidate, part, operator)
+                        if (
+                            status["active"]
+                            and candidate.get("rangeId")
+                            and candidate.get("displayRangeId", True)
+                        ):
+                            range_ids.add(candidate["rangeId"])
+                        if not part.get("isToken"):
+                            range_notes.extend(
+                                range_warnings(description, candidate.get("blackboard"))
+                            )
                         if description:
                             rendered = render_description(
                                 description, candidate.get("blackboard")
                             )["text"]
                             text.append(rendered)
-                            status = _module_change(candidate, part, operator)
                             if field == "overrideTraitDataBundle":
                                 traits.append({"description": rendered, **status})
                             else:
@@ -270,6 +295,16 @@ def operator_details(operator, catalog, *, archive=False):
                                         **status,
                                     }
                                 )
+            if len(range_ids) > 1:
+                range_notes.append(
+                    "模组存在多个范围模板，需实测确认：" + "、".join(sorted(range_ids))
+                )
+            elif range_ids:
+                range_notes = [
+                    note
+                    for note in range_notes
+                    if not re.fullmatch(r"攻击范围(?:扩大|增加|扩展)[。！]?", note)
+                ]
             levels.append(
                 {
                     "level": level,
@@ -277,6 +312,8 @@ def operator_details(operator, catalog, *, archive=False):
                     "reason": reason,
                     "attributes": attributes,
                     "description": "\n".join(dict.fromkeys(text)),
+                    "range_id": next(iter(range_ids)) if len(range_ids) == 1 else None,
+                    "dynamic_range_warnings": list(dict.fromkeys(range_notes)),
                     "trait_changes": traits,
                     "talent_changes": talent_changes,
                 }
@@ -285,6 +322,8 @@ def operator_details(operator, catalog, *, archive=False):
             {
                 "id": key,
                 "name": data["name"],
+                "unlock_phase": data["unlock_phase"],
+                "unlock_level": data["unlock_level"],
                 "special": bool(data["raw"]["isSpecialEquip"]),
                 "levels": levels,
             }

@@ -14,9 +14,10 @@ FIELDS = {
     4: ("cost", "cost"),
     5: ("blockCnt", "block_cnt"),
     7: ("attackSpeed", "attack_speed"),
+    8: ("baseAttackTime", "base_attack_time"),
     21: ("respawnTime", "respawn_time"),
 }
-FLOAT_FIELDS = {"magicResistance", "attackSpeed"}
+FLOAT_FIELDS = {"magicResistance", "attackSpeed", "baseAttackTime"}
 
 
 def _single(value):
@@ -103,8 +104,17 @@ def operator_attributes(operator, entry, catalog, modules):
             issue = tier["reason"] if tier else "所选模组或等级尚未明确"
     result = {}
     for kind, (field, equip_key) in FIELDS.items():
+        if field == "baseAttackTime" and any(
+            f["data"].get(field) is None for f in frames
+        ):
+            result[field] = None
+            continue
         basic = _interpolate(frames, level, field)
-        favor = _interpolate(trust_frames, trust_phase, field) if trust_frames else 0
+        favor = (
+            _interpolate(trust_frames, trust_phase, field)
+            if trust_frames and field in trust_frames[0]["data"]
+            else 0
+        )
         value = _display_value(field, basic + favor)
         if equip_key in equipment and equipment[equip_key] is None:
             result[field] = None

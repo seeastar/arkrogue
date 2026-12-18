@@ -39,6 +39,29 @@ def normalize_ranges(ranges):
     return result
 
 
+def catalog_ranges(catalog):
+    from arkrogue.core.layout import ResourceLayout
+    from arkrogue.core.runtime_paths import PYTHON_TOOLS, CODEC_SOURCE
+    from .store import CatalogReader
+    from contextlib import closing
+
+    layout = ResourceLayout(catalog.state)
+    version = catalog.version
+    if not version or not os_path(layout.scene_pairs(version.directory)).is_file():
+        return {}
+    directory = version.directory
+    with closing(
+        CatalogReader(
+            layout.materials(directory),
+            layout.catalog(directory) / "resources.sqlite",
+            PYTHON_TOOLS,
+            CODEC_SOURCE,
+            state=catalog.state,
+        )
+    ) as reader:
+        return read_ranges(layout, version, reader)
+
+
 def read_ranges(layout, version, reader):
     if version is None:
         return {}

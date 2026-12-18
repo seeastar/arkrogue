@@ -3,6 +3,9 @@
 from collections import Counter
 from math import hypot
 
+from .brief_panels import build_economy
+from .descriptions import render_description
+from .operator_attributes import _interpolate
 from .briefing_groups import already_enabled_groups
 from .random_spawns import ACTION_TYPE_SPAWN
 
@@ -43,13 +46,62 @@ def _map(details):
         "ascii": details["map_preview"]["grid"],
         "origin": "bottom_left",
         "tiles": cells,
+        "tile_definitions": details.get("tile_definitions", {}),
         "effects": data.get("effects") or [],
+    }
+
+
+def _mechanics(data):
+    if not data:
+        return {}
+    frames = data.get("frames") or []
+    level = data.get("level") or (frames[-1]["level"] if frames else None)
+    stats = {}
+    for field, key in (
+        ("maxHp", "hp"),
+        ("atk", "atk"),
+        ("def", "def"),
+        ("magicResistance", "magic_resistance"),
+        ("blockCnt", "block_cnt"),
+        ("attackSpeed", "attack_speed"),
+    ):
+        stats[key] = (
+            _interpolate(frames, level, field)
+            if frames and all(f["data"].get(field) is not None for f in frames)
+            else None
+        )
+
+    def rendered(item):
+        return render_description(item.get("description"), item.get("blackboard"))[
+            "text"
+        ]
+
+    return {
+        "description": rendered(data),
+        "level": level,
+        "base_stats": stats,
+        "talents": [
+            {
+                "name": t.get("name"),
+                "description": rendered(t),
+                "blackboard": t.get("blackboard") or [],
+            }
+            for t in data["talents"]
+        ],
+        "skills": [{**s, "description": rendered(s)} for s in data["skills"]],
+        "tag_list": data.get("tag_list") or [],
+        "position": data.get("position"),
+        "profession": data.get("profession"),
     }
 
 
 def _devices(details, difficulty, layout):
     geometry = details["geometry"]
     names = {d["id"]: d["name"] for d in details["devices"]}
+    mechanics = {
+        (d.get("field"), d.get("alias"), d["id"]): _mechanics(d.get("mechanics"))
+        for d in details["devices"]
+    }
     replaced = set(layout.get("replace_types", []))
     devices, cards, removed = [], [], set()
     for field in ("predefines", "hardPredefines"):
@@ -65,6 +117,7 @@ def _devices(details, difficulty, layout):
                 {
                     "id": key,
                     "name": names.get(key, key),
+                    **mechanics.get((field, token["alias"], key), {}),
                     "field": field,
                     "alias": token["alias"],
                     **token["position"],
@@ -115,6 +168,7 @@ def _devices(details, difficulty, layout):
             {
                 "id": key,
                 "name": names.get(key, key),
+                **mechanics.get((box["source_field"], box["source_alias"], key), {}),
                 "field": "box_layout",
                 "alias": alias,
                 "row": box["row"],
@@ -300,7 +354,7 @@ def _timeline(waves, routes, enemies):
     }
 
 
-def build_briefing(battle_input, details, panels):
+def build_briefing(battle_input, details, panels, catalog=None):
     """Accept only resolved stage details and already validated input."""
     stage = battle_input["stage"]
     rogue = battle_input.get("roguelike") or {}
@@ -325,14 +379,22 @@ def build_briefing(battle_input, details, panels):
         for extra, field in ((False, "routes"), (True, "extraRoutes"))
         for i, route in enumerate(details["geometry"].get(field) or ())
     }
+    from .tactical import tactical_summary
+
+    map_data = _map(details)
+    timeline = _timeline(waves, routes, panels["enemies"])
     return {
+        "tactical_summary": tactical_summary(
+            map_data, devices, waves, timeline, panels, len(routes)
+        ),
+        "economy": build_economy(battle_input, details, catalog),
         "schema": "arkrogue-stage-briefing-v1",
         "stage": stage,
-        "map": _map(details),
+        "map": map_data,
         "devices": devices,
         "cards": cards,
         "waves": waves,
         "routes": list(routes.values()),
         "panels": panels,
-        "timeline": _timeline(waves, routes, panels["enemies"]),
+        "timeline": timeline,
     }

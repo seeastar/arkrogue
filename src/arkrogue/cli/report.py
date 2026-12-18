@@ -115,3 +115,87 @@ def format_catalog_groups(kind, groups, fields):
                     "\t".join(str(value) for value in row.values() if value is not None)
                 )
     return "\n".join(lines)
+
+
+def format_operators(result):
+    def label(row):
+        return f"{row['id']}  {row['name']}  {row['rarity']}★  {row['profession']}  {row['position']}  {','.join(row.get('matched_in', []))}".rstrip()
+
+    if isinstance(result, list):
+        lines = []
+        for row in result:
+            line = label(row)
+            stats = row.get("attributes")
+            if stats:
+                line += f"  费用 {stats['cost']} 攻击 {stats['atk']} 间隔 {stats['attack_interval']}秒"
+            for skill in row.get("skills", ()):
+                if f"技能{skill['index']}" in row.get("matched_in", ()):
+                    duration = (
+                        f"{skill['duration']:g}秒"
+                        if skill["duration_mode"] == "timed"
+                        else {
+                            "instant": "瞬发",
+                            "infinite": "无限",
+                            "ammo": "弹药",
+                        }.get(skill["duration_mode"], "?")
+                    )
+                    line += f"  {skill['name']} {skill['initial_sp'] or 0}/{skill['sp_cost']} {duration}"
+            lines.append(line)
+        return "\n".join(lines)
+    stats = result["attributes"]
+    panel = "  ".join(
+        f"{label_text} {stats[field]:g}"
+        if stats.get(field) is not None
+        else f"{label_text} ?"
+        for label_text, field in (
+            ("生命", "maxHp"),
+            ("攻击", "atk"),
+            ("防御", "def"),
+            ("法抗", "magicResistance"),
+            ("费用", "cost"),
+            ("阻挡", "blockCnt"),
+            ("基础攻击间隔", "baseAttackTime"),
+            ("再部署", "respawnTime"),
+        )
+    )
+    lines = [
+        label(result),
+        result["trait_description"],
+        f"精英{result['phase']} 等级{result['level']} 范围 {result['range_id']} {panel}",
+    ]
+    if stats.get("issue"):
+        lines.append(stats["issue"])
+    for t in result["talents"]:
+        lines.append(f"{t['name']} {t['description']}")
+    for s in result["skills"]:
+        if not s["unlocked"]:
+            lines.append(f"{s['index']}. {s['name']} 尚未解锁")
+            continue
+        sp = (
+            f"{s['initial_sp'] or 0}/{s['sp_cost']}"
+            if s.get("sp_cost") is not None
+            else ""
+        )
+        dur_mode = s.get("duration_mode") or ""
+        dur_val = s.get("duration")
+        dur = (
+            f"{dur_mode} {dur_val}"
+            if dur_mode and dur_val is not None and dur_val > 0
+            else dur_mode
+        )
+        parts = [
+            f"{s['index']}. {s['name']}",
+            f"Lv.{s['level']}",
+            s.get("sp_type_name") or "",
+            sp,
+            dur,
+            s.get("description") or "",
+        ]
+        lines.append(" ".join(p for p in parts if p))
+    for m in result["modules"]:
+        tier = m["levels"][-1]
+        lines.append(
+            f"{m['id']} {m['name']} 精英{m['unlock_phase']} {m['unlock_level']}级 {tier['description']}"
+        )
+    lines.extend("动态范围 " + note for note in result["dynamic_range_warnings"])
+    return "\n".join(lines)

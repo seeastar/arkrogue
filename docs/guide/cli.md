@@ -31,6 +31,8 @@ arkrogue status [--json]
 arkrogue catalog topics [--json]
 arkrogue catalog topic [<主题编号>] --json
 arkrogue catalog <类别> [--topic <主题编号>] [--query <关键词>] [--limit <条数>] [--json]
+arkrogue catalog operators --profession caster --position RANGED --query 法术 --limit 10
+arkrogue catalog operator <干员名称或编号> [--level 等级] [--mastery 0至3] [--module 编号或名称[:等级]] [--json]
 arkrogue catalog stage <关卡编号或名称> [--topic <主题编号>] [--full] [--json]
 arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ```
@@ -40,6 +42,12 @@ arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validat
 `catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。主题 5 和主题 6 均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
 
 列表目录支持按编号、名称或说明匹配关键词。多个词须同时匹配，英文忽略大小写。`--limit` 在筛选后限制返回条数，分组目录按组限制。关卡详情中，`--full` 加入可读取的完整波次、路线和地图数据。
+
+`operators` 可按 `--profession`（如 `sniper`、`caster`）、`--position`（`MELEE`、`RANGED`、`ALL`）过滤。关键词可匹配特性、满练天赋、最高等级技能说明与模组名，`matched_in` 标明命中项。职业模板可直接用模板编号查询。
+
+`catalog operators --json` 的 `attributes` 取最高精英阶段满级基础值，含生命、攻防、法抗、费用、阻挡、攻速、基础与有效攻击间隔和再部署时间，缺少面板时为 `null`。它不含信赖、潜能、模组和入场加成。每项 `skills[]` 提供最高等级的 `sp_type`、`sp_type_name`、`initial_sp`、`sp_cost`、`duration`、`duration_mode`、渲染后的 `description` 和原始 `blackboard`。列表文本只展开命中技能的初始技力、消耗与持续方式。
+
+`operator` 默认使用最高精英阶段、满级、技能最高可用专精、潜能 1、信赖 200、无模组。指定模组省略等级时取最高级。JSON 含各级模组改写、基础面板与技能数据。范围格需匹配当前版本的缓存。旧版索引由公共目录自动重建。
 
 `draft` 接受以下参数，`run` 和 `start` 的快捷入口也使用同一组战斗参数。
 
@@ -156,14 +164,16 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 
 ```powershell
 arkrogue brief ro6_n_1_2 --json
-arkrogue brief examples/rogue6-normal.json --out .local/brief.json
+arkrogue brief examples/rogue6-normal.json --summary --out .local/brief.json
 arkrogue scout examples/rogue6-normal.json --sample-interval 15 --out .local/scout.json
 arkrogue scout battle-input.json --pid 12345 --json
 ```
 
 两个命令都接受单场规格或冻结输入，按文件中的 `schema` 区分。默认在终端输出完整 JSON。指定 `--out` 时写入文件并显示路径，同时加 `--json` 可以在终端也显示完整内容。
 
-`brief` 只读取本地材料。仅提供关卡编号时使用关卡原始数据，不带编队与本场加成。也可用 `编号@变体序号` 选择替换地图。使用规格或冻结输入时先校验配置与材料身份。[简报格式](../../schemas/cli/stage-briefing.schema.json)中各部分的含义如下。
+`brief --summary` 在终端只显示 Markdown 摘要，可与 `--out` 联用保存完整 JSON。`tactical_summary` 汇总装置、特殊地块、敌人和波次。高防和高法抗分别按防御至少 1000、法抗至少 50 分类。装置按预置等级估算基础属性，未知数值留空。地图下方的费用行列出初始费用、上限、自然回费、部署上限和生命。摘要不超过 3072 字节，内容过长时合并相同装置、缩短描述或省略部分条目，完整数据保留在 JSON 中。
+
+`brief` 只读取本地材料。仅提供关卡编号时使用关卡原始数据，不带编队与本场加成。也可用 `编号@变体序号` 选择替换地图。使用规格或冻结输入时先校验配置与材料身份。[简报格式](../../schemas/cli/stage-briefing.schema.json)中，`economy.base` 是关卡选项，`effective` 计入规格初始费用覆盖和可识别的入场修正，`modifiers` 与 `notes` 记录来源和估算限制。缺少关卡选项时 `economy` 为 `null`。敌我面板的 `base_attack_time` 和 `attack_interval` 分别为基础间隔和按当前面板攻速估算的间隔，单位为秒。
 
 - `map.ascii` 从地图顶部开始显示。`tiles`、`devices` 和 `routes` 使用左下角为原点的行列坐标。装置列表保留隐藏候选及其别名，可结合波次动作判断出现条件。
 - `waves` 保留片段和动作编号，应用已选的随机出怪与隐藏组。`timeline` 按每秒 30 帧、基础移速和路径节点之间的直线距离估算。未确定的随机候选不计入峰值，路径终点时间不能用作实测进门时间。
@@ -172,6 +182,19 @@ arkrogue scout battle-input.json --pid 12345 --json
 `scout` 启动独立无头 Player，默认使用 16 倍速，可用 `--speed-scale` 指定 1 到 32 的倍率。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动倍率。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
 
 [侦察报告](../../schemas/cli/scout-report.schema.json)保存在本场归档旁，文件名以 `.scout.json` 结尾。`events` 记录原版事件帧，`samples` 记录定期位置，`snapshots` 保存进门、倒地、敌人模式改变和终局等关键时刻的状态。同名单位用 `instance_uid` 区分。对照 `snapshot_sha256`、`pid` 和 `session` 可确认报告属于哪一场。
+
+#### 离线站位查询 `range`
+
+~~~powershell
+arkrogue range find examples/rogue6-normal.json --op 克洛丝:1 --cover-route 0 --limit 5
+arkrogue range check <规格> --op 克洛丝:1 --row 1 --col 7 --dir left --json
+~~~
+
+两个命令接受与 `brief` 相同的来源，支持 `--json`。优先使用编队练度、技能与模组。队外干员按目录默认练度和一技能计算，可用 `--op 干员:技能序号` 与 `--module 名称或编号[:等级]` 指定。方向为 `up`、`right`、`down`、`left`。坐标从左下角起算，行向上、列向右。
+
+- `check` 返回普攻和技能覆盖格、范围内的装置及各路线覆盖格数。只检查地块部署类型与禁放标记。路线按声明节点间直线穿过的格子估算，传送不连线。实际寻路、占位、索敌、溅射与弹射需另行验证。
+- `find` 支持重复指定 `--cover 行,列`、`--cover-route 普通路线序号`（从 0 开始，每条至少覆盖一格）、`--avoid 行,列`、`--avoid-device 名称或编号或别名`。同名装置全部避开。默认 `--scope both` 要求普攻、技能各自满足全部条件，也可选 `normal` 或 `skill`。按指定路线或全部声明路线覆盖的不同格数排序，两种状态取较小值。`--limit` 默认 20。
+- 只有明确的常驻模组覆盖才改变基础范围。遇到 `dynamic_range_warnings` 时用 Lua 的 `api.in_attack_range` 复核。推演可用 `--range-id` 同时替换两种模板，或重复使用 `--extra-tiles 行,列` 增加朝右时的相对格，负值写作 `--extra-tiles=-1,3`。缺少匹配模板时停止计算。
 
 ### 9. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
 

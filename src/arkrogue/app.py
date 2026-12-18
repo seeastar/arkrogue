@@ -307,6 +307,11 @@ class ArkRogue:
         query=None,
         limit=None,
         full=False,
+        profession=None,
+        position=None,
+        level=None,
+        mastery=None,
+        module=None,
     ):
         from arkrogue.materials.catalog.index_db import IndexedCatalogView
         from arkrogue.spec.catalog_views import operator_rows
@@ -320,9 +325,32 @@ class ArkRogue:
         if kind == "topics":
             return _filter_rows(self.list_topics(), query, limit)
         version = self._version()
-        if kind == "operators" and topic_id is None:
-            data = self._catalogs.catalog_common(version).data
-            rows = _filter_rows(operator_rows(data), query, limit)
+        if kind in ("operator", "operators"):
+            catalog = (
+                self._catalogs.catalog_common(version)
+                if not topic_id
+                else self._catalogs.catalog(
+                    version,
+                    topic_id=self._topic(topic_id, version=version).ID,
+                    read_only=True,
+                )
+            )
+            data = catalog.data
+            if kind == "operator":
+                from arkrogue.spec.operator_query import operator_detail
+                from arkrogue.materials.catalog.range_templates import catalog_ranges
+
+                return operator_detail(
+                    catalog,
+                    identifier,
+                    ranges=catalog_ranges(catalog),
+                    level=level,
+                    mastery=mastery,
+                    module=module,
+                )
+            rows = operator_rows(
+                data, query=query, profession=profession, position=position
+            )[:limit]
             return rows if isinstance(data, IndexedCatalogView) else copy.deepcopy(rows)
         topic = self._topic(topic_id, version=version)
         catalog = self._catalogs.catalog(version, topic_id=topic.ID, read_only=True)
@@ -660,6 +688,11 @@ class ArkRogue:
         return accepted
 
     def brief(self, spec=None, *, frozen=None, stage_id=None, topic_id=None):
+        return self._brief_context(
+            spec, frozen=frozen, stage_id=stage_id, topic_id=topic_id
+        )[0]
+
+    def _brief_context(self, spec=None, *, frozen=None, stage_id=None, topic_id=None):
         from arkrogue.core.contracts import validate
         from arkrogue.materials.catalog.battle_details import read_stage_details
         from arkrogue.spec.battle_configuration import catalog_collection
@@ -704,9 +737,54 @@ class ArkRogue:
         key = f"{identity}@{variant}" if variant else identity
         details = read_stage_details(catalog, key, briefing=True)
         panels = build_panels(snapshot or {"stage": stage}, details, catalog)
-        result = build_briefing(snapshot or {"stage": stage}, details, panels)
+        result = build_briefing(snapshot or {"stage": stage}, details, panels, catalog)
         validate("cli/stage-briefing.schema.json", result)
-        return result
+        return (
+            result,
+            catalog,
+            details.get("ranges", {}),
+            (snapshot or {}).get("operators", []),
+        )
+
+    def _range(
+        self,
+        analyze,
+        spec,
+        *,
+        op,
+        frozen=None,
+        stage_id=None,
+        topic_id=None,
+        module=None,
+        override_range_id=None,
+        extra_relative_tiles=(),
+        **options,
+    ):
+        from arkrogue.spec.range_analysis import resolve_operator_ranges
+
+        brief, catalog, ranges, operators = self._brief_context(
+            spec, frozen=frozen, stage_id=stage_id, topic_id=topic_id
+        )
+        profile = resolve_operator_ranges(
+            catalog,
+            op,
+            ranges=ranges,
+            operators=operators,
+            module=module,
+            override_range_id=override_range_id,
+            extra_relative_tiles=extra_relative_tiles,
+        )
+        return analyze(brief, profile, **options)
+
+    def check_range(self, spec=None, **options):
+        from arkrogue.spec.range_analysis import check_placement
+
+        return self._range(check_placement, spec, **options)
+
+    def find_range(self, spec=None, **options):
+        from arkrogue.spec.range_analysis import find_placements
+
+        return self._range(find_placements, spec, **options)
 
     def scout(
         self, spec=None, *, frozen=None, pid=None, speed_scale=None, sample_interval=15

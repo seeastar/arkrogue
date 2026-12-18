@@ -4,6 +4,9 @@ import unittest
 
 from arkrogue.core.contracts import validate
 from arkrogue.spec.briefing import build_briefing
+from arkrogue.spec.tactical import format_summary
+from arkrogue.spec.topics.effects import _record
+from types import SimpleNamespace
 
 
 def _stage():
@@ -84,6 +87,77 @@ class BriefingTest(unittest.TestCase):
             "operators": [],
         }
         self.battle = {"stage": {"id": "demo", "difficulty": 1}}
+
+    def test_economy(self):
+        brief = build_briefing(self.battle, self.details, self.panels)
+        self.assertIsNone(brief.pop("economy"))
+        validate("cli/stage-briefing.schema.json", brief)
+        geometry = self.details["geometry"]
+        geometry["options"] = dict(
+            initialCost=10,
+            maxCost=99,
+            costIncreaseTime=1,
+            characterLimit=6,
+            maxLifePoint=3,
+        )
+        geometry["runes"] = [
+            dict(_record("level_init_cost_add", value=1), difficultyMask=1),
+            dict(_record("level_init_cost_add", value=80), difficultyMask=2),
+        ]
+        self.battle["roguelike"] = {
+            "gold": 8,
+            "entry": {"initial_cost": 13},
+            "generated_effects": {
+                "runes": [_record("level_cost_increase_time_mul", scale=1.25)],
+                "outer_buffs": [
+                    _record("level_max_cost_set", value=50),
+                    _record("level_max_cost_add", max_cost=1),
+                    _record("level_life_point_add", value=2),
+                ],
+            },
+            "squad": {"id": "group"},
+            "relics": [{"id": "r", "layer": 3}],
+        }
+        catalog = SimpleNamespace(
+            data={
+                "squads": {
+                    "group": {"buffs": [_record("level_char_limit_add", value=-1)]}
+                },
+                "relics": {
+                    "r": {
+                        "buffs": [
+                            _record(
+                                "level_init_cost_add_by_layer",
+                                value=3,
+                                stack_by_res="rogue_6_gold",
+                                stack_by_res_cnt=3,
+                            ),
+                            _record("layer_level_char_limit_add", value=1),
+                        ]
+                    }
+                },
+            }
+        )
+        brief = build_briefing(self.battle, self.details, self.panels, catalog)
+        validate("cli/stage-briefing.schema.json", brief)
+        self.assertEqual(brief["economy"]["base"]["initial_cost"], 10)
+        self.assertEqual(
+            brief["economy"]["effective"],
+            dict(
+                initial_cost=20,
+                max_cost=51,
+                cost_increase_time=1.25,
+                character_limit=8,
+                max_life_point=5,
+                cost_per_second=0.8,
+            ),
+        )
+        self.assertEqual(brief["economy"]["modifiers"][-1]["source"], "r")
+        text = format_summary(brief)
+        self.assertIn("费用 初始 20", text)
+        self.assertIn("部署上限 8", text)
+        self.assertIn("0.80/秒", text)
+        self.assertLessEqual(len(text.encode()), 3072)
 
     def test_selection_replaces_boxes_and_times_teleport(self):
         self.battle["roguelike"] = {

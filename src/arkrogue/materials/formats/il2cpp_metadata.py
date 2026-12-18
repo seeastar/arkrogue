@@ -96,6 +96,7 @@ TABLE_SCHEMA_ROOTS = (
     "Torappu.RoguelikeTopicTable",
     "Torappu.SkillDataBundle",
     "Torappu.SkinTable",
+    "Torappu.StageTable",
     "Torappu.UniEquipTable",
 )
 

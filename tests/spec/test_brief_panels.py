@@ -40,6 +40,8 @@ class BriefPanelTests(unittest.TestCase):
                     "hp": 100,
                     "atk": 200,
                     "move_speed": 0.5,
+                    "base_attack_time": 2,
+                    "attack_speed": 80,
                 },
                 {"id": "excluded", "class_type": 0, "atk": 200},
                 {"id": "other", "class_type": 1, "hp": 100},
@@ -49,6 +51,8 @@ class BriefPanelTests(unittest.TestCase):
         self.assertEqual(
             (boss["atk"], boss["hp"], boss["move_speed"]), (331.2, 121, 0.4)
         )
+        self.assertEqual(boss["attack_interval"], 2.5)
+        self.assertIsNone(other["attack_interval"])
         self.assertTrue(boss["is_boss"])
         self.assertEqual(excluded["atk"], 200)
         self.assertIsNone(excluded["hp"])
@@ -132,6 +136,7 @@ class BriefPanelTests(unittest.TestCase):
     def test_bound_dynamic_runes_and_two_stage_precision(self):
         attrs = {
             "maxHp": 1325,
+            "baseAttackTime": 1.2,
             "atk": 325,
             "def": 310,
             "magicResistance": 0,
@@ -349,6 +354,7 @@ class BriefPanelTests(unittest.TestCase):
         panels = build_panels(snapshot, details, catalog)
         self.assertEqual(panels["unmodeled_effects"], [])
         op = panels["operators"][0]
+        self.assertEqual((op["base_attack_time"], op["attack_interval"]), (1.2, 0.9917))
         # stage1: hp=round(1325*2)=2650, atk=round(325*2.15)=699, def=round((310+50)*1.15)=414
         # stage2: hp=2650*(1+0.24)=3286, atk=699*(1+0.24+0.4)=1146.36
         self.assertEqual((op["hp"], op["atk"], op["def"]), (3286.0, 1146.36, 414.0))
