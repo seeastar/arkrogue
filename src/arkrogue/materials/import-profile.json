@@ -65,6 +65,9 @@
     "GameAssembly.dll",
     "Arknights_Data/PersistentData/Bundles/hot_update_list.json"
   ],
+  "bundle_patterns": [
+    "battle/\\[pack\\]common(?:\\.[0-9a-f]{6})?\\.ab"
+  ],
   "table_stems": [
     "gamedata/battle/battle_misc_table",
     "gamedata/battle/buff_template_data",

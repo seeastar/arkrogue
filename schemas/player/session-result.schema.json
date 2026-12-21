@@ -36,6 +36,13 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "experiment_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
     "input": {
       "$ref": "battle-input.schema.json"
     }

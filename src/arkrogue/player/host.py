@@ -75,6 +75,8 @@ class PlayerHost:
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
+        pipe_busy_grace_seconds: float = 30.0,
+        idle_pipe_busy_grace_seconds: float = 10.0,
     ):
         self.state = Path(state)
         if headless and review_result:
@@ -82,6 +84,8 @@ class PlayerHost:
         self._headless = headless
         self._speed_scale = speed_scale
         self._review_result = review_result
+        self._pipe_busy_grace_seconds = float(pipe_busy_grace_seconds)
+        self._idle_pipe_busy_grace_seconds = float(idle_pipe_busy_grace_seconds)
         self.resources = resources
         self.resource_context = resource_context
         self.layout = ResourceLayout(self.state)
@@ -210,6 +214,17 @@ class PlayerHost:
         elif state == PlayerState.Cleaning and self._uncertain in ("end", "restart"):
             self._uncertain = None
 
+    def _pipe_busy_grace(self):
+        state = self._last.get("state")
+        if self._operation is not None or state in (
+            PlayerState.Ready,
+            PlayerState.Running,
+            PlayerState.Finished,
+            PlayerState.Cleaning,
+        ):
+            return self._pipe_busy_grace_seconds
+        return self._idle_pipe_busy_grace_seconds
+
     def _observe(self, *, waiting_for_environment=False):
         if not self.running:
             return self.snapshot()
@@ -231,16 +246,36 @@ class PlayerHost:
         except OSError as error:
             if self._last.get("state") == "starting":
                 return self.snapshot()
-            if getattr(error, "winerror", None) == 231:
-                # Unity loads public tables on the same thread that serves the pipe.
+            winerr = getattr(error, "winerror", None)
+            if winerr in (231, 10054, 121):
+                # Unity serves the pipe on the same thread as table loads and report writes.
                 if waiting_for_environment:
                     return self.snapshot()
                 if self._pipe_busy_since is None:
                     self._pipe_busy_since = time.monotonic()
-                if time.monotonic() - self._pipe_busy_since < 3:
-                    return self.snapshot()
+                elapsed = time.monotonic() - self._pipe_busy_since
+                grace = self._pipe_busy_grace()
+                if elapsed < grace:
+                    snap = self.snapshot()
+                    snap["pipe_busy"] = True
+                    snap["pipe_busy_seconds"] = round(elapsed, 2)
+                    snap["pipe_busy_winerror"] = winerr
+                    return snap
+            alive = self._process.exit_code() is None
+            stage = (
+                self._operation
+                or self._last.get("phase")
+                or str(self._last.get("state"))
+            )
+            busy_sec = (
+                round(time.monotonic() - self._pipe_busy_since, 2)
+                if self._pipe_busy_since is not None
+                else 0.0
+            )
             raise self.failure(
-                "Player 状态通信失败：" + str(error),
+                f"Player 状态通信失败（stage={stage}, busy_seconds={busy_sec}, "
+                f"process_alive={alive}, pid={self._process.pid}, "
+                f"session={self._last.get('session')}）：{error}",
                 code="player.communication_failed",
                 phase="status",
             ) from error

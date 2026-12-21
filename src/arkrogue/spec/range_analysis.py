@@ -1,5 +1,7 @@
 """Static tile coverage. Coordinates are (row, column) from the bottom left."""
 
+from collections import defaultdict
+
 from .operator_query import operator_detail, resolve_operator
 from .tactical import mechanism
 
@@ -140,7 +142,107 @@ def _routes(brief):
     return {(r["extra"], r["route_index"]): _route_cells(r) for r in brief["routes"]}
 
 
-def check_placement(brief, profile, *, row, col, direction):
+def _tracks(brief, scout, targets):
+    if scout is None:
+        if targets:
+            raise ValueError("--target-enemy 需要 --scout")
+        return None
+    interval = scout["sample_interval"]
+    if interval < 1:
+        raise ValueError("侦察采样间隔必须大于零")
+    known = {e["id"] for sample in scout["samples"] for e in sample["enemies"]}
+    selected = set()
+    for target in targets:
+        matches = {
+            e["id"]
+            for e in brief["panels"]["enemies"]
+            if target in (e["name"], e["id"])
+        }
+        if not matches and target not in known:
+            raise ValueError(f"未找到目标敌人 {target}")
+        selected.update(matches or {target})
+    spawns = {}
+    leaks = {}
+    for event in scout["events"]:
+        if event["kind"] == "enemy_spawned":
+            spawns[event["instance_uid"]] = event["frame"]
+        elif event["kind"] == "enemy_leaked":
+            leaks[event["instance_uid"]] = event["frame"]
+    tracks = defaultdict(list)
+    finish = scout["duration_frames"] + 1
+    for sample in scout["samples"]:
+        frame = sample["frame"]
+        for enemy in sample["enemies"]:
+            if selected and enemy["id"] not in selected:
+                continue
+            uid = enemy["instance_uid"]
+            start = max(frame, spawns.get(uid, frame))
+            stop = min(frame + interval, leaks.get(uid, finish), finish)
+            if start < stop:
+                tracks[_point(enemy)].append((start, stop, uid, enemy["id"]))
+    return tracks
+
+
+def _windows(tracks, area):
+    # Each sample covers a half-open interval, clipped at the exit or final frame.
+    segments = []
+    last = {}
+    changes = defaultdict(int)
+    for start, stop, uid, key in sorted(
+        item for cell in area for item in tracks.get(cell, ())
+    ):
+        row = last.get(uid)
+        if row is None or row["leave_frame"] < start:
+            row = {
+                "id": key,
+                "instance_uid": uid,
+                "enter_frame": start,
+                "leave_frame": stop,
+            }
+            segments.append(row)
+            last[uid] = row
+        else:
+            row["leave_frame"] = max(row["leave_frame"], stop)
+    total = 0
+    for row in segments:
+        start, stop = row["enter_frame"], row["leave_frame"]
+        changes[start] += 1
+        changes[stop] -= 1
+        row["frames"] = stop - start
+        row["seconds"] = (stop - start) / 30
+        total += stop - start
+    peak = active = 0
+    peak_frame = None
+    for frame in sorted(changes):
+        active += changes[frame]
+        if active > peak:
+            peak = active
+            peak_frame = frame
+    return {
+        "enemy_windows": segments,
+        "total_target_frames": total,
+        "peak_concurrent_enemies": peak,
+        "peak_frame": peak_frame,
+    }
+
+
+def _engagement(tracks, areas, scope="both"):
+    if tracks is None:
+        return {}
+    data = {mode: _windows(tracks, area) for mode, area in areas.items()}
+    active = list(data.values()) if scope == "both" else [data[scope]]
+    return {
+        **data,
+        **{
+            metric: min(row[metric] for row in active)
+            for metric in ("total_target_frames", "peak_concurrent_enemies")
+        },
+    }
+
+
+def check_placement(
+    brief, profile, *, row, col, direction, scout=None, target_enemy=()
+):
     board = {_point(t): t for t in brief["map"]["tiles"]}
     origin = row, col
     if origin not in board or not _legal(board[origin], profile["position"]):
@@ -170,6 +272,7 @@ def check_placement(brief, profile, *, row, col, direction):
         "col": col,
         "dir": direction,
         "hit_devices": hits,
+        **_engagement(_tracks(brief, scout, target_enemy), areas),
         "covered_routes": routes,
         **{mode + "_tiles": sorted(area) for mode, area in areas.items()},
     }
@@ -185,7 +288,19 @@ def find_placements(
     cover_route=(),
     scope="both",
     limit=20,
+    scout=None,
+    target_enemy=(),
+    sort_by=None,
 ):
+    tracks = _tracks(brief, scout, target_enemy)
+    sort_by = sort_by or ("target_frames" if scout is not None else "route_tiles")
+    metrics = {
+        "target_frames": "total_target_frames",
+        "peak_enemies": "peak_concurrent_enemies",
+        "route_tiles": "covered_route_tiles",
+    }
+    if sort_by not in metrics or (sort_by != "route_tiles" and scout is None):
+        raise ValueError("实测站位排序需要 --scout 和有效的 --sort-by")
     if limit < 0 or scope not in ("normal", "skill", "both"):
         raise ValueError("站位筛选范围或数量上限无效")
     board = {_point(t): t for t in brief["map"]["tiles"]}
@@ -227,9 +342,10 @@ def find_placements(
                     "col": origin[1],
                     "dir": direction,
                     "covered_route_tiles": score,
+                    **_engagement(tracks, areas, scope),
                 }
             )
-    results.sort(key=lambda r: -r["covered_route_tiles"])
+    results.sort(key=lambda r: -r[metrics[sort_by]])
     return {
         **_metadata(profile),
         "scope": scope,

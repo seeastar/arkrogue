@@ -1,12 +1,24 @@
 #pragma once
 
 #include "battle_inspection.h"
+#include <functional>
 
 namespace ark {
 
 // 只在当前 Unity 回调内使用。跨帧保存 Unit 副本，不保存托管对象。
 class BattleStateView {
 public:
+    struct FieldDiagnostics {
+        std::function<void(std::string_view callback, std::optional<std::uint32_t> unit_uid,
+                           std::string_view unit_id, std::string_view field,
+                           std::string_view message)> on_error;
+        void Report(std::string_view callback, std::optional<std::uint32_t> unit_uid,
+                    std::string_view unit_id, std::string_view field,
+                    std::string_view message) const noexcept {
+            if (!on_error) return;
+            try { on_error(callback, unit_uid, unit_id, field, message); } catch (...) {}
+        }
+    };
     struct Unit {
         std::uint32_t uid;
         std::string id, kind;
@@ -110,21 +122,30 @@ public:
     };
     BattleStateView(il2cpp::Runtime& runtime, il2cpp::Object* controller, const BattleInspection& inspection)
         : runtime_(runtime), controller_(controller), inspection_(inspection) {}
-    std::vector<Unit> Units(bool character) const;
+    enum class ReadMode { Full, Events, EventsWithPosition };
+    std::vector<Unit> EventUnits(bool character, bool sample_position, FieldDiagnostics* diag) const;
+    struct TileState {
+        int row, col;
+        std::string key, buildable;
+        bool deployable;
+        std::optional<std::uint32_t> occupant;
+        std::vector<std::string> effects;
+    };
+    std::optional<TileState> Tile(int row, int col) const;
     GlobalState ReadGlobal() const;
     std::vector<UnitDetail> UnitDetails(bool character) const;
     std::optional<UnitDetail> FindUnit(bool character, std::optional<std::uint32_t> uid, std::string_view id) const;
     std::vector<CardState> CardStates() const;
     std::vector<DeviceState> DeviceStates() const;
-    std::string SnapshotJson() const;
-    std::string GlobalFields() const;
-    std::string UnitFields(il2cpp::Object* unit, bool character) const;
-    std::vector<std::string> Cards() const;
-    std::vector<std::string> Devices() const;
+    std::string SnapshotJson(FieldDiagnostics* diag = nullptr) const;
+    std::string GlobalFields(FieldDiagnostics* diag = nullptr) const;
+    std::string UnitFields(il2cpp::Object* unit, bool character, FieldDiagnostics* diag = nullptr) const;
+    std::vector<std::string> Cards(FieldDiagnostics* diag = nullptr) const;
+    std::vector<std::string> Devices(FieldDiagnostics* diag = nullptr) const;
 
 private:
-    Unit ReadUnit(il2cpp::Object* unit, bool character, bool friendly) const;
-    UnitDetail ReadUnitDetail(il2cpp::Object* unit, bool character, bool friendly) const;
+    Unit ReadUnit(il2cpp::Object* unit, bool character, bool friendly, FieldDiagnostics* diag = nullptr, ReadMode mode = ReadMode::Full) const;
+    UnitDetail ReadUnitDetail(il2cpp::Object* unit, bool character, bool friendly, FieldDiagnostics* diag = nullptr) const;
     il2cpp::Runtime& runtime_;
     il2cpp::Object* controller_;
     const BattleInspection& inspection_;

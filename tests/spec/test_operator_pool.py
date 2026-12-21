@@ -19,7 +19,7 @@ class OperatorPoolTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            cls.catalog = Catalog.load()
+            cls.catalog = Catalog.load(topic_id="rogue_6")
         except FileNotFoundError as error:
             raise unittest.SkipTest("需要本地客户端生成的目录") from error
 

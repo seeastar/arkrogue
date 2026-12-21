@@ -163,6 +163,68 @@ class DiagnosticsCliTests(unittest.TestCase):
         self.assertIn("[生效清单]", output)
         self.submit.assert_called_once()
 
+    def test_batch_catalog_by_ids_and_spec(self):
+        from tests.spec.test_catalog_operator_search import catalog
+
+        self.catalog.data.update(catalog().data)
+        self.catalog.data["operators"]["second"] = dict(
+            self.catalog.data["operators"]["unit"], id="second", name="莫菲丝"
+        )
+        self.write_spec({"operators": ["莫菲丝", {"id": "unit"}]})
+        code, output, error = self.call(
+            "catalog", "operators", "--spec", "@" + str(self.spec_path), "--json"
+        )
+        self.assertEqual(code, 0, error)
+        rows = json.loads(output)
+        self.assertEqual([r["id"] for r in rows], ["second", "unit"])
+        self.assertEqual(rows[0]["talents"][0]["description"], "反隐")
+        self.assertEqual(rows[0]["modules"][0]["id"], "m")
+        code, output, error = self.call(
+            "catalog",
+            "operators",
+            "--ids",
+            "unit, 莫菲丝",
+            "--include",
+            "skills",
+            "--compact",
+            "--json",
+        )
+        self.assertEqual(code, 0, error)
+        rows = json.loads(output)
+        self.assertEqual([r["id"] for r in rows], ["unit", "second"])
+        self.assertNotIn("modules", rows[0])
+        self.assertNotIn("talents", rows[0])
+        self.assertNotIn("blackboard", rows[0]["skills"][0])
+        self.assertIn(
+            "一击",
+            self.call("catalog", "operators", "--ids", "unit", "--include", "skills")[
+                1
+            ],
+        )
+        code, output, error = self.call("catalog", "operators", "--ids", "unit,莫菲斯")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("莫菲丝", error)
+        self.catalog.data["operators"]["unit"]["name"] = "莫菲丝"
+        code, output, error = self.call("catalog", "operator", "莫菲丝")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("名称对应多个编号", error)
+
+    def test_module_argument_files(self):
+        module = {"id": "m", "level": 1}
+        self.write_spec(module)
+        for path in (str(self.spec_path), "@" + str(self.spec_path)):
+            code, output, error = self.call(
+                "draft",
+                "--stage",
+                "fixture_stage",
+                "--op",
+                "fixture_operator",
+                "--module",
+                path,
+            )
+            self.assertEqual(code, 0, error)
+            self.assertEqual(json.loads(output)["defaults"]["module"], module)
+
     def test_catalog_metadata_is_available_and_list_text_is_unchanged(self):
         def read(kind, *args):
             code, output, error = self.call("catalog", kind, *args, "--json")

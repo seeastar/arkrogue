@@ -49,6 +49,22 @@ def resolve_name(value, rows, path, *, name_fields=("name",)):
         ]
     if len(matches) != 1:
         cause = "名称对应多个编号：" + "、".join(matches) if matches else "未找到"
+        if not matches and isinstance(value, str) and value:
+            from difflib import get_close_matches
+
+            distinct_names = getattr(rows, "distinct_names", None)
+            if distinct_names is not None and name_fields == ("name",):
+                names = distinct_names()
+            else:
+                names = {
+                    row[field]
+                    for _, row in rows.items()
+                    for field in name_fields
+                    if isinstance(row.get(field), str)
+                }
+            nearby = get_close_matches(value, sorted(names), n=3, cutoff=0.5)
+            if nearby:
+                cause += "，相近名称：" + "、".join(nearby)
         raise ConfigurationError(f"{value}：{cause}", path=path)
     return matches[0]
 
@@ -191,6 +207,142 @@ def _operator(row, defaults, catalog, index, topic_id):
     if masters:
         operator["battle_masters"] = masters
     return operator
+
+
+def _module_alternatives(entry, operator, catalog):
+    modules_col = catalog_collection(catalog.data, "modules")
+    alternatives = []
+    for module_id in entry["module_ids"]:
+        choice = modules_col.get(module_id)
+        if not choice:
+            continue
+        if (
+            not choice["selectable"]
+            or choice["char_id"] != entry["base_id"]
+            or choice["template_id"] != operator["template_id"]
+        ):
+            continue
+        is_special = bool(choice["raw"]["isSpecialEquip"])
+        unlocked = _unlocked(
+            {"phase": choice["unlock_phase"], "level": choice["unlock_level"]},
+            operator,
+        )
+        topic_compatible = True
+        note = ""
+        if is_special:
+            phases = choice.get("battle_data", {}).get("phases") or ()
+            phase = next(
+                (p for p in phases if p["equipLevel"] == choice["max_level"]),
+                phases[-1] if phases else None,
+            )
+            game_tags = {
+                part["validInGameTag"]
+                for part in (phase or {}).get("parts") or ()
+                if part.get("validInGameTag")
+            }
+            if game_tags and "roguelike" not in game_tags:
+                topic_compatible = False
+                note = f"仅适配模式：{', '.join(sorted(game_tags))}"
+            else:
+                note = '特限模组（module="max" 会默认排除）'
+        if not unlocked:
+            req_phase = choice["unlock_phase"]
+            req_level = choice["unlock_level"]
+            unlock_note = f"需精英化 {req_phase} 等级 {req_level}"
+            note = f"{note}；{unlock_note}" if note else unlock_note
+        alternatives.append(
+            {
+                "id": module_id,
+                "name": choice["name"],
+                "max_level": choice["max_level"],
+                "is_special": is_special,
+                "topic_compatible": topic_compatible,
+                "unlocked": unlocked,
+                "note": note,
+            }
+        )
+    return alternatives
+
+
+def resolve_module_diagnostics(raw_row, defaults, operator, catalog):
+    """Build transparent module_resolution diagnostics without altering selection semantics."""
+    entry = entry_for(catalog, operator["id"], operator["template_id"])
+    alternatives = _module_alternatives(entry, operator, catalog)
+    if isinstance(raw_row, dict) and "module" in raw_row:
+        requested = {"value": raw_row["module"], "source": "operator"}
+    elif isinstance(defaults, dict) and "module" in defaults:
+        requested = {"value": defaults["module"], "source": "defaults"}
+    else:
+        requested = {"value": None, "source": "omitted"}
+
+    selected = operator.get("module")
+    effective = None
+    if selected is not None:
+        info = catalog_collection(catalog.data, "modules")[selected["id"]]
+        effective = {
+            "id": selected["id"],
+            "level": selected["level"],
+            "name": info["name"],
+            "is_special": bool(info["raw"]["isSpecialEquip"]),
+        }
+
+    excluded_specials = [
+        alt
+        for alt in alternatives
+        if alt["is_special"] and alt["topic_compatible"] and alt["unlocked"]
+    ]
+    warn = False
+    if effective is not None:
+        status = "equipped"
+        if (
+            requested["value"] == "max"
+            and excluded_specials
+            and not effective["is_special"]
+        ):
+            special_ids = "、".join(alt["id"] for alt in excluded_specials)
+            reason = (
+                f"已装备常规模组 {effective['id']} {effective['level']} 级；"
+                f'请求 module="max" 已按规则排除特限模组 {special_ids}。'
+            )
+            warn = True
+        else:
+            reason = f"已装备模组 {effective['id']} {effective['level']} 级。"
+    elif requested["value"] is None and requested["source"] in ("operator", "defaults"):
+        status = "disabled"
+        reason = f"已按 {requested['source']} 配置显式关闭模组。"
+    elif not alternatives:
+        status = "none_available"
+        reason = "该干员当前无可选战斗模组。"
+    elif requested["value"] == "max" and excluded_specials:
+        status = "excluded_special_by_max"
+        special_ids = "、".join(alt["id"] for alt in excluded_specials)
+        reason = (
+            f'请求 module="max"，已按规则排除特限模组 {special_ids}，'
+            "且无其他已解锁常规模组，因此实际未装备模组。"
+        )
+        warn = True
+    elif not any(
+        alt["topic_compatible"] and not alt["is_special"] and alt["unlocked"]
+        for alt in alternatives
+    ):
+        status = "unlocked_insufficient"
+        reason = "当前练度未解锁任何可用常规模组，因此实际未装备模组。"
+    else:
+        status = "disabled"
+        reason = (
+            "未指定模组，因此实际未装备模组。"
+            if requested["source"] == "omitted"
+            else "实际未装备模组。"
+        )
+
+    resolution = {
+        "requested": requested,
+        "effective": effective,
+        "status": status,
+        "reason": reason,
+        "available_alternatives": alternatives,
+    }
+    return resolution, warn
 
 
 def _unlocked(condition, operator):
@@ -353,7 +505,14 @@ def inspect_spec(spec, catalog, *, overrides=None, stage_details=None):
         details,
     )
     summary = configuration_summary(config, catalog, compiled=compiled)
-    for row, operator in zip(summary["operators"], config["operators"]):
+    defaults = spec.get("defaults") if isinstance(spec.get("defaults"), dict) else {}
+    raw_operators = (
+        spec.get("operators") if isinstance(spec.get("operators"), list) else []
+    )
+    op_names = catalog_collection(catalog.data, "operators")
+    for idx, (row, operator) in enumerate(
+        zip(summary["operators"], config["operators"])
+    ):
         if operator.get("battle_masters"):
             row["battle_masters"] = operator["battle_masters"]
         row.update(
@@ -371,6 +530,20 @@ def inspect_spec(spec, catalog, *, overrides=None, stage_details=None):
                 )
             }
         )
+        raw_row = raw_operators[idx] if idx < len(raw_operators) else {}
+        resolution, should_warn = resolve_module_diagnostics(
+            raw_row, defaults, operator, catalog
+        )
+        row["module_resolution"] = resolution
+        if should_warn:
+            op_name = op_names[operator["id"]]["name"]
+            warnings.append(
+                issue(
+                    f"/operators/{idx}/module",
+                    "cli.module_special_excluded_by_max",
+                    f"{op_name}：{resolution['reason']}",
+                )
+            )
     return validation_result(
         warnings=warnings, hints=hints, summary=summary, battle_input=frozen
     )

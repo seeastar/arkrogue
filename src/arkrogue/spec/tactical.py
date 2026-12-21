@@ -90,7 +90,95 @@ def _short(value, size):
     return text if len(text) <= size else text[:size] + "…"
 
 
+def _module_summary(module):
+    # 各级属性是该等级的总加成，不能跨等级相加。
+    level = max(module["levels"], key=lambda row: row["level"])
+    parts = [f"{level['level']}级"]
+    bonuses = [
+        f"{attr['label']} {attr['value']:+g}"
+        for attr in level["attributes"]
+        if attr["value"] != 0
+    ]
+    if bonuses:
+        parts.append("、".join(bonuses))
+    changes = [
+        label
+        for field, label in (("trait_changes", "特性"), ("talent_changes", "天赋"))
+        if any(change["active"] for change in level[field])
+    ]
+    if changes:
+        parts.append("改写" + "和".join(changes))
+    tag = ""
+    if module.get("equipped"):
+        tag = "[已装备]"
+    elif module.get("is_special"):
+        tag = "[特限·未装备]"
+    elif "equipped" in module:
+        tag = "[未装备]"
+    prefix = f"{tag}" if tag else ""
+    module_id = f"({module['module_id']})" if module.get("module_id") else ""
+    return f"{prefix}{module['name']}{module_id}（{'，'.join(parts)}）"
+
+
 def format_summary(brief):
+    text = _base_summary(brief)
+    if "roster_options" not in brief:
+        return text
+    lines = [
+        text,
+        "",
+        "## 编队可选技能与模组",
+        "",
+        "|干员|当前实际模组|技能（初始技力/消耗，持续秒数或模式）|全部可选模组|",
+        "|---|---|---|---|",
+    ]
+    notes = []
+    for row in brief["roster_options"]:
+        skills = []
+        for skill in row["skills"]:
+            duration = (
+                skill["duration"]
+                if skill["duration_mode"] == "timed"
+                else skill["duration_mode"]
+            )
+            initial = skill["initial_sp"] if skill["initial_sp"] is not None else "?"
+            cost = skill["sp_cost"] if skill["sp_cost"] is not None else "?"
+            kind = {
+                "time": "自动",
+                "attack": "攻击",
+                "taken_damage": "受击",
+                "passive": "被动",
+            }.get(skill["sp_type_name"], "?")
+            mode = {
+                "ammo": "弹药",
+                "instant": "瞬发",
+                "infinite": "无限",
+                None: "?",
+            }.get(duration, duration)
+            skills.append(
+                f"{skill['index']}.{skill['name']} {kind} {initial}/{cost}，{mode}"
+            )
+        equipped = row.get("equipped_module")
+        equipped_text = (
+            f"{equipped['id']} {equipped['level']}级" if equipped else "无模组"
+        )
+        modules = [_module_summary(item) for item in row["modules"]]
+        if not equipped and any(item.get("is_special") for item in row["modules"]):
+            special_names = "、".join(
+                item["module_id"] for item in row["modules"] if item.get("is_special")
+            )
+            notes.append(
+                f'- 提醒：{row["name"]}当前未装备模组，但存在可用特限模组 {special_names}（module="max" 默认排除特限模组）。'
+            )
+        lines.append(
+            f"|{row['name']}|{equipped_text}|{'；'.join(skills) or '无'}|{'；'.join(modules) or '无'}|"
+        )
+    if notes:
+        lines.extend(["", *notes])
+    return "\n".join(lines)
+
+
+def _base_summary(brief):
     for compact in (False, True):
         lines = _summary_lines(brief, compact)
         text = "\n".join(line.rstrip() for line in lines)

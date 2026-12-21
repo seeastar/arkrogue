@@ -1,7 +1,8 @@
 """CLI for authored battle-axis preflight, attempts, and comparison."""
 
-from pathlib import Path
 import sys
+
+from .json_input import json_path
 
 from arkrogue.core.files import atomic_json
 from arkrogue.core.runtime_paths import resolve_runtime_paths
@@ -23,8 +24,8 @@ def add_axis_commands(commands):
     operations = parser.add_subparsers(dest="axis_command", required=True)
     for name, label in (("validate", "战前检查"), ("replay", "发起并归档回放")):
         entry = operations.add_parser(name, help=label)
-        entry.add_argument("plan", type=Path)
-        entry.add_argument("--frozen", type=Path, required=True)
+        entry.add_argument("plan", type=json_path)
+        entry.add_argument("--frozen", type=json_path, required=True)
         entry.add_argument("--executor", choices=MODES, required=True)
         entry.add_argument("--json", action="store_true", help="以 JSON 输出")
         if name == "replay":
@@ -32,8 +33,8 @@ def add_axis_commands(commands):
                 "--timeout", type=float, default=600, help="提交后超时秒数"
             )
     compare = operations.add_parser("compare", help="比较两次具备可比身份的尝试")
-    compare.add_argument("left", type=Path)
-    compare.add_argument("right", type=Path)
+    compare.add_argument("left", type=json_path)
+    compare.add_argument("right", type=json_path)
     compare.add_argument("--json", action="store_true", help="以 JSON 输出")
 
 

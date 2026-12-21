@@ -23,6 +23,22 @@
 - `api.device(uid_or_pos_or_id)` / `api.devices()`：查询场上装置（`pos` 为 `{ row = r, col = c }`）
 - `api.in_attack_range(attacker_uid_or_table, target_uid_or_table)`：判断目标当前格是否位于攻击者实时展开的 `attack_range_tiles` 内
 
+### 手牌字段
+
+`api.card()` 返回单张手牌，`api.cards()` 返回的列表中每项都有相同字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `card_uid` | 本场手牌编号，同名多张时用它指定手牌 |
+| `id` | 干员或召唤物编号 |
+| `kind` | 手牌类别 |
+| `cost` | 当前部署费用 |
+| `in_hand` | 是否在待部署区 |
+| `ready_to_spawn` | 手牌是否就绪，目标格还需用 `api.can_deploy` 检查 |
+| `respawn_remaining_seconds` | 剩余再部署秒数 |
+| `remaining_count` | 剩余数量 |
+| `occupies_deploy_limit` | 是否占用部署位 |
+
 ### 我方单位常用字段（`api.unit()`）
 - 身份与位置：`uid` / `instance_uid`、`card_uid`、`owner_uid`、`id`、`kind`（`operator`/`token`/`trap`）、`row`、`col`、`world_x`、`world_y`、`direction`、`attack_range_tiles`
 - 生存与属性：`hp`、`max_hp`、`shield`、`barrier`、`atk`、`def`、`magic_res`、`attack_speed`、`block_cnt`、`blocked_enemy_uids`、`is_invincible`、`abnormal_flags`（键集合表，如 `u.abnormal_flags.stunned`）
@@ -43,12 +59,18 @@
 所有操作走原版玩家合法路径（校验费用/CD/部署位/地块），默认走 `paused_ui` 立即生效路径（也可传 `phase = "queue"`）：
 
 - `local uid, err_code, err_msg = api.deploy(card_uid_or_id, row, col, dir, { reason = "...", phase = "paused_ui" })`
-  - `dir` 为 `"up" | "right" | "down" | "left"`；成功返回新生成单位的 `instance_uid`（天然区分同名多实例召唤物）。
+  - `dir` 为 `"up" | "right" | "down" | "left"`；生成独立单位时返回该单位的 `instance_uid`。
 - `api.skill(uid_or_id, { extra = "", reason = "...", phase = "paused_ui" })`
   - 支持开启技能，也支持在 `can_manual_stop` / `can_retrigger_skill` 为真时手动提前关闭或二段触发。
 - `api.withdraw(uid_or_id, { reason = "...", phase = "paused_ui" })`
 - `api.interact_device(uid_or_pos_table, { extra = "", reason = "...", phase = "paused_ui" })`
 - `api.paused_batch(function() ... end)`：在单次原版 `UI_CONTROLLER` 暂停内原子执行多个同帧操作并自动恢复。
+
+### 同帧刷新与返回值
+
+开启技能后，`attack_range_tiles` 可能仍是开技前的范围。部署召唤物后，`skill_ammo` 和 `remaining_count` 也可能延迟刷新。在协程中用 `api.wait_frames(1)` 等到下一逻辑帧，再重新查询。不要在暂停批次中等待。
+
+风雪之眼等附着或瞬发部署如果没有独立实例，成功时返回 `true`。只有数字返回值可以用作实例编号。失败返回 `nil`、错误码和说明。
 
 ## 4. 协程等待、并行触发器与可解释性 API
 
@@ -83,16 +105,35 @@ if api.unit("char_151_myrtle") then
 end
 ```
 
-### 弹药制技能手动提前关闭
+### 撤退过期召唤物为下一次部署腾格
+
+记录自己部署的实例编号和计划结束帧。只在召唤物已完成任务、允许撤退且仍占用目标格时执行。
+
 ```lua
-api.skill(wisdel, { reason = "开启爆裂黎明" })
-api.wait_until("wisdel_early_stop", function()
-    local u = api.unit(wisdel)
-    return u and u.skill_is_ammo and u.skill_max_ammo and u.skill_max_ammo > 0
-        and u.skill_ammo <= 2 and u.can_manual_stop
-end, { timeout_seconds = 30 })
-if api.unit(wisdel) and api.unit(wisdel).can_manual_stop then
-    api.skill(wisdel, { reason = "保留最后 2 发提前关技能回转" })
+local function free_tile(uid, row, col, end_frame)
+    if type(uid) ~= "number" or api.frame() < end_frame then return end
+    local u = api.unit(uid)
+    if u and u.kind == "token" and u.row == row and u.col == col then
+        api.withdraw(uid, { reason = "阻挡任务结束，为下一次部署腾格" })
+    end
+end
+```
+
+### 按战况提前关闭弹药或存子技能
+
+以望的三技能为例，先看范围内还有没有值得消耗弹药的目标，再比较剩余弹药和可接收返还的棋子数量。下例由策略根据存量上限计算空位，根据下一波到达时间和回转时间计算最晚关技帧。有目标时继续输出。没有目标时，若返还会溢出且时间充足，可以先落子。
+
+```lua
+local function stop_if_idle(uid, free_slots, latest_stop)
+    local u = api.unit(uid)
+    if not u or not u.skill_active or not u.can_manual_stop then return end
+    for _, enemy in ipairs(api.enemies()) do
+        if not enemy.is_invincible and api.in_attack_range(u, enemy) then return end
+    end
+    if u.skill_ammo and (u.skill_ammo <= free_slots or api.frame() >= latest_stop)
+        and api.can_skill(uid).ok then
+        api.skill(uid, { reason = "当前无目标，提前回转以赶上下一波" })
+    end
 end
 ```
 
@@ -119,3 +160,35 @@ end
 local card = find_token_card()
 local tok_uid = api.deploy(card.card_uid, 3, 4, "right", { reason = "部署召唤物" })
 ```
+
+
+## 参数、地块与提前结束
+
+`lua run --params .local/params.json --param column=3` 在加载脚本前设置全局表 `PARAMS`，后传的同名参数覆盖文件值。未传时为空表。对象上限为 32 KiB，数组从 1 开始，空值映射为 nil。
+
+~~~lua
+function main()
+    local tile = api.tile(4, PARAMS.column or 3)
+    if not tile or not tile.deployable_now then
+        api.abort("预定高台不可用")
+    end
+end
+~~~
+
+在逻辑帧内调用 `api.tile(row,col)`。越界返回空值。结果包含坐标、`tile_key`、`buildable_type`、`occupant_uid`、`deployable_now` 和 `effects`。效果列表标出隐藏、手动禁放或存在效果容器。可部署判断只检查地块类型、隐藏、禁放与占位，仍需核对干员类型、费用和部署位。
+
+`api.abort(reason)` 记录现场并结束本场，战报结果为 `aborted`。`api.unit_stats(uid_or_id)` 返回累计输出、承伤、治疗、受治疗和击杀数，尚无统计时为空。同名单位优先传实例编号。战报 `combat_stats` 按实际生命变化统计，护盾吸收、元素积累及绕过结算入口的直接改血不计。最近八次受击保存在 `recent_hits`，来源未知时使用 `environment_or_unknown`。
+
+### 操作预检
+
+~~~lua
+local check = api.can_deploy(id, row, col)
+if check.ok then
+    local uid, reason = api.deploy(id, row, col, "right")
+    if not uid then api.abort(reason) end
+    api.wait_frames(1)
+    if api.can_skill(uid).ok then api.skill(uid) end
+end
+~~~
+
+两个接口只读，返回 `ok` 与 `reason`。部署预检提供当前费用、所需费用、剩余部署位、地块占用者、可部署状态、手牌状态与再部署时间。技能预检提供技能状态、技力上限、当前技力、首次触发与再次触发条件。未能解析对象时部分字段不可用。正式操作会重新校验，仍须检查返回值。

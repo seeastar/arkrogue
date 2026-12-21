@@ -174,7 +174,7 @@ class PlayerProcess:
         authenticate_host: bool = True,
         headless: bool = False,
         speed_scale: float = 1.0,
-        no_graphics: bool = True,
+        no_graphics: bool = False,
     ):
         self.state = Path(state)
         self.runtime_directory = (

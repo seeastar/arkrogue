@@ -532,32 +532,14 @@ def _prepare(
     )
 
     def resolve_camera_source():
-        from arkrogue.assets.conversion.selection import SourceDescriptor
-        from arkrogue.materials.context import client_source
-        from arkrogue.materials.formats.index_reader import Materials
-
         selected_camera = camera_source(official)
         if (
             selected_camera is not None
             and official[selected_camera].expected_sha256 is not None
         ):
             return official[selected_camera]
-        source = client_source(materials.name, state=state)
-        inputs = Materials(materials, source, verifier=verifier)
-        names = [
-            name
-            for name in inputs.entries
-            if converter.CAMERA_SCHEMA_BUNDLE.fullmatch(name)
-        ]
-        if len(names) != 1:
-            raise ValueError("Camera 转换所需官方公共包不唯一或缺失")
-        row = inputs.bundle(names[0])
-        return SourceDescriptor(
-            "fixed" if row["fixed"] else "official",
-            Path(row["path"]),
-            row["official_md5"] if row["official_digest_format"] == "md5" else None,
-            row["bytes"],
-            row["sha256"],
+        return converter.resolve_camera_schema_source(
+            materials, state=state, verifier=verifier
         )
 
     current_camera = None
@@ -571,9 +553,13 @@ def _prepare(
     def get_camera_digest(candidate_materials, candidate_files, *, resolver=None):
         source = camera_source(candidate_files)
         if source is None:
-            if resolver is None:
-                raise ValueError("Camera转换所需原版公共包未固定")
-            descriptor = resolver()
+            descriptor = (
+                converter.resolve_camera_schema_source(
+                    candidate_materials, state=state, verifier=verifier
+                )
+                if resolver is None
+                else resolver()
+            )
             path, size, digest = (
                 descriptor.path,
                 descriptor.expected_size,
@@ -593,7 +579,7 @@ def _prepare(
                 reader,
                 candidate_materials / "client",
                 verifier=verifier,
-                **({"source_resolver": resolver} if source is None else {}),
+                **({"source_resolver": lambda: descriptor} if source is None else {}),
             )
             schema_digests[digest] = converter.camera_schema_digest(*schemas)
         return schema_digests[digest]

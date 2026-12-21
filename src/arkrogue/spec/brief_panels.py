@@ -846,6 +846,27 @@ def skill_parameters(row, skill_cost_scale=1.0):
         else None,
         "duration_mode": _duration_mode(duration_type_code, duration),
         "is_ammo": duration_type_code == 1,
+        "can_manual_stop": any(
+            phrase in (rendered_desc or "")
+            for phrase in (
+                "手动停止",
+                "手动关闭",
+                "主动关闭",
+                "随时停止",
+                "主动停止",
+                "手动结束",
+            )
+        ),
+        "ammo_count": next(
+            (
+                item.get("value")
+                for item in row.get("blackboard") or []
+                if item.get("key", "").split("@")[-1] in {"trigger_time", "ammo"}
+            ),
+            None,
+        )
+        if duration_type_code == 1
+        else None,
         "has_overload": isinstance(rendered_desc, str) and "过载" in rendered_desc,
         "initial_sp": sp.get("initSp"),
         "sp_cost": sp_cost,
@@ -889,8 +910,8 @@ def _talents(entry, operator):
     return talents
 
 
-def _attributes(operator, entry, catalog):
-    trust = next(
+def _trust(operator, catalog):
+    return next(
         (
             int(percent)
             for percent, row in catalog.data["favor"]["by_percent"].items()
@@ -898,6 +919,10 @@ def _attributes(operator, entry, catalog):
         ),
         None,
     )
+
+
+def _attributes(operator, entry, catalog):
+    trust = _trust(operator, catalog)
     modules = []
     if selected := operator.get("module"):
         module = catalog_collection(catalog.data, "modules")[selected["id"]]
@@ -930,7 +955,77 @@ def _attributes(operator, entry, catalog):
     )
 
 
-def _operator(operator, slot_index, emergency, catalog, modifiers, ranges):
+def _options(operator, catalog, ranges, scale):
+    from .battle_configuration import ConfigurationError, _module
+    from .descriptions import operator_details
+    from .operator_profiles import tier_fields
+
+    tier = operator["skill_level"]
+    selected = {
+        "id": operator["id"],
+        "template_id": operator["template_id"],
+        "phase": operator["phase"],
+        "level": operator["level"],
+        "potential": operator["potential_rank"] + 1,
+        "trust": _trust(operator, catalog),
+        "skill_index": operator["skill_index"] + 1 if operator["skill_id"] else None,
+        **tier_fields(tier),
+        "module": operator.get("module"),
+    }
+    details = operator_details(selected, catalog, archive=True)
+    skills = []
+    for skill in details["skills"]:
+        if any(row["tier"] == tier and row["allowed"] for row in skill["levels"]):
+            info = _skill(
+                {"skill_id": skill["id"], "skill_level": tier}, catalog, ranges, scale
+            )
+            skills.append({"index": skill["index"], **info})
+    modules = []
+    for module in details["modules"]:
+        levels = []
+        for row in module["levels"]:
+            if not row["allowed"]:
+                continue
+            if module["special"]:
+                # Archive eligibility includes equipment for other game modes.
+                choice = {"id": module["id"], "level": row["level"]}
+                try:
+                    _module(
+                        {**selected, "module": choice},
+                        entry_for(catalog, selected["id"], selected["template_id"]),
+                        catalog,
+                        "operator",
+                    )
+                except ConfigurationError:
+                    continue
+            levels.append(row)
+        if levels:
+            equipped_mod = selected.get("module")
+            modules.append(
+                {
+                    "module_id": module["id"],
+                    "name": module["name"],
+                    "is_special": bool(module["special"]),
+                    "equipped": bool(
+                        equipped_mod and equipped_mod.get("id") == module["id"]
+                    ),
+                    "max_level": max(row["level"] for row in levels),
+                    "levels": levels,
+                }
+            )
+    return {
+        "id": selected["id"],
+        "template_id": selected["template_id"],
+        "name": details["name"],
+        "equipped_module": selected.get("module"),
+        "skills": skills,
+        "modules": modules,
+    }
+
+
+def _operator(
+    operator, slot_index, emergency, catalog, modifiers, ranges, roster_options=None
+):
     entry = entry_for(catalog, operator["id"], operator["template_id"])
     attrs = _attributes(operator, entry, catalog)
     base = {
@@ -950,6 +1045,8 @@ def _operator(operator, slot_index, emergency, catalog, modifiers, ranges):
         "buildable_bit": entry.get("position"),
     }
     adjusted, skill_cost_scale = _apply(base, identity, modifiers)
+    if roster_options is not None:
+        roster_options.append(_options(operator, catalog, ranges, skill_cost_scale))
     raw_trait = entry.get("description")
     trait_desc = (
         render_description(raw_trait, None)["text"]
@@ -972,7 +1069,7 @@ def _operator(operator, slot_index, emergency, catalog, modifiers, ranges):
     }
 
 
-def build_panels(battle_input, details, catalog):
+def build_panels(battle_input, details, catalog, *, roster_options=None):
     snapshot = battle_input or {}
     rogue = snapshot.get("roguelike") or {}
     skipped = set()
@@ -1002,6 +1099,7 @@ def build_panels(battle_input, details, catalog):
                 catalog,
                 modifiers,
                 details.get("ranges", {}),
+                roster_options,
             )
         )
     return {

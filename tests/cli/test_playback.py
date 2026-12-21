@@ -33,11 +33,15 @@ class PlaybackTests(unittest.TestCase):
         standard = PlayerProcess()._playback_arguments()
         self.assertIn("-screen-width", standard)
         self.assertNotIn("--headless", standard)
-        direct = PlayerProcess(headless=True, speed_scale=16)._playback_arguments()
+        self.assertNotIn("--hidden-window", standard)
+        direct = PlayerProcess(
+            headless=True, speed_scale=16, no_graphics=True
+        )._playback_arguments()
         self.assertEqual(
             direct, ["--headless", "--speed-scale", "16.0", "-batchmode", "-nographics"]
         )
-        hidden = PlayerProcess(headless=True, no_graphics=False)._playback_arguments()
+        hidden = PlayerProcess(headless=True, speed_scale=16)._playback_arguments()
+        self.assertEqual(hidden[:3], ["--hidden-window", "--speed-scale", "16.0"])
         self.assertIn("--hidden-window", hidden)
         self.assertIn("-batchmode", hidden)
         self.assertNotIn("--headless", hidden)
@@ -46,7 +50,9 @@ class PlaybackTests(unittest.TestCase):
     @patch("arkrogue.player.process._apis")
     def test_graphics_fallback_requires_current_failure(self, _apis):
         with TemporaryDirectory() as directory:
-            process = PlayerProcess(runtime_directory=directory, headless=True)
+            process = PlayerProcess(
+                runtime_directory=directory, headless=True, no_graphics=True
+            )
             log = Path(directory) / "engine.log"
             process.started_ns = 0
             log.write_bytes(b"ERROR: Shader is not supported on this GPU")

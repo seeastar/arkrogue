@@ -10,6 +10,7 @@ from __future__ import annotations
 from arkrogue.core.client_version import manifest_client_version, supports_binary
 from arkrogue.core.layout import safe_path as safe_path, os_path
 from arkrogue.materials.inventory import merged_manifest, verify_file
+from arkrogue.materials.installation import CAMERA_SCHEMA_BUNDLE
 
 from arkrogue.materials.catalog.audio_data import (
     BOOTSTRAP_AUDIO_SCRIPT_ID as BOOTSTRAP_AUDIO_SCRIPT_ID,
@@ -17,7 +18,6 @@ from arkrogue.materials.catalog.audio_data import (
 import copy
 import hashlib
 import json
-import re
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
@@ -25,7 +25,6 @@ from pathlib import Path, PurePosixPath
 
 UNITY_VERSION = "2021.3.39f1"
 CAMERA_FIELDS = {"m_ScalableRT", "m_TargetResolusion", "m_DepthCopy"}
-CAMERA_SCHEMA_BUNDLE = re.compile(r"battle/\[pack\]common(?:\.[0-9a-f]{6})?\.ab")
 # Standard 2021.3.39f1 class-layout fact, checked against a Unity-generated file.
 PLAYER_SETTINGS_TYPE_HASH = "9b749ec6e2e694a221b238fcedff52fd"
 HOST_PRODUCT_GUID = bytes.fromhex("9e4c3a787d5a4e7b944fd871ca1daeee")
@@ -235,17 +234,48 @@ def _reader_identity(
 
 
 def camera_schema_source(files):
-    sources = {}
-    for layer in ("StreamingAssets/AB/Windows", "PersistentData/Bundles"):
+    for layer in ("PersistentData/Bundles", "StreamingAssets/AB/Windows"):
         prefix = f"Arknights_Data/{layer}/"
-        for name in files:
-            if name.startswith(prefix + "battle/[pack]common"):
-                bundle = name.removeprefix(prefix)
-                if CAMERA_SCHEMA_BUNDLE.fullmatch(bundle):
-                    sources[bundle] = name
-    if len(sources) > 1:
-        raise ValueError("Camera 转换所需原版公共包不唯一")
-    return next(iter(sources.values()), None)
+        matches = {
+            name
+            for name in files
+            if name.startswith(prefix)
+            and CAMERA_SCHEMA_BUNDLE.fullmatch(name.removeprefix(prefix))
+        }
+        if len(matches) > 1:
+            raise ValueError("Camera 转换所需原版公共包不唯一")
+        if matches:
+            return next(iter(matches))
+    return None
+
+
+def resolve_camera_schema_source(
+    materials_dir: Path, *, state: Path | None = None, verifier=None
+):
+    from arkrogue.assets.conversion.selection import SourceDescriptor
+    from arkrogue.materials.context import client_source
+    from arkrogue.materials.formats.index_reader import Materials
+
+    if state is None:
+        state = materials_dir.parent.parent
+    source = client_source(materials_dir.name, state=state)
+    inputs = Materials(materials_dir, source, verifier=verifier)
+    names = [name for name in inputs.entries if CAMERA_SCHEMA_BUNDLE.fullmatch(name)]
+    if len(names) != 1:
+        raise ValueError("Camera 转换所需官方公共包不唯一或缺失")
+    try:
+        row = inputs.bundle(names[0])
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            f"Camera 转换缺少活跃公共包：{names[0]}，请核对客户端来源"
+        ) from error
+    return SourceDescriptor(
+        "fixed" if row["fixed"] else "official",
+        Path(row["path"]),
+        row["official_md5"] if row["official_digest_format"] == "md5" else None,
+        row["bytes"],
+        row["sha256"],
+    )
 
 
 def camera_schema(reader, client: Path, *, verifier=None, source_resolver=None):
@@ -253,9 +283,11 @@ def camera_schema(reader, client: Path, *, verifier=None, source_resolver=None):
     files = {row["path"]: row for row in manifest["files"]}
     source = camera_schema_source(files)
     if source is None:
-        if source_resolver is None:
-            raise ValueError("Camera转换所需原版公共包未固定")
-        official = source_resolver()
+        official = (
+            resolve_camera_schema_source(client.parent, verifier=verifier)
+            if source_resolver is None
+            else source_resolver()
+        )
         raw = os_path(official.path).read_bytes()
         if (
             len(raw) != official.expected_size

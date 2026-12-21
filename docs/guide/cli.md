@@ -32,6 +32,8 @@ arkrogue catalog topics [--json]
 arkrogue catalog topic [<主题编号>] --json
 arkrogue catalog <类别> [--topic <主题编号>] [--query <关键词>] [--limit <条数>] [--json]
 arkrogue catalog operators --profession caster --position RANGED --query 法术 --limit 10
+arkrogue catalog operators --ids char_124_kroos,char_1035_wisdel --include skills,talents --compact --json
+arkrogue catalog operators --spec battle.json --include skills,talents,modules --json
 arkrogue catalog operator <干员名称或编号> [--level 等级] [--mastery 0至3] [--module 编号或名称[:等级]] [--json]
 arkrogue catalog stage <关卡编号或名称> [--topic <主题编号>] [--full] [--json]
 arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
@@ -41,9 +43,15 @@ arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validat
 
 `catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。主题 5 和主题 6 均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
 
+`catalog operator token_10057_svash2_eagle3 --json` 可直接查询召唤物的最高阶段满级基础属性、天赋和技能。`catalog operator` 查询干员时和 `brief --roster-options` 都会列出关联的 `tokens`。部署目标是原表提示，部署位标志缺失时 `consumes_deploy_limit` 为 `null`。技能的 `can_manual_stop` 表示描述中是否明确提到可手动停止，`ammo_count` 提供能从技能参数识别的弹药数。实战以手牌、技能状态和部署检查为准。
+
+使用 `--ids` 或 `--spec` 时，`catalog operators` 按输入顺序返回每名干员的 `catalog operator` 详情。`--ids` 接受编号或唯一名称，拼写接近时提示候选，重名时需改用编号。`--spec` 只提取编队成员与职业模板，沿用目录默认练度。要查看实际出战配置，请使用 `validate` 或 `brief`。固定编队查询不能与关键词、职业、位置筛选合用。
+
+`--include` 选择技能、天赋、模组栏目，默认包含全部。`--compact` 省略范围格、技能与天赋的原始参数，只保留各模组最高级的说明与可用性。JSON 输入文件可用普通路径或带 `@` 前缀的路径，PowerShell 中建议写成 `--spec '@battle.json'`。模组对象与费用事件数组也可存入文件，例如 `--module module.json` 或 `--events '@events.json'`。
+
 列表目录支持按编号、名称或说明匹配关键词。多个词须同时匹配，英文忽略大小写。`--limit` 在筛选后限制返回条数，分组目录按组限制。关卡详情中，`--full` 加入可读取的完整波次、路线和地图数据。
 
-`operators` 可按 `--profession`（如 `sniper`、`caster`）、`--position`（`MELEE`、`RANGED`、`ALL`）过滤。关键词可匹配特性、满练天赋、最高等级技能说明与模组名，`matched_in` 标明命中项。职业模板可直接用模板编号查询。
+`operators` 可按 `--profession`（如 `sniper`、`caster`）、`--position`（`MELEE`、`RANGED`、`ALL`）过滤。关键词按 `structured_tag`（干员 `tagList`）→ `description_fallback`（档案、特性、满练天赋、最高等级技能说明、模组名与描述）→ `blackboard`（上述参数的键值与数值）顺序检索，`matched_in` 标明命中项，`match_source` 标明本次查询最深回退的来源层。职业模板可直接用模板编号查询。
 
 `catalog operators --json` 的 `attributes` 取最高精英阶段满级基础值，含生命、攻防、法抗、费用、阻挡、攻速、基础与有效攻击间隔和再部署时间，缺少面板时为 `null`。它不含信赖、潜能、模组和入场加成。每项 `skills[]` 提供最高等级的 `sp_type`、`sp_type_name`、`initial_sp`、`sp_cost`、`duration`、`duration_mode`、渲染后的 `description` 和原始 `blackboard`。列表文本只展开命中技能的初始技力、消耗与持续方式。
 
@@ -125,7 +133,7 @@ arkrogue serve [--detach] [--topic <主题编号>] [--spec <spec.json> | --froze
 
 例如，运行 `arkrogue serve --topic rogue_6 --detach --headless --speed-scale 16` 后，用 `arkrogue session status --json` 查看 `headless` 和 `speed_scale`。这两个值表示启动配置，后续各场沿用。场景加载、暂停和清理期间不加速，实际耗时取决于机器性能与关卡。
 
-无头模式优先使用 Unity 无图形设备模式。如果公共环境初始化失败且日志明确报告图形设备不兼容，宿主会改用隐藏窗口重试一次。战斗结束后按原版胜负归档，可以在结算动画结束前清理，此时记录中的 `presentation_complete` 为 `false`。无头模式不会覆盖已有的代理作战记录。
+无头模式默认在隐藏窗口中静音运行，保留 Unity 图形设备，关闭战斗主相机。战斗结束后按原版胜负自动归档，可以在结算动画结束前清理，此时记录中的 `presentation_complete` 为 `false`。无头模式不会覆盖已有的代理作战记录。
 
 常驻 Player 在启动时绑定主题。同一主题可以连续换关。已构建多个主题时，启动空闲会话用 `--topic` 选定主题。
 
@@ -196,6 +204,21 @@ arkrogue range check <规格> --op 克洛丝:1 --row 1 --col 7 --dir left --json
 - `find` 支持重复指定 `--cover 行,列`、`--cover-route 普通路线序号`（从 0 开始，每条至少覆盖一格）、`--avoid 行,列`、`--avoid-device 名称或编号或别名`。同名装置全部避开。默认 `--scope both` 要求普攻、技能各自满足全部条件，也可选 `normal` 或 `skill`。按指定路线或全部声明路线覆盖的不同格数排序，两种状态取较小值。`--limit` 默认 20。
 - 只有明确的常驻模组覆盖才改变基础范围。遇到 `dynamic_range_warnings` 时用 Lua 的 `api.in_attack_range` 复核。推演可用 `--range-id` 同时替换两种模板，或重复使用 `--extra-tiles 行,列` 增加朝右时的相对格，负值写作 `--extra-tiles=-1,3`。缺少匹配模板时停止计算。
 
+#### 指定编队与实测接敌时间
+
+`brief <规格> --summary --roster-options` 展开本场练度已解锁的技能与可选模组。摘要列出每个模组最高可用等级的属性总加成，并标明生效的特性或天赋改写。用 `--out` 保存完整简报，可在 `roster_options[].modules[].levels[]` 查看逐级详情。`range find` 和 `range check` 支持 `--scout <侦察报告>` 和可重复的 `--target-enemy <编号或名称>`。使用同一关卡和地图变体的侦察数据。覆盖片段按采样间隔估计，以进门帧或战斗结束为上限。累计帧数按敌人分别求和。带侦察数据时默认按 `target_frames` 排序，也可用 `--sort-by peak_enemies` 或 `--sort-by route_tiles`。空过轨迹不包含部署、阻挡和技能造成的变化。
+
+`calc` 读取规格或简报。伤害类型默认物理，可用 `--damage-type arts` 或 `true` 指定法术或真实伤害。以下示例中的单位需出现在输入面板中。
+
+~~~powershell
+arkrogue calc dps .local/brief.json --op <干员> --enemy <敌人> --window 20
+arkrogue calc survival .local/brief.json --op <干员> --enemy <敌人> --healer <治疗干员> --duration 20
+arkrogue calc cost .local/brief.json --events .local/events.json
+arkrogue calc skill .local/brief.json --op <干员> --deploy-at 10 --waves 18-21,35-40
+~~~
+
+费用事件接受 JSON 数组或文件，如 `[{"type":"deploy","id":"桃金娘","at":0}]`。时间单位为秒。战术计算基于面板估算，动态增益、弹药消耗和实际索敌需要在战斗中核实。
+
 ### 9. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
 
 ```powershell
@@ -206,6 +229,50 @@ arkrogue lua verify .local/lua-report.json --spec examples/rogue6-normal.json --
 `lua run` 将脚本路径与 SHA-256 交由 Native Player 内嵌的受限 Lua 5.4 沙箱执行，支持主协程剧本（`main()`）、`spawn()`、`when()` 并行触发器及合法原版操作（`deploy`、`skill`、`withdraw`、`interact_device`、`paused_batch`）。战后在本场归档旁落盘 `.lua.json` [Lua 战报](../../schemas/cli/lua-report.schema.json)，包含 `failure_diagnosis`、`executed_axis` 与 `human_steps`，并可通过 `--guide-out` 导出人类可读 Markdown 作业。
 
 `lua verify` 将 `executed_axis`（及可选 ±N 帧微扰变体）编译为确定性帧回放脚本，支持标准渲染模式终验（`--standard-render`）、操作微扰采样（`--jitter-frames` / `--samples`）与多随机种子验证（`--seeds`）。
+
+#### 参数、实验账本与战报分析
+
+`lua run` 支持 `--params <JSON对象或文件>` 和可重复的 `--param 名称=值`。脚本通过 `PARAMS` 读取参数，使用 `api.tile(row,col)` 检查地块，使用 `api.unit_stats(uid)` 查询统计，调用 `api.abort(reason)` 留下现场并提前结束。详见 [Lua 控轴手册](../../skills/arkrogue/references/lua-api.md)。
+
+~~~powershell
+arkrogue lua inspect .local/report.json --focus window:600-900
+arkrogue lua diff .local/a.json .local/b.json --json
+arkrogue lua sweep .local/solve.lua --spec .local/spec.json --grid .local/grid.json --ledger .local/experiments.jsonl --hypothesis "比较站位与技能" --verify-top 1 --out .local/ranking.json
+arkrogue lua history --ledger .local/experiments.jsonl --limit 20
+~~~
+
+`inspect` 支持 `summary`、`death`、`leak`、`life`、`timeline`、`unit:编号`、`seconds:起始秒-结束秒` 和 `window:起始帧-结束帧`。每秒 30 帧，两端均包含。用 `--fields events,actions,life` 选择顶层字段，`--offset 10 --limit 5` 对每个记录列表分别分页。用 `--include-normal` 展开汇总中折叠的正常离场。`diff` 以第一份为基线，列出动作分叉、进度和存活变化。两者默认输出 Markdown，可加 `--json`。
+
+`inspect` 默认按干员汇总多次部署，并通过 `owner_uid` 归入所属召唤物。职责表的技能次数和持续帧数按实例累加，主要目标由各实例保留的伤害记录汇总。阵亡来源只显示阵亡同帧的最后一次命中。`--focus death` 的文本视图列出最近五次命中。敌方威胁表区分扣点和无扣点离场。名称优先使用战报记录，缺失时查询当前数据目录的材料，无法解析时保留编号。`diff` 用扣点离场数和干员阵亡数判断变化方向，原始离场和死亡总数仍可查看。
+
+`lua run` 默认只统计每个实例的技能次数、持续帧数、命中次数、命中目标数和伤害最高的五个目标。加 `--trace-unit char_4152_morphs --trace-window 600-900` 可记录攻击和目标变化，可重复指定单位。`--no-trace` 显式关闭追踪。明细超过 256 KiB 时停止追加，`recorder_diagnostics.truncated_sections` 会列出 `attack_trace`，耐久与终局继续记录。
+
+网格示例为 `{"operator_overrides":{"char_151_myrtle":[{"skill":1},{"skill":2}]},"params":{"column":[3,4]}}`。干员键必须唯一匹配规格中的编号或名称。只允许调整 `skill` 和 `module`，参数数组与各干员选项做笛卡尔积。所有组合先校验，再用同一个无头 Player 顺序运行。也可以单独使用 `{"cases":[{"row":2,"col":4},{"row":3,"col":6}]}` 保留成对参数。若某一项还需调整干员，可写成 `{"params":{"row":2,"col":4},"operator_overrides":{"char_151_myrtle":{"skill":1}}}`。
+
+扫参表的峰值是任意连续 300 帧内的最多操作数。稳健性只比较干员配置和非数值参数相同、仅一个数值维度相邻的格点。百分比表示可核实的相邻格点中零损胜利的比例，同一格点重复运行时须全部零损胜利。零损胜局有至少一个零损邻点时标为“平台”，有可核实邻点但均未零损胜利时标为“孤点”，其余标为“—”。
+
+网格可加顶层 `"seeds": [12345, 101, 202]`，同时适用于 `cases` 和参数组合。请先锁定宝箱、特殊敌人和随机出怪槽位。多个种子按候选汇总，在每个候选的 `runs` 查看各场详情。依次比较完整且配置符合的比例、零损胜率、胜率、最坏单场总损失、最早扣点帧、阵亡数和操作数。`--verify-top` 对各个种子均完整获胜且配置符合的前 N 个候选逐种子复验。
+
+单种子时，完整且配置符合的场次优先，再按胜利、失败、中止、脚本错误排序。胜局优先考虑永久与临时耐久都无损、复验通过、无干员阵亡、无操作与断言错误，再比较操作数与时长。败局先比较首次扣点时间、总损失、扣点离场数与干员阵亡数。数据不完整的场次保留在末尾，不参与自动复验。指定 `--pid` 时须匹配常驻实例倍率。`--verify-top N` 需省略 `--pid`，以便释放无头实例后进行标准渲染和五次 ±3 帧微扰。复验已有结果请使用排名行内的 `report` 和 `frozen` 文件。
+
+`run`、`sweep` 和 `verify` 都可通过 `--ledger` 逐场追加记录，配合 `--hypothesis` 保存假设。扫参和复验在提交前保存本次实际执行的脚本与参数。
+
+`--jitter-frames N` 在 `[-N, +N]` 内采样，保持帧号非负且动作顺序不变。`frame_shifts` 逐步记录原帧、目标帧和实际偏移。到达目标帧后直接执行，费用不足或技能未就绪都会记录失败，不会等待重试。每次复验的 `diagnosis_brief` 列出首次操作错误、首次耐久损失和干员阵亡。
+
+`lua verify --mode replay` 默认按执行轴回放。`lua verify report.json --frozen input.json --mode script` 用原脚本和原参数动态复跑，可搭配 `--seeds`。动态微扰给每次操作增加 0 到 N 帧延迟，暂停批次仅在入口延迟一次。定帧微扰遇到费用、冷却或部署上限导致的未就绪时最多等待 2N 帧。可用 `--research-dir` 查找已归档副本，也可用 `--script solve.lua --params "@params.json"` 指定原文件。脚本或参数与已有摘要不符时停止。复验汇总分别报告总尝试数、完整胜败局数、胜局数、零损失胜局数、动作错误数与不完整局数。通过率以所有尝试为分母，要求完整胜利且没有动作或断言错误，同种子无微扰复验还要求动作与关键终局状态一致。
+
+### 10. `research` — 可迁移研究目录与跨会话续研
+
+```powershell
+arkrogue research init .local/research --spec battle.json --goal zero_loss --json
+arkrogue research status .local/research --json
+arkrogue research resume .local/research
+arkrogue research select .local/research --run <run_id> --reason "完整零损失通关基准"
+```
+
+- `init`：创建 `<研究目录>/task.json` 与 `sources/`，以相对路径保存规格或冻结输入副本（`sources/spec.json` / `sources/frozen.json`）以及工具、适配身份、材料与目录摘要（`sources/environment.json`）。支持 `--goal`、`--allow-temp-loss`、`--hypothesis`、可重复 `--allow-var` 与 `--overwrite`。
+- `status` / `resume`：离线汇总进度、当前基准（`selection.json`）、待恢复 `pending` / `submitted` 场次、待核实假设与下一步建议。若当前 `--state` 存在可用材料，自动对比工具/材料/目录摘要并将已变更的历史缓存标为 `stale`；缺少核对所需的摘要时返回 `unknown`，并在 `unchecked_fields` 中列出缺失项。整个目录复制到新路径后无需旧绝对路径，历史账本中的旧绝对路径会按 `run_id` 或 `(snapshot_sha256, script_sha256)` 映射到目录内副本，动态复跑需要匹配的脚本、原参数和冻结输入。任一项缺失或摘要不匹配时，`capability_note` 会说明原因，`replay_capabilities` 不再列出 `script`。
+- `select`：将指定运行固化为 `selection.json` 基准（默认拒绝 `integrity.status != "complete"` 的不完整场次，排查时可显式加 `--allow-incomplete`）。
 
 ## 输出与排查
 

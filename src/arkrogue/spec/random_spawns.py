@@ -129,6 +129,7 @@ def analyze_stage_spawns(details, *, include_traps=True):
     """
     empty = {
         "special_event_ids": [],
+        "fixed_special_event_ids": [],
         "mixed_special_slots": {},
         "slots": [],
         "unsupported_groups": [],
@@ -140,6 +141,7 @@ def analyze_stage_spawns(details, *, include_traps=True):
     hidden_groups = details.get("hidden_groups") or {}
 
     special_event_ids = []
+    fixed_special_event_ids = []
     seen_special_ids = set()
     mixed_special_slots = {}
     slots = []
@@ -153,10 +155,24 @@ def analyze_stage_spawns(details, *, include_traps=True):
             group_order = []
             by_pack = {}
 
+            # A pack member can inherit its random group from another action.
+            grouped_packs = {
+                a["randomSpawnGroupPackKey"]
+                for a in actions
+                if a.get("randomSpawnGroupKey") and a.get("randomSpawnGroupPackKey")
+            }
             for action_index, action in enumerate(actions):
                 coord = f"{wave_index}:{fragment_index}:{action_index}"
                 rg = action.get("randomSpawnGroupKey") or ""
                 rp = action.get("randomSpawnGroupPackKey") or ""
+                if (
+                    not rg
+                    and rp not in grouped_packs
+                    and action.get("actionType", ACTION_TYPE_SPAWN) == ACTION_TYPE_SPAWN
+                    and action.get("key") in SPECIAL_ENEMIES
+                    and not _action_disabled_by_hidden(action, hidden_groups)
+                ):
+                    fixed_special_event_ids.append(coord)
                 if rp:
                     by_pack.setdefault(rp, []).append((coord, action))
                 if rg:
@@ -339,6 +355,7 @@ def analyze_stage_spawns(details, *, include_traps=True):
 
     return {
         "special_event_ids": special_event_ids,
+        "fixed_special_event_ids": fixed_special_event_ids,
         "mixed_special_slots": mixed_special_slots,
         "slots": slots,
         "unsupported_groups": unsupported_groups,
@@ -633,25 +650,24 @@ def spawn_analysis_from_details(details):
     if has_wave_actions(details):
         return analyze_stage_spawns(details)
     if not isinstance(details, dict):
-        return {
-            "special_event_ids": [],
-            "mixed_special_slots": {},
-            "slots": [],
-            "unsupported_groups": [],
-        }
-    events = details.get("events") or ()
-    special_ids = [
-        event["id"]
-        for event in events
-        if isinstance(event, dict)
-        and event.get("id")
-        and event.get("special")
-        and event.get("special_selectable", True)
-    ]
-    raw_slots = details.get("random_spawn_groups") or ()
+        return analyze_stage_spawns(None)
     mixed_special_slots = dict(details.get("mixed_special_slots") or {})
+    special_ids = []
+    fixed_ids = list(details.get("fixed_special_event_ids") or ())
+    for event in details.get("events") or ():
+        if not isinstance(event, dict) or not event.get("special"):
+            continue
+        event_id = event.get("id")
+        if not event_id or event_id in mixed_special_slots:
+            continue
+        if event.get("special_selectable", True):
+            special_ids.append(event_id)
+        elif event_id not in fixed_ids:
+            fixed_ids.append(event_id)
+    raw_slots = details.get("random_spawn_groups") or ()
     return {
         "special_event_ids": special_ids,
+        "fixed_special_event_ids": fixed_ids,
         "mixed_special_slots": mixed_special_slots,
         "slots": list(raw_slots),
         "unsupported_groups": list(details.get("unsupported_random_groups") or ()),
@@ -669,10 +685,10 @@ def compile_spawn_actions(
     """Validate and compile special_enemies + random_spawns into flat action sets."""
     special_pool = list((analysis or {}).get("special_event_ids") or ())
     special_pool_set = set(special_pool)
+    fixed_special_set = set((analysis or {}).get("fixed_special_event_ids") or ())
     mixed_map = (analysis or {}).get("mixed_special_slots") or {}
     slots = {slot["id"]: slot for slot in (analysis or {}).get("slots") or ()}
 
-    selected_special = []
     seen_special = set()
     for event_id in special_events or ():
         if type(event_id) is not str:
@@ -687,13 +703,12 @@ def compile_spawn_actions(
                 f"特殊敌人动作 {event_id} 属于混合随机组，请在 random_spawns 的槽位 {slot_id} 中选择",
                 path=special_path,
             )
-        if event_id not in special_pool_set:
+        if event_id not in special_pool_set and event_id not in fixed_special_set:
             raise ConfigurationError(
                 "特殊敌人选择不属于当前关卡的可选独立特殊敌人动作",
                 path=special_path,
             )
         seen_special.add(event_id)
-        selected_special.append(event_id)
 
     enable_actions = set()
     disable_actions = set()

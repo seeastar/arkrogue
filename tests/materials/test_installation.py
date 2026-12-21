@@ -14,6 +14,24 @@ from tests.core.test_pe_identity import pe_fixture
 
 
 class InstallationTests(unittest.TestCase):
+    def test_required_camera_bundle_must_be_unique_in_active_index(self):
+        from contextlib import closing
+        import sqlite3
+        from arkrogue.materials.installation import import_profile, required_bundles
+
+        patterns = import_profile()["bundle_patterns"]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE bundles (name TEXT)")
+            db.execute("INSERT INTO bundles VALUES ('battle/[pack]common_extra.ab')")
+            with self.assertRaisesRegex(ValueError, "匹配 0 个"):
+                required_bundles(db, patterns)
+            name = "battle/[pack]common.abcdef.ab"
+            db.execute("INSERT INTO bundles VALUES (?)", (name,))
+            self.assertEqual(required_bundles(db, patterns), {name})
+            db.execute("INSERT INTO bundles VALUES ('battle/[pack]common.ab')")
+            with self.assertRaisesRegex(ValueError, "匹配 2 个"):
+                required_bundles(db, patterns)
+
     def test_both_original_manifests_and_indexes_are_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

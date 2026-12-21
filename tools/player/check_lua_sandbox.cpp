@@ -5,6 +5,7 @@ extern "C" {
 #include "lualib.h"
 }
 
+#include "../../src/arkrogue/player/native/battle_lua_values.h"
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -44,6 +45,27 @@ int Fail(const char* msg) {
 int main() {
     lua_State* L = OpenSandbox();
     if (!L) return Fail("cannot create Lua state");
+
+    ark::PushParameter(L, {ark::LuaParameter::Object{
+        {"enabled", {true}}, {"coords", {ark::LuaParameter::Array{{std::int64_t{3}}, {2.5}}}}
+    }});
+    lua_setglobal(L, "PARAMS");
+    ark::PushTile(L, {3, 2, "tile_road", "MELEE", false, 17, {"block_manually_spawn"}});
+    lua_setglobal(L, "tile");
+    if (luaL_dostring(L, "assert(PARAMS.enabled and PARAMS.coords[1]==3 and PARAMS.coords[2]==2.5);"
+                         "assert(tile.occupant_uid==17 and not tile.deployable_now and tile.effects[1]=='block_manually_spawn')") != LUA_OK)
+        return Fail("Lua parameter or tile conversion failed");
+
+    static std::optional<std::string> reason;
+    static int snapshots = 0;
+    lua_pushcfunction(L, [](lua_State* state) {
+        return ark::AbortTick(state, reason, [] { ++snapshots; });
+    });
+    lua_setglobal(L, "abort");
+    if (luaL_dostring(L, "assert(not pcall(abort, 'first')); abort('second')") == LUA_OK ||
+            snapshots != 1 || reason != "first")
+        return Fail("abort must stop execution and preserve the first snapshot");
+    lua_pop(L, 1);
 
     // 1. Verify dangerous globals are absent
     const char* check_globals =

@@ -29,7 +29,8 @@
         "win",
         "lose",
         "user_ended",
-        "script_error"
+        "script_error",
+        "aborted"
       ]
     },
     "duration_frames": {
@@ -310,6 +311,133 @@
       "items": {
         "type": "object"
       }
+    },
+    "aborted": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "combat_error": {
+      "type": "string"
+    },
+    "combat_stats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/combat_unit"
+      }
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "win",
+            "lose",
+            "user_ended",
+            "script_error",
+            "aborted"
+          ]
+        },
+        "duration_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leaked_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leaked_total_hp": {
+          "type": "number",
+          "minimum": 0
+        },
+        "died_unit_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action_error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "assertion_failed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_anomaly_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "damage_dealt": {
+          "type": "number",
+          "minimum": 0
+        },
+        "damage_taken": {
+          "type": "number",
+          "minimum": 0
+        },
+        "healing_done": {
+          "type": "number",
+          "minimum": 0
+        },
+        "top_damage_unit": {
+          "type": "object",
+          "properties": {
+            "instance_uid": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "id": {
+              "type": "string"
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0
+            },
+            "share": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "instance_uid",
+            "id",
+            "damage",
+            "share"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "duration_frames",
+        "leaked_count",
+        "leaked_total_hp",
+        "died_unit_count",
+        "action_error_count",
+        "assertion_failed_count",
+        "action_count",
+        "first_anomaly_frame"
+      ]
+    },
+    "params": {
+      "type": "object"
     }
   },
   "required": [
@@ -328,5 +456,182 @@
     "events",
     "snapshots"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "damage": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "physical": {
+          "type": "number",
+          "minimum": 0
+        },
+        "arts": {
+          "type": "number",
+          "minimum": 0
+        },
+        "true": {
+          "type": "number",
+          "minimum": 0
+        },
+        "elemental": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "physical",
+        "arts",
+        "true",
+        "elemental",
+        "unknown"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "uid",
+        "id",
+        "amount",
+        "hits"
+      ]
+    },
+    "hit": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "damage": {
+          "type": "number",
+          "minimum": 0
+        },
+        "type": {
+          "enum": [
+            "physical",
+            "arts",
+            "true",
+            "elemental",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "source_uid",
+        "source_id",
+        "damage",
+        "type"
+      ]
+    },
+    "combat_unit": {
+      "type": "object",
+      "properties": {
+        "friendly": {
+          "type": "boolean"
+        },
+        "instance_uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string"
+        },
+        "damage_dealt": {
+          "$ref": "#/$defs/damage"
+        },
+        "damage_taken": {
+          "$ref": "#/$defs/damage"
+        },
+        "healing_done": {
+          "type": "number",
+          "minimum": 0
+        },
+        "healing_received": {
+          "type": "number",
+          "minimum": 0
+        },
+        "kills": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recent_hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hit"
+          },
+          "maxItems": 8
+        },
+        "top_damage_sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          },
+          "maxItems": 3
+        },
+        "damage_taken_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        }
+      },
+      "required": [
+        "friendly",
+        "instance_uid",
+        "id",
+        "damage_dealt",
+        "damage_taken",
+        "healing_done",
+        "healing_received",
+        "kills",
+        "recent_hits"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "outcome": {
+        "const": "aborted"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "aborted"
+    ]
+  }
 }

@@ -14,6 +14,7 @@ from arkrogue.player.lua_runner import (
     first_divergence_frame,
     format_human_guide,
     jitter_executed_axis,
+    wrap_script_with_jitter,
     load_lua_script,
     read_lua_report,
     summarize_verification,
@@ -187,6 +188,39 @@ class LuaRunnerTests(unittest.TestCase):
             self.assertLessEqual(prev["frame"], curr["frame"])
         self.assertGreaterEqual(jittered[0]["frame"], 85)
         self.assertLessEqual(jittered[0]["frame"], 95)
+
+    def test_replay_retries_only_readiness_before_committing(self):
+        strict = compile_replay_lua(self.executed_axis)
+        self.assertNotIn("_retry", strict)
+        source = compile_replay_lua(self.executed_axis, retry_frames=6)
+        self.assertIn("for i = 1, 6 do", source)
+        self.assertLess(
+            source.index("_retry(api.can_deploy"), source.index("api.deploy(")
+        )
+        self.assertLess(
+            source.index("_retry(api.can_skill"), source.index("api.skill(")
+        )
+        self.assertIn("not pending[status.reason] then break", source)
+        self.assertNotIn("tile_not_buildable", source)
+        self.assertNotIn("unit_not_found", source)
+
+    def test_dynamic_jitter_keeps_original_and_batch_boundary(self):
+        original = "function main() api.paused_batch(function() api.skill(1) end) end"
+
+        def wrap(seed):
+            return wrap_script_with_jitter(original, jitter_frames=3, rng_seed=seed)
+
+        script = wrap(7)
+        self.assertEqual(script, wrap(7))
+        self.assertNotEqual(script, wrap(8))
+        self.assertTrue(script.endswith(original))
+        self.assertNotIn("math.random", script)
+        self.assertIn("if depth > 0 then return end", script)
+        self.assertIn("delay()\n        depth = depth + 1", script)
+        self.assertIn("coroutine.create(action)", script)
+        self.assertEqual(
+            wrap_script_with_jitter(original, jitter_frames=0, rng_seed=7), original
+        )
 
     def test_compile_replay_lua_and_verify_summary(self):
         source = compile_replay_lua(self.executed_axis)

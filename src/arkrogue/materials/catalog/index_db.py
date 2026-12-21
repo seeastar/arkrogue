@@ -14,7 +14,9 @@ from arkrogue.core.layout import logical_path, os_path
 from arkrogue.materials.verification import file_identity
 
 
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
+# Older previews omitted the identities of fixed special enemies.
+_STAGE_PREVIEW_VERSION = 11
 _COLLECTIONS = frozenset(
     ("operators", "skills", "modules", "templates", "stages", "relics", "squads")
 )
@@ -24,6 +26,7 @@ _OPERATOR_FIELDS = (
     "subProfessionId",
     "position",
     "description",
+    "tagList",
     "talents",
     "trait",
     "base_id",
@@ -175,7 +178,49 @@ def _summary(field, row):
             ]
         }
     if field == "modules":
-        return {key: row[key] for key in _MODULE_FIELDS if key in row}
+        summary = {key: row[key] for key in _MODULE_FIELDS if key in row}
+        phases = (row.get("battle_data") or {}).get("phases") or []
+        if phases:
+            search_phases = []
+            for phase in phases:
+                parts = []
+                for part in phase.get("parts") or ():
+                    projected = {}
+                    for bundle_key in (
+                        "overrideTraitDataBundle",
+                        "addOrOverrideTalentDataBundle",
+                    ):
+                        candidates = (part.get(bundle_key) or {}).get(
+                            "candidates"
+                        ) or ()
+                        items = [
+                            {
+                                k: cand[k]
+                                for k in (
+                                    "name",
+                                    "description",
+                                    "upgradeDescription",
+                                    "additionalDescription",
+                                    "overrideDescripton",
+                                    "blackboard",
+                                )
+                                if k in cand and cand[k] is not None
+                            }
+                            for cand in candidates
+                            if isinstance(cand, dict)
+                        ]
+                        items = [item for item in items if item]
+                        if items:
+                            projected[bundle_key] = {"candidates": items}
+                    if projected:
+                        parts.append(projected)
+                if parts:
+                    search_phases.append(
+                        {"equipLevel": phase.get("equipLevel"), "parts": parts}
+                    )
+            if search_phases:
+                summary["battle_data"] = {"phases": search_phases}
+        return summary
     return None
 
 
@@ -335,6 +380,16 @@ class _Entries(Mapping):
     def values(self):
         return (value for _, value in self.items())
 
+    def distinct_names(self):
+        with closing(self._view.connect()) as db:
+            return [
+                name
+                for (name,) in db.execute(
+                    "SELECT DISTINCT name FROM entries WHERE topic=? AND field=? AND name IS NOT NULL",
+                    (self._topic, self._field),
+                )
+            ]
+
     def ids_with_name(self, name):
         with closing(self._view.connect()) as db:
             return [
@@ -407,7 +462,7 @@ class IndexedCatalogView(Mapping):
                 sources = json.loads(row[0])
                 if (
                     not isinstance(sources, dict)
-                    or sources.get("preview_version") != _SCHEMA_VERSION
+                    or sources.get("preview_version") != _STAGE_PREVIEW_VERSION
                 ):
                     return None
                 stamps = sources["local"]
@@ -437,7 +492,7 @@ class IndexedCatalogView(Mapping):
                                         if isinstance(sources, dict)
                                         else {"local": sources}
                                     ),
-                                    "preview_version": _SCHEMA_VERSION,
+                                    "preview_version": _STAGE_PREVIEW_VERSION,
                                 }
                             ),
                             _pack(preview),

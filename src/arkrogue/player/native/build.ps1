@@ -217,7 +217,7 @@ try {
         linker = $msvc.Linker; linker_sha256 = (Get-FileHash -LiteralPath $msvc.Linker -Algorithm SHA256).Hash.ToLowerInvariant()
         sdk_root = $sdk.Root; sdk_version = $sdk.Version
     }
-    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_state_view.cpp', 'battle_action_executor.cpp', 'battle_event_recorder.cpp', 'battle_lua_runtime.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
+    $projectSources = @('main.cpp', 'bootstrap.cpp', 'il2cpp.cpp', 'battle.cpp', 'configuration.cpp', 'standard_compat.cpp', 'session_control.cpp', 'observation.cpp', 'battle_state_view.cpp', 'battle_action_executor.cpp', 'battle_event_recorder.cpp', 'battle_combat_stats.cpp', 'battle_lua_runtime.cpp', 'battle_inspection.cpp', 'battle_inspection_ui.cpp', 'battle_diagnostics.cpp', 'battle_dev_channel.cpp')
     if ($VerifyOperations) {
         $projectSources += '..\..\..\..\tools\player\verify_operations.cpp'
     }
@@ -237,7 +237,7 @@ try {
     if ($VerifyOperations) { $files += (Join-Path $project 'tools\player\verify_operations.h') }
     $files += @(Get-ChildItem -LiteralPath (Join-Path $minHook 'src') -Filter '*.h' -File -Recurse | Select-Object -ExpandProperty FullName)
     $files += @(Get-ChildItem -LiteralPath $luaSrcDir -Filter '*.h' -File | Select-Object -ExpandProperty FullName)
-    $checks = @('contract', 'axis_manual', 'axis_auto', 'lua_sandbox')
+    $checks = @('contract', 'axis_manual', 'axis_auto', 'lua_sandbox', 'combat_stats')
     $files += @($checks | ForEach-Object { Join-Path $project "tools/player/check_$_.cpp" })
     $files += (Join-Path $project 'tools/player/contract_examples.h')
     $files += @(Join-Path $minHook 'include\MinHook.h'; Join-Path $minHook 'LICENSE.txt'; Join-Path $PSScriptRoot 'licenses\minhook.txt'; Join-Path $PSScriptRoot 'licenses\lua.txt'; Join-Path $PSScriptRoot 'ArkRoguePlayer.manifest'; $PSCommandPath)
@@ -289,6 +289,7 @@ try {
             ('/Fo' + $checkObject), (Join-Path $project "tools/player/check_${check}.cpp"))
         $null = Invoke-BuildCommand "compile_${check}_check" $msvc.Compiler $checkArguments
         $checkObjects = @($checkObject)
+        if ($check -eq 'combat_stats') { $checkObjects += (Join-Path $buildDirectory 'ark_battle_combat_stats.obj') }
         if ($check -eq 'lua_sandbox') {
             $checkObjects += @($luaSources | ForEach-Object { Join-Path $buildDirectory ('lua_' + [IO.Path]::GetFileNameWithoutExtension($_) + '.obj') })
         }

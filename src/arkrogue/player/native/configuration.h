@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <variant>
 
 namespace ark::il2cpp { class Runtime; }
 
@@ -151,10 +152,25 @@ struct TemporaryOperatorInput {
     std::int32_t player_instance_id;
 };
 
+struct LuaParameter {
+    using Object = std::map<std::string, LuaParameter>;
+    using Array = std::vector<LuaParameter>;
+    std::variant<std::monostate, bool, std::int64_t, double, std::string, Object, Array> value;
+};
+
+struct LuaTrace {
+    std::set<std::string> unit_ids;
+    unsigned start = 0, end = 0;
+};
+
 struct LuaScriptContext {
+    LuaTrace trace;
+    LuaParameter params{LuaParameter::Object{}};
     std::string path;
     std::string sha256;
     std::string source;
+    std::string experiment_id;
+    std::string params_sha256;
     std::uint32_t max_instructions_per_tick = 200000;
 };
 
@@ -238,7 +254,16 @@ std::string CachedPeImageSha256(const std::filesystem::path& path);
 // 在加载原版程序集之前，核对本接入实际支持的二进制与元数据。
 void VerifyRuntimeFiles(const std::filesystem::path& runtime_directory);
 std::string TextSha256(std::string_view text);
-std::string QuoteJson(std::string_view text);
+inline std::string QuoteJson(std::string_view text) {
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result = "\"";
+    for (unsigned char c : text) {
+        if (c == '"' || c == '\\') { result += '\\'; result += static_cast<char>(c); }
+        else if (c < 0x20) { result += "\\u00"; result += hex[c >> 4]; result += hex[c & 15]; }
+        else result += static_cast<char>(c);
+    }
+    return result + '"';
+}
 std::filesystem::path PathFromUtf8(std::string_view text);
 
 }  // namespace ark

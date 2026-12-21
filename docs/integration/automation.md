@@ -121,6 +121,25 @@ arkrogue control [--pid <PID>] <动作> [动作参数...] [--json]
 
 ---
 
+## Lua 脚本的只读操作预检
+
+在 `lua run` 的战斗回调中，脚本可先查询当帧能否操作。预检不暂停战斗、不提交操作，也不会向战报写入动作或动作错误。两个接口都返回一张表，`ok` 表示是否通过，`reason` 为 `ok` 或失败原因。无法读取的可选字段为 `nil`。
+
+- `api.can_deploy(ref, row, col)` 接受手牌编号或干员 ID。检查原版手牌就绪状态和该卡在指定格的可部署性。通过 `cost`、`required_cost`、`remaining_deploy_limit`、`card_in_hand`、`respawn_remaining_seconds` 判断费用、人数和再部署限制。通过 `tile_buildable`、`occupant_uid`、`occupant_id` 查看格子与占位。费用不足时返回 `insufficient_cost`，卡牌尚未就绪时返回 `card_not_ready`。
+- `api.can_skill(ref)` 接受场上实例编号或干员 ID。返回 `skill_state`、`sp`、`max_sp`、`can_trigger_skill` 和 `can_retrigger_skill`。原版允许首次触发或在技能期间再次触发时，预检才通过。同名单位有多个存活实例时，请传实例编号。
+
+预检只反映查询时的情况。脚本仍需处理正式动作的返回值。正式动作会重新检查合法性，方向、操作队列和原版最终执行结果也会影响部署是否成功。
+
+```lua
+local result = api.can_deploy(card_id, row, col)
+if result.ok then
+    local uid, reason = api.deploy(card_id, row, col, "right")
+    if not uid then api.abort(reason) end
+end
+```
+
+[圆石技艺预检验收脚本](../../tools/player/check_lua_preflight.lua)使用莫菲丝和维什戴尔的手牌，依次检查费用不足、重复预检、地块占用、技能充能和撤退后的再部署冷却。成功时战报应只有一次部署和一次撤退，且中止原因为 `preflight_passed`。
+
 ## 安装 AI Skill
 
 把整个 [`skills/arkrogue/`](../../skills/arkrogue/) 放到所用 Agent 宿主的 Skills 目录，按宿主的方式加载。没有 Skill 加载入口时，也可以让 AI 直接阅读 [SKILL.md](../../skills/arkrogue/SKILL.md)。告诉它便携包位置、正在使用的数据目录，以及要打的关卡；不需要给它游戏账号或登录凭据。

@@ -1,0 +1,935 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-lua-report-v2"
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "session": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "script_path": {
+      "type": "string"
+    },
+    "script_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "experiment_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "params_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "outcome": {
+      "enum": [
+        "win",
+        "lose",
+        "user_ended",
+        "script_error",
+        "aborted"
+      ]
+    },
+    "duration_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "battle_end_frame": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "terminal_summary": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outcome": {
+          "enum": [
+            "win",
+            "lose",
+            "user_ended",
+            "script_error",
+            "aborted"
+          ]
+        },
+        "life_point": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "temp_life_point": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_life_point": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "remaining_enemies": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_captured": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "frame",
+        "outcome",
+        "life_point",
+        "temp_life_point",
+        "max_life_point",
+        "remaining_enemies",
+        "snapshot_captured"
+      ],
+      "additionalProperties": false
+    },
+    "recorder_diagnostics": {
+      "type": "object",
+      "properties": {
+        "first_error": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "frame": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "callback": {
+              "type": "string"
+            },
+            "unit_uid": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "frame",
+            "callback",
+            "unit_uid",
+            "unit_id",
+            "field",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped_callbacks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "last_tick_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "last_snapshot_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "terminal_present": {
+          "type": "boolean"
+        },
+        "truncated_sections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "first_error",
+        "error_count",
+        "skipped_callbacks",
+        "last_tick_frame",
+        "last_snapshot_frame",
+        "terminal_present",
+        "truncated_sections"
+      ],
+      "additionalProperties": false
+    },
+    "integrity": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "unknown"
+          ]
+        },
+        "reported_duration_frames": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "battle_end_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "last_snapshot_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "last_regular_event_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "last_action_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_observed_hit_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "terminal_present": {
+          "type": "boolean"
+        },
+        "missing_ranges": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "affected_metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "reported_duration_frames",
+        "battle_end_frame",
+        "last_snapshot_frame",
+        "last_regular_event_frame",
+        "last_action_frame",
+        "max_observed_hit_frame",
+        "terminal_present",
+        "missing_ranges",
+        "reasons",
+        "affected_metrics"
+      ],
+      "additionalProperties": false
+    },
+    "goal_losses": {
+      "type": "object",
+      "properties": {
+        "permanent_loss_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "temp_loss_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "net_permanent_change": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "net_temp_change": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recovered_permanent_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "recovered_temp_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "no_loss_exit_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "zero_loss_satisfied": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "zero_loss_policy": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "permanent_loss_total",
+        "temp_loss_total",
+        "net_permanent_change",
+        "net_temp_change",
+        "recovered_permanent_total",
+        "recovered_temp_total",
+        "no_loss_exit_count",
+        "zero_loss_satisfied",
+        "zero_loss_policy",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "departure_summary": {
+      "type": "object",
+      "properties": {
+        "operator_died": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operator_withdrawn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_or_trap_removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "form_switch_or_reborn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "operator_died",
+        "operator_withdrawn",
+        "token_or_trap_removed",
+        "form_switch_or_reborn",
+        "unknown"
+      ],
+      "additionalProperties": false
+    },
+    "script_error": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "failure_diagnosis": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "leaked_enemies": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "died_units": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "pending_coroutines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "wait_kind": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "wait_kind",
+              "line"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "action_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "frame",
+              "kind",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "leaked_enemies",
+        "died_units",
+        "pending_coroutines",
+        "action_errors"
+      ],
+      "additionalProperties": false
+    },
+    "executed_axis": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "phase": {
+            "enum": [
+              "queue",
+              "paused_ui"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "deploy",
+              "skill",
+              "withdraw",
+              "interact_device"
+            ]
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "instance_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "card_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "col": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extra": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "frame",
+          "seq",
+          "phase",
+          "kind",
+          "target_id",
+          "instance_uid",
+          "card_uid",
+          "row",
+          "col",
+          "direction",
+          "extra",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "human_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "time_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "action": {
+            "enum": [
+              "deploy",
+              "skill",
+              "withdraw",
+              "interact_device"
+            ]
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "col": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "time_seconds",
+          "action",
+          "target_id",
+          "row",
+          "col",
+          "direction",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "snapshots": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "unit_lifecycle": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "anomalies": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "aborted": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "combat_error": {
+      "type": "string"
+    },
+    "combat_stats": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "lua-report.schema.json#/$defs/combat_unit"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "skill_active_frames": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skill_activation_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hit_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "distinct_targets_hit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "damage_by_target": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "$ref": "lua-report.schema.json#/$defs/source"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "win",
+            "lose",
+            "user_ended",
+            "script_error",
+            "aborted"
+          ]
+        },
+        "duration_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leaked_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leaked_total_hp": {
+          "type": "number",
+          "minimum": 0
+        },
+        "died_unit_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action_error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "assertion_failed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_anomaly_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "damage_dealt": {
+          "type": "number",
+          "minimum": 0
+        },
+        "damage_taken": {
+          "type": "number",
+          "minimum": 0
+        },
+        "healing_done": {
+          "type": "number",
+          "minimum": 0
+        },
+        "top_damage_unit": {
+          "type": "object",
+          "properties": {
+            "instance_uid": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "id": {
+              "type": "string"
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0
+            },
+            "share": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "instance_uid",
+            "id",
+            "damage",
+            "share"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "duration_frames",
+        "leaked_count",
+        "leaked_total_hp",
+        "died_unit_count",
+        "action_error_count",
+        "assertion_failed_count",
+        "action_count",
+        "first_anomaly_frame"
+      ]
+    },
+    "params": {
+      "type": "object"
+    },
+    "attack_trace": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "instance_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "attack_started",
+              "target_changed"
+            ]
+          },
+          "target_uid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "frame",
+          "instance_uid",
+          "id",
+          "kind",
+          "target_uid",
+          "target_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "pid",
+    "session",
+    "snapshot_sha256",
+    "script_path",
+    "script_sha256",
+    "outcome",
+    "duration_frames",
+    "script_error",
+    "failure_diagnosis",
+    "executed_axis",
+    "human_steps",
+    "events",
+    "snapshots",
+    "battle_end_frame",
+    "terminal_summary",
+    "recorder_diagnostics"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "outcome": {
+        "const": "aborted"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "aborted"
+    ]
+  }
+}

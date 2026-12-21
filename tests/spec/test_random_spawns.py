@@ -2,7 +2,12 @@
 
 import unittest
 
-from arkrogue.spec.random_spawns import analyze_stage_spawns, random_spawn_groups
+from arkrogue.spec.random_spawns import (
+    analyze_stage_spawns,
+    random_spawn_groups,
+    compile_spawn_actions,
+    spawn_analysis_from_details,
+)
 from arkrogue.spec.battle_configuration import ConfigurationError
 from arkrogue.spec.topics.shared import _entry_random_spawns, compile_entry_state
 from tests.cli.test_spec_adapter import fixture_spec, inspect_spec, rules_catalog
@@ -71,6 +76,90 @@ def _stage_details(fragments, *, routes=None, hidden_groups=None, enemies=None):
 
 
 class RandomSpawnsTests(unittest.TestCase):
+    def test_preview_retains_fixed_ids_without_offering_them_as_random_choices(self):
+        from arkrogue.spec.topics.stage_view import stage_summary
+
+        details = _stage_details([[_action("enemy_2002_bearmi")]])
+        details["enemies"] = []
+        details["events"] = [
+            {
+                "id": "0:0:0",
+                "enemy_id": "enemy_2002_bearmi",
+                "special": True,
+                "special_selectable": False,
+            }
+        ]
+        preview = stage_summary(details)
+        self.assertEqual(preview["events"], [])
+        self.assertEqual(
+            spawn_analysis_from_details(preview), analyze_stage_spawns(details)
+        )
+        self.assertEqual(stage_summary(preview), preview)
+
+    def test_preview_preserves_pack_members_in_selectable_special_group(self):
+        from arkrogue.spec.topics.stage_view import stage_summary
+
+        key = "enemy_2002_bearmi"
+        details = _stage_details(
+            [[_action(key, rg="group", rp="pack"), _action(key, rp="pack")]]
+        )
+        details["enemies"] = []
+        details["events"] = [
+            {
+                "id": f"0:0:{i}",
+                "enemy_id": key,
+                "special": True,
+                "special_selectable": i == 0,
+            }
+            for i in range(2)
+        ]
+        analysis = spawn_analysis_from_details(stage_summary(details))
+        self.assertEqual(analysis["special_event_ids"], ["0:0:0", "0:0:1"])
+        self.assertEqual(analysis["fixed_special_event_ids"], [])
+
+    def test_fixed_special_selection_preserves_original_schedule(self):
+        fixed = "0:0:0"
+        key = "enemy_2002_bearmi"
+        full = _stage_details(
+            [
+                [
+                    _action(key),
+                    _action(key, hidden_group="off"),
+                    _action(key, action_type=6),
+                ]
+            ],
+            hidden_groups={"off": False},
+        )
+        summary = {
+            "events": [
+                {"id": fixed, "special": True, "special_selectable": False},
+                {"id": "0:0:1", "special": True, "special_selectable": False},
+            ],
+            "mixed_special_slots": {"0:0:1": "0:0:mix"},
+        }
+        for details in (full, summary):
+            with self.subTest(waves="waves" in details):
+                analysis = spawn_analysis_from_details(details)
+                self.assertEqual(analysis["fixed_special_event_ids"], [fixed])
+                for events in ([], [fixed]):
+                    self.assertEqual(
+                        compile_spawn_actions(
+                            analysis, special_events=events, random_selections={}
+                        ),
+                        ([], []),
+                    )
+                with self.assertRaisesRegex(ConfigurationError, "出场动作重复"):
+                    compile_spawn_actions(
+                        analysis, special_events=[fixed, fixed], random_selections={}
+                    )
+                with self.assertRaisesRegex(
+                    ConfigurationError,
+                    "混合随机组" if details is summary else "不属于当前关卡",
+                ):
+                    compile_spawn_actions(
+                        analysis, special_events=["0:0:1"], random_selections={}
+                    )
+
     def test_scans_pack_action_trap_slots_and_filters_boxes_specials_singletons(self):
         details = _stage_details(
             [
@@ -369,6 +458,7 @@ class RandomSpawnsTests(unittest.TestCase):
         )
         analysis = analyze_stage_spawns(details)
         self.assertEqual(analysis["special_event_ids"], ["0:1:1"])
+        self.assertEqual(analysis["fixed_special_event_ids"], ["0:1:2"])
         self.assertEqual(
             analysis["mixed_special_slots"], {"0:0:0": "0:0:g1", "0:0:3": "0:0:g1"}
         )

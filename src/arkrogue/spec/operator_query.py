@@ -19,6 +19,48 @@ def resolve_operator(catalog, identifier):
     ), None
 
 
+def operator_batch(
+    catalog, roster, *, include=None, compact=False, limit=None, **options
+):
+    """Read catalog profiles in roster order, without compiling a stage."""
+    sections = {"skills", "talents", "modules"}
+    requested = sections if include is None else set(include)
+    if not requested or not requested <= sections:
+        raise ValueError("--include 仅支持 skills、talents、modules")
+    rows = []
+    for index, item in enumerate(roster[:limit]):
+        ref = item if isinstance(item, dict) else {"id": item}
+        identifier = ref.get("id")
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError(f"编队第 {index + 1} 项缺少干员编号或名称")
+        if "template" in ref:
+            template = ref["template"]
+            if not isinstance(template, str) or not template:
+                raise ValueError(f"编队第 {index + 1} 项的职业模板编号无效")
+            base, _ = resolve_operator(catalog, identifier)
+            entry_for(catalog, base, template)
+            identifier = template
+        row = operator_detail(catalog, identifier, **options)
+        for section in sections - requested:
+            del row[section]
+        if compact:
+            for field in ("max_levels", "description", "attack_range_tiles"):
+                row.pop(field, None)
+            for detail in row.get("skills", []) + row.get("talents", []):
+                for field in ("blackboard", "attack_range_tiles"):
+                    detail.pop(field, None)
+            for module in row.get("modules", []):
+                tier = module["levels"][-1]
+                module["levels"] = [
+                    {
+                        key: tier[key]
+                        for key in ("level", "description", "allowed", "reason")
+                    }
+                ]
+        rows.append(row)
+    return rows
+
+
 def _module(entry, catalog, selection):
     if not selection:
         return None

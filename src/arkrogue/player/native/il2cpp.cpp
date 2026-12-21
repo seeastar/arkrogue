@@ -457,6 +457,19 @@ const Method* Runtime::FindBoundMethod(native::MethodId binding) const {
     return method;
 }
 
+Object* Runtime::ReadValueProperty(void* value, native::MethodId getter) const {
+    auto& api = GetApi();
+    const auto* method = FindBoundMethod(getter);
+    if (!value || !api.class_is_valuetype(api.method_get_class(method)) ||
+            api.method_get_param_count(method) || (api.method_get_flags(method, nullptr) & kStatic)) {
+        throw std::runtime_error("Invalid unboxed value getter");
+    }
+    Object* exception = nullptr;
+    Object* result = api.runtime_invoke(method, value, nullptr, &exception);
+    if (exception) ThrowManaged(api.method_get_name(method), exception);
+    return result;
+}
+
 std::uintptr_t Runtime::BoundHookAddress(native::HookId binding) const {
     const auto address = GetApi().native_hook_addresses.at(static_cast<std::size_t>(binding));
     if (address == 0) throw std::runtime_error("Original native hooks have not been resolved");

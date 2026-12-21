@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 
+from .json_input import json_path, module_argument
+
 ArkRogue = None
 
 
@@ -25,13 +27,15 @@ def _publish(value):
 def _source(parser, *, named=False):
     inputs = parser.add_mutually_exclusive_group()
     if named:
-        inputs.add_argument("--spec", type=Path, help="arkrogue-spec-v1 单场规格 JSON")
+        inputs.add_argument(
+            "--spec", type=json_path, help="arkrogue-spec-v1 单场规格 JSON"
+        )
     else:
         inputs.add_argument(
-            "spec", type=Path, nargs="?", help="arkrogue-spec-v1 单场规格 JSON"
+            "spec", type=json_path, nargs="?", help="arkrogue-spec-v1 单场规格 JSON"
         )
     inputs.add_argument(
-        "--frozen", type=Path, help="已冻结的 arkrogue-battle-input-v1 JSON"
+        "--frozen", type=json_path, help="已冻结的 arkrogue-battle-input-v1 JSON"
     )
 
 
@@ -74,6 +78,7 @@ def _parser():
     from .session_cmd import add_session_commands
     from .axis_cmd import add_axis_commands
     from .lua_cmd import add_lua_commands
+    from .research_cmd import add_research_commands
 
     parser = argparse.ArgumentParser(
         prog="arkrogue",
@@ -109,6 +114,13 @@ def _parser():
     )
     catalog.add_argument("identifier", nargs="?", help="主题、干员或关卡标识")
     catalog.add_argument("--topic", help="主题标识")
+    batch = catalog.add_mutually_exclusive_group()
+    batch.add_argument("--ids", help="按逗号分隔的干员编号或名称批量查询")
+    batch.add_argument("--spec", type=json_path, help="从规格读取编队与职业模板")
+    catalog.add_argument(
+        "--include", help="批量详情栏目，以逗号分隔 skills,talents,modules"
+    )
+    catalog.add_argument("--compact", action="store_true", help="精简批量详情")
     catalog.add_argument("--profession")
     catalog.add_argument(
         "--position", type=str.upper, choices=("MELEE", "RANGED", "ALL")
@@ -130,7 +142,7 @@ def _parser():
     draft.add_argument("--validate", action="store_true", help="同时运行战前校验")
     _validation_flags(draft)
     validate = commands.add_parser("validate", help="校验单场规格 JSON 并预览生效摘要")
-    validate.add_argument("spec", type=Path, help="arkrogue-spec-v1 规格文件路径")
+    validate.add_argument("spec", type=json_path, help="arkrogue-spec-v1 规格文件路径")
     _validation_flags(validate)
     run = commands.add_parser("run", help="运行单场战斗并在归档结束后退出")
     _source(run)
@@ -160,8 +172,14 @@ def _parser():
     _validation_flags(start, battle=True)
     from .range_cmd import register_range
 
+    from .calc_cmd import register_calc
+
+    register_calc(commands)
     register_range(commands)
     brief = commands.add_parser("brief", help="生成战前静态简报")
+    brief.add_argument(
+        "--roster-options", action="store_true", help="列出编队可选技能与模组"
+    )
     brief.add_argument("--summary", action="store_true", help="输出紧凑战前摘要")
     brief.add_argument("source", help="规格、冻结输入文件或关卡编号")
     scout = commands.add_parser("scout", help="无头空过一场并记录事件与位置")
@@ -179,6 +197,7 @@ def _parser():
     add_session_commands(commands)
     add_axis_commands(commands)
     add_lua_commands(commands)
+    add_research_commands(commands)
     ui = commands.add_parser("ui", help="启动本地浏览器可视化配置与开战界面")
     ui.add_argument(
         "--host",
@@ -230,7 +249,7 @@ def _growth(args):
     if "level" in result and result["level"] != "max":
         result["level"] = int(result["level"])
     if "module" in result and result["module"] != "max":
-        result["module"] = json.loads(result["module"])
+        result["module"] = module_argument(result["module"], growth=True)
     return result
 
 
@@ -338,7 +357,11 @@ def main(argv=None):
                 open_browser=not args.no_browser,
             )
         service = service_type(state=paths.state, progress=progress)
-        if args.command == "range":
+        if args.command == "calc":
+            from .calc_cmd import calculate
+
+            _publish(calculate(args, service, _load))
+        elif args.command == "range":
             from .range_cmd import range_command
 
             range_command(args, service, _load, _publish)
@@ -346,11 +369,13 @@ def main(argv=None):
             from arkrogue.core.files import atomic_json
             from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA
 
-            source = Path(args.source)
+            source = json_path(args.source)
             if args.out and args.out.resolve() == source.resolve():
                 raise ValueError("输出路径不能覆盖输入")
             if args.command == "brief" and not source.exists() and not source.suffix:
-                result = service.brief(stage_id=args.source)
+                result = service.brief(
+                    stage_id=args.source, include_roster_options=args.roster_options
+                )
             else:
                 value = _load(source)
                 frozen = (
@@ -359,7 +384,9 @@ def main(argv=None):
                 )
                 inputs = {"frozen" if frozen else "spec": value}
                 if args.command == "brief":
-                    result = service.brief(**inputs)
+                    result = service.brief(
+                        **inputs, include_roster_options=args.roster_options
+                    )
                 else:
                     result = service.scout(
                         **inputs,
@@ -403,11 +430,33 @@ def main(argv=None):
                 and args.identifier != args.topic
             ):
                 raise ValueError("主题标识与 --topic 不一致")
+            batch_options = {}
+            if args.ids is not None or args.spec is not None:
+                if args.kind != "operators":
+                    raise ValueError("--ids 和 --spec 仅用于 catalog operators")
+                if args.spec is not None:
+                    spec = _load(args.spec)
+                    roster = spec.get("operators") if isinstance(spec, dict) else None
+                    if not isinstance(roster, list) or not roster:
+                        raise ValueError("--spec 需要非空的 operators 数组")
+                else:
+                    roster = [item.strip() for item in args.ids.split(",")]
+                batch_options = dict(
+                    roster=roster,
+                    compact=args.compact,
+                    include=None
+                    if args.include is None
+                    else [part.strip() for part in args.include.split(",")],
+                )
+            elif args.include is not None or args.compact:
+                raise ValueError("--include 和 --compact 需要指定 --ids 或 --spec")
+            args.module = module_argument(args.module)
             result = service.query_catalog(
                 args.kind,
                 args.identifier,
                 topic_id=args.topic,
                 full=args.full,
+                **batch_options,
                 **{
                     k: v
                     for k in ("profession", "position", "level", "mastery", "module")
@@ -500,6 +549,10 @@ def main(argv=None):
             from .lua_cmd import lua_command
 
             return lua_command(args, service, _publish)
+        elif args.command == "research":
+            from .research_cmd import research_command
+
+            return research_command(args, service, _load, _publish)
         else:
             from .session_cmd import session_command
 

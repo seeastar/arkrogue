@@ -4,6 +4,7 @@ from arkrogue.core.layout import ResourceLayout, os_path
 import json
 import hashlib
 import os
+import re
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -33,6 +34,25 @@ from arkrogue.core.files import atomic_json, check_space, register_temporary
 
 def import_profile():
     return json.loads(Path(__file__).with_name("import-profile.json").read_bytes())
+
+
+CAMERA_SCHEMA_BUNDLE = re.compile(import_profile()["bundle_patterns"][0])
+
+
+def required_bundles(connection, patterns):
+    if not patterns:
+        return set()
+    names = [row[0] for row in connection.execute("SELECT name FROM bundles")]
+    result = set()
+    for pattern in patterns:
+        match = re.compile(pattern).fullmatch
+        matches = [name for name in names if match(name)]
+        if len(matches) != 1:
+            raise ValueError(
+                f"基础资源包不能唯一定位：{pattern}，匹配 {len(matches)} 个"
+            )
+        result.add(matches[0])
+    return result
 
 
 def core_paths(client, profile):
@@ -199,8 +219,7 @@ class MaterialPreparation:
             self.progress("正在生成完整资源名称索引")
             build_resource_index_db(destination / index_path, resources)
             with closing(sqlite3.connect(resources)) as connection:
-                import re
-
+                required = required_bundles(connection, rule.get("bundle_patterns", ()))
                 bundles = set()
                 for stem in rule["table_stems"]:
                     candidates = connection.execute(
@@ -230,19 +249,41 @@ class MaterialPreparation:
             copy_names(additions - names)
             from arkrogue.materials.inventory import files_digest
 
-            manifest = {
-                "schema": "arkrogue-materials-v1",
-                "source": str(client),
-                "client": "client",
-                "hot_update_version": version["version_id"],
-                "binary_pe_sha256": version["binary_pe_sha256"],
-                "manifest_name": hot["manifestName"],
-                "files": sorted(records, key=lambda row: row["path"]),
-                "file_count": len(records),
-                "total_bytes": sum(row["size"] for row in records),
-            }
-            manifest["files_digest_sha256"] = files_digest(manifest["files"])
-            atomic_json(fixed / "manifest.json", manifest)
+            def write_manifest():
+                manifest = {
+                    "schema": "arkrogue-materials-v1",
+                    "source": str(client),
+                    "client": "client",
+                    "hot_update_version": version["version_id"],
+                    "binary_pe_sha256": version["binary_pe_sha256"],
+                    "manifest_name": hot["manifestName"],
+                    "files": sorted(records, key=lambda row: row["path"]),
+                    "file_count": len(records),
+                    "total_bytes": sum(row["size"] for row in records),
+                }
+                manifest["files_digest_sha256"] = files_digest(manifest["files"])
+                atomic_json(fixed / "manifest.json", manifest)
+
+            write_manifest()
+            if required:
+                from arkrogue.materials.formats.index_reader import Materials
+
+                # Use the active manifest to resolve physical names in both client layers.
+                inputs = Materials(fixed, client)
+                expected = {}
+                for name in sorted(required):
+                    row = inputs.bundle(name)
+                    if not row["fixed"]:
+                        relative = Path(row["path"]).relative_to(client).as_posix()
+                        expected[relative] = row["sha256"]
+                copy_names(set(expected))
+                for row in records:
+                    if (
+                        row["path"] in expected
+                        and row["sha256"] != expected[row["path"]]
+                    ):
+                        raise RuntimeError("导入期间基础资源包发生变化：" + row["path"])
+                write_manifest()
             self.progress("正在生成主题内容目录")
             self.build_catalog(
                 [

@@ -14,6 +14,7 @@ struct Method;
 
 namespace ark {
 class BattleEventRecorder;
+class BattleInspection;
 class BattleLuaRuntime;
 struct BattleConfiguration;
 struct PlayerOptions;
@@ -60,6 +61,7 @@ public:
                          bool spawned, std::uint32_t consumed_frame) noexcept;
     BattleEventRecorder& Recorder() noexcept;
     BattleLuaRuntime& LuaRuntime() noexcept;
+    void SetInspection(const BattleInspection* inspection) noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;

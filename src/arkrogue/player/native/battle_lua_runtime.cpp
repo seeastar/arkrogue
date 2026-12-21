@@ -1,4 +1,5 @@
 #include "battle_lua_runtime.h"
+#include "battle_lua_values.h"
 #include "battle_action_executor.h"
 #include "battle_state_view.h"
 #include "configuration.h"
@@ -57,6 +58,9 @@ function api.remaining_enemies() return _native.remaining_enemies() end
 function api.remaining_deploy_limit() return _native.remaining_deploy_limit() end
 function api.wave() return _native.wave() end
 
+function api.abort(reason) _native.abort(tostring(reason or "")) end
+function api.tile(row, col) return _native.tile(row, col) end
+function api.unit_stats(ref) return _native.unit_stats(ref) end
 function api.unit(ref) return _native.unit(ref) end
 function api.units() return _native.units() end
 function api.find_enemy(ref) return _native.find_enemy(ref) end
@@ -84,6 +88,9 @@ function api.in_attack_range(attacker, target)
     end
     return false
 end
+
+function api.can_deploy(ref, row, col) return _native.can_deploy(ref, row, col) end
+function api.can_skill(ref) return _native.can_skill(ref) end
 
 function api.deploy(ref, row, col, dir, opts)
     opts = opts or {}
@@ -519,7 +526,10 @@ struct BattleLuaRuntime::Impl {
     bool initialized = false;
     std::string script_path;
     std::string script_sha256;
+    std::string experiment_id;
+    std::string params_sha256;
     std::uint32_t max_instructions = 200000;
+    std::optional<std::string> abort_reason;
     std::optional<std::string> error_message;
     std::uint32_t error_frame = 0;
 
@@ -785,6 +795,79 @@ struct BattleLuaRuntime::Impl {
         return 1;
     }
 
+    static void PushCheck(lua_State* L, const ActionOutcome& result) {
+        lua_newtable(L);
+        lua_pushboolean(L, result.ok);
+        lua_setfield(L, -2, "ok");
+        lua_pushstring(L, result.code.c_str());
+        lua_setfield(L, -2, "reason");
+    }
+
+    static int LuaCanDeploy(lua_State* L) {
+        auto* self = Self(L);
+        if (!self->controller) return luaL_error(L, "can_deploy requires an active tick");
+        const int row = static_cast<int>(luaL_checkinteger(L, 2));
+        const int col = static_cast<int>(luaL_checkinteger(L, 3));
+        auto [uid, id] = ReadRef(L, 1);
+        BattleActionExecutor exec(*self->runtime, self->controller);
+        BattleActionExecutor::DeployCheck details;
+        const auto state = self->View().ReadGlobal();
+        PushCheck(L, exec.CanDeploy(uid, id, row, col, details));
+        lua_pushinteger(L, state.cost);
+        lua_setfield(L, -2, "cost");
+        lua_pushinteger(L, state.remaining_deploy_limit);
+        lua_setfield(L, -2, "remaining_deploy_limit");
+        if (details.required_cost) {
+            lua_pushinteger(L, *details.required_cost);
+            lua_setfield(L, -2, "required_cost");
+        }
+        if (details.card_in_hand) {
+            lua_pushboolean(L, *details.card_in_hand);
+            lua_setfield(L, -2, "card_in_hand");
+        }
+        if (details.respawn_remaining_seconds) {
+            lua_pushnumber(L, *details.respawn_remaining_seconds);
+            lua_setfield(L, -2, "respawn_remaining_seconds");
+        }
+        if (details.tile_buildable) {
+            lua_pushboolean(L, *details.tile_buildable);
+            lua_setfield(L, -2, "tile_buildable");
+        }
+        if (details.occupant_uid) {
+            lua_pushinteger(L, *details.occupant_uid);
+            lua_setfield(L, -2, "occupant_uid");
+            lua_pushstring(L, details.occupant_id.c_str());
+            lua_setfield(L, -2, "occupant_id");
+        }
+        return 1;
+    }
+
+    static int LuaCanSkill(lua_State* L) {
+        auto* self = Self(L);
+        if (!self->controller) return luaL_error(L, "can_skill requires an active tick");
+        auto [uid, id] = ReadRef(L, 1);
+        BattleActionExecutor exec(*self->runtime, self->controller);
+        BattleActionExecutor::SkillCheck details;
+        PushCheck(L, exec.CanSkill(uid, id, details));
+        lua_pushboolean(L, details.can_trigger_skill);
+        lua_setfield(L, -2, "can_trigger_skill");
+        lua_pushboolean(L, details.can_retrigger_skill);
+        lua_setfield(L, -2, "can_retrigger_skill");
+        if (!details.skill_state.empty()) {
+            lua_pushstring(L, details.skill_state.c_str());
+            lua_setfield(L, -2, "skill_state");
+        }
+        if (details.sp) {
+            lua_pushnumber(L, *details.sp);
+            lua_setfield(L, -2, "sp");
+        }
+        if (details.max_sp) {
+            lua_pushinteger(L, *details.max_sp);
+            lua_setfield(L, -2, "max_sp");
+        }
+        return 1;
+    }
+
     static int LuaDeploy(lua_State* L) {
         auto* self = Self(L);
         auto [uid, id] = ReadRef(L, 1);
@@ -909,6 +992,50 @@ struct BattleLuaRuntime::Impl {
         return 0;
     }
 
+    static int LuaTile(lua_State* L) {
+        auto* self = Self(L);
+        if (!self->controller) return luaL_error(L, "tile requires an active tick");
+        const auto row = luaL_checkinteger(L, 1);
+        const auto col = luaL_checkinteger(L, 2);
+        if (row < 0 || col < 0 || row > INT_MAX || col > INT_MAX) return 0;
+        auto tile = self->View().Tile(static_cast<int>(row), static_cast<int>(col));
+        if (!tile) return 0;
+        PushTile(L, *tile);
+        return 1;
+    }
+
+    static int LuaUnitStats(lua_State* L) {
+        auto* self = Self(L);
+        if (!self->recorder) return 0;
+        auto [uid, id] = ReadRef(L, 1);
+        auto* stats = self->recorder->Combat().Find(uid, id);
+        if (!stats) return 0;
+        lua_newtable(L);
+        lua_pushinteger(L, stats->instance_uid);
+        lua_setfield(L, -2, "instance_uid");
+        lua_pushstring(L, stats->id.c_str());
+        lua_setfield(L, -2, "id");
+        lua_pushnumber(L, stats->damage_dealt.total);
+        lua_setfield(L, -2, "damage_dealt");
+        lua_pushnumber(L, stats->damage_taken.total);
+        lua_setfield(L, -2, "damage_taken");
+        lua_pushnumber(L, stats->healing_done);
+        lua_setfield(L, -2, "healing_done");
+        lua_pushnumber(L, stats->healing_received);
+        lua_setfield(L, -2, "healing_received");
+        lua_pushinteger(L, stats->kills);
+        lua_setfield(L, -2, "kills");
+        return 1;
+    }
+
+    static int LuaAbort(lua_State* L) {
+        auto* self = Self(L);
+        if (!self->recorder) return luaL_error(L, "abort requires an active tick");
+        return AbortTick(L, self->abort_reason, [self] {
+            self->recorder->Snapshot(self->current_frame, "aborted", self->View().SnapshotJson());
+        });
+    }
+
     static int LuaLog(lua_State* L) {
         auto* self = Self(L);
         const char* msg = luaL_optstring(L, 1, "");
@@ -999,12 +1126,17 @@ struct BattleLuaRuntime::Impl {
             {"cards", LuaCards},
             {"device", LuaDevice},
             {"devices", LuaDevices},
+            {"can_deploy", LuaCanDeploy},
+            {"can_skill", LuaCanSkill},
             {"deploy", LuaDeploy},
             {"skill", LuaSkill},
             {"withdraw", LuaWithdraw},
             {"interact_device", LuaInteractDevice},
             {"begin_batch", LuaBeginBatch},
             {"end_batch", LuaEndBatch},
+            {"abort", LuaAbort},
+            {"tile", LuaTile},
+            {"unit_stats", LuaUnitStats},
             {"log", LuaLog},
             {"snapshot", LuaSnapshot},
             {"assert_failed", LuaAssertFailed},
@@ -1065,10 +1197,15 @@ void BattleLuaRuntime::Start(const LuaScriptContext& script) {
     Reset();
     impl_->script_path = script.path;
     impl_->script_sha256 = script.sha256;
+    impl_->experiment_id = script.experiment_id;
+    impl_->params_sha256 = script.params_sha256;
     impl_->max_instructions = script.max_instructions_per_tick > 0 ? script.max_instructions_per_tick : 200000;
     impl_->active = true;
     try {
         impl_->OpenSandbox();
+        if (!lua_checkstack(impl_->L, 128)) throw std::runtime_error("Cannot allocate Lua parameter stack");
+        PushParameter(impl_->L, script.params);
+        lua_setglobal(impl_->L, "PARAMS");
         lua_sethook(impl_->L, InstructionLimitHook, LUA_MASKCOUNT, impl_->max_instructions);
         if (luaL_loadbuffer(impl_->L, kSchedulerBootstrap, std::strlen(kSchedulerBootstrap), "=@arkrogue_scheduler") != LUA_OK ||
             lua_pcall(impl_->L, 0, 0, 0) != LUA_OK) {
@@ -1105,13 +1242,14 @@ void BattleLuaRuntime::Start(const LuaScriptContext& script) {
 }
 
 bool BattleLuaRuntime::Active() const noexcept { return impl_->active; }
+bool BattleLuaRuntime::Aborted() const noexcept { return impl_->abort_reason.has_value(); }
 bool BattleLuaRuntime::HasError() const noexcept { return impl_->error_message.has_value(); }
 std::string BattleLuaRuntime::ErrorMessage() const { return impl_->error_message.value_or(""); }
 
 void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* controller,
                                   const BattleInspection& inspection,
                                   BattleEventRecorder& recorder) noexcept {
-    if (!impl_->active || !impl_->initialized || impl_->error_message || !impl_->L) return;
+    if (!impl_->active || Aborted() || !impl_->initialized || impl_->error_message || !impl_->L) return;
     try {
         impl_->runtime = &runtime;
         impl_->controller = controller;
@@ -1125,7 +1263,7 @@ void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* cont
         lua_getglobal(impl_->L, "__ark_tick");
         if (lua_pcall(impl_->L, 0, 0, 0) != LUA_OK) {
             const char* err = lua_tostring(impl_->L, -1);
-            impl_->error_message = err ? err : "lua_tick_error";
+            if (!Aborted()) impl_->error_message = err ? err : "lua_tick_error";
             impl_->error_frame = global.frame;
             lua_settop(impl_->L, 0);
         }
@@ -1153,7 +1291,7 @@ void BattleLuaRuntime::Finish(std::filesystem::path record_path, std::uint64_t s
     record_path.replace_extension(L".lua.json");
     auto temp = record_path;
     temp += L".tmp";
-    const std::string effective_outcome = impl_->error_message ? "script_error" : std::string(outcome);
+    const std::string effective_outcome = Aborted() ? "aborted" : impl_->error_message ? "script_error" : std::string(outcome);
     const std::string pending = impl_->PendingCoroutinesJson();
 
     std::string script_error_json = "null";
@@ -1163,23 +1301,47 @@ void BattleLuaRuntime::Finish(std::filesystem::path record_path, std::uint64_t s
     }
 
     std::string diagnosis_json = "null";
-    if (effective_outcome != "win") {
+    if (effective_outcome != "win" || !impl_->action_errors_.empty()) {
         diagnosis_json = "{\"leaked_enemies\":[" + recorder.LeakedJson() +
             "],\"died_units\":[" + recorder.DiedJson() +
             "],\"pending_coroutines\":[" + pending +
             "],\"action_errors\":[" + impl_->action_errors_ + "]}";
     }
 
+    const auto battle_end_opt = recorder.BattleEndFrame();
+    const unsigned effective_end = battle_end_opt ? *battle_end_opt :
+        (Aborted() ? impl_->current_frame :
+            (recorder.LastFrame() > impl_->current_frame ? recorder.LastFrame() : impl_->current_frame));
+    const unsigned reported_duration = Aborted() ? impl_->current_frame :
+        (effective_end > recorder.LastFrame() ? effective_end : recorder.LastFrame());
+    const std::string battle_end_json = battle_end_opt ? std::to_string(*battle_end_opt) :
+        (Aborted() || effective_outcome == "script_error" ? std::to_string(impl_->current_frame) : "null");
     try {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        out << "{\"schema\":\"arkrogue-lua-report-v1\""
+        out << "{\"schema\":\"arkrogue-lua-report-v2\""
             << ",\"pid\":" << GetCurrentProcessId()
             << ",\"session\":" << session
             << ",\"snapshot_sha256\":" << QuoteJson(snapshot_sha256)
             << ",\"script_path\":" << QuoteJson(impl_->script_path)
             << ",\"script_sha256\":" << QuoteJson(impl_->script_sha256)
+            << ",\"experiment_id\":" << (impl_->experiment_id.empty() ? "null" : QuoteJson(impl_->experiment_id))
+            << ",\"params_sha256\":" << (impl_->params_sha256.empty() ? "null" : QuoteJson(impl_->params_sha256))
             << ",\"outcome\":" << QuoteJson(effective_outcome)
-            << ",\"duration_frames\":" << recorder.LastFrame()
+            << ",\"battle_end_frame\":" << battle_end_json
+            << ",\"terminal_summary\":" << recorder.Summary().Json()
+            << ",\"recorder_diagnostics\":" << recorder.Diagnostics().Json()
+            << ",\"combat_stats\":" << recorder.Combat().Json(effective_end);
+        if (!recorder.Trace().filter.unit_ids.empty()) {
+            out << ",\"attack_trace\":[" << recorder.Trace().Rows() << "]";
+        }
+        if (!recorder.CombatError().empty()) {
+            out << ",\"combat_error\":" << QuoteJson(recorder.CombatError());
+        }
+        if (Aborted()) {
+            out << ",\"aborted\":{\"frame\":" << impl_->current_frame
+                << ",\"reason\":" << QuoteJson(*impl_->abort_reason) << "}";
+        }
+        out << ",\"duration_frames\":" << reported_duration
             << ",\"script_error\":" << script_error_json
             << ",\"failure_diagnosis\":" << diagnosis_json
             << ",\"executed_axis\":[" << impl_->executed_axis_ << "]"

@@ -31,6 +31,19 @@
     "schema": {
       "const": "arkrogue-stage-briefing-v1"
     },
+    "roster_options": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "skills", "modules"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "skills": {"type": "array", "items": {"type": "object", "required": ["index", "name", "level"]}},
+          "modules": {"type": "array", "items": {"type": "object", "required": ["module_id", "name", "max_level", "levels"]}}
+        }
+      }
+    },
     "economy": {
       "type": ["object", "null"],
       "required": ["estimated", "base", "effective", "modifiers", "notes"],

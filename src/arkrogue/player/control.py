@@ -3,11 +3,14 @@
 from .protocol import PROTOCOL_VERSION, PlayerState, COMMANDS, RESULTS, RESPONSE_FIELDS
 import ctypes
 import json
+import time
 from ctypes import wintypes
 from pathlib import Path
 
+TRANSIENT_PIPE_WINERRORS = frozenset({231, 10054, 121})
 
-def _call_pipe(pipe: str, message: str) -> dict:
+
+def _call_pipe(pipe: str, message: str, timeout_ms: int = 3000) -> dict:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     call = kernel.CallNamedPipeW
     call.argtypes = [
@@ -32,7 +35,7 @@ def _call_pipe(pipe: str, message: str) -> dict:
         output,
         len(output),
         ctypes.byref(count),
-        3000,
+        timeout_ms,
     ):
         raise ctypes.WinError(ctypes.get_last_error())
     return json.loads(output.raw[: count.value])
@@ -152,8 +155,23 @@ class PlayerClient:
             else transport
         )
 
-    def get_status(self) -> dict:
-        return validate_response(self.transport(self.pid, encode_request("status")))
+    def get_status(
+        self,
+        *,
+        retry_transient: bool = True,
+        max_attempts: int = 4,
+        base_delay: float = 0.1,
+    ) -> dict:
+        message = encode_request("status")
+        attempts = max(1, int(max_attempts)) if retry_transient else 1
+        for attempt in range(attempts):
+            try:
+                return validate_response(self.transport(self.pid, message))
+            except OSError as error:
+                code = getattr(error, "winerror", None)
+                if code not in TRANSIENT_PIPE_WINERRORS or attempt + 1 >= attempts:
+                    raise
+                time.sleep(min(1.5, base_delay * (2**attempt)))
 
     def send(
         self,

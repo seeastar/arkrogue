@@ -205,11 +205,11 @@ public:
 
     bool IsNull(Object* token) { return Kind(token) == KindValue("Null"); }
 
-    std::string TextValue(Object* token, std::string_view name, bool allow_empty = false) {
+    std::string TextValue(Object* token, std::string_view name, bool allow_empty = false, std::size_t limit = 4096) {
         RequireKind(token, "String", name);
         auto* value = runtime_.Call(token, "get_Value");
         auto text = runtime_.ReadString(value);
-        if ((!allow_empty && text.empty()) || text.size() > 4096 || text.find('\0') != std::string::npos) {
+        if ((!allow_empty && text.empty()) || text.size() > limit || text.find('\0') != std::string::npos) {
             throw std::runtime_error("Battle input string invalid: " + std::string(name));
         }
         return text;
@@ -329,6 +329,40 @@ public:
             result.push_back(runtime_.Call(array, method, args));
         }
         return result;
+    }
+
+    LuaParameter Parameter(Object* token, int depth = 0) {
+        if (depth > 48) throw std::runtime_error("Lua parameter nesting exceeds 48");
+        const auto kind = Kind(token);
+        if (kind == KindValue("Object")) {
+            LuaParameter::Object result;
+            for (auto* item = runtime_.Call(token, "get_First"); item; item = runtime_.Call(item, "get_Next")) {
+                auto key = runtime_.ReadString(runtime_.Call(item, "get_Name"));
+                result.emplace(key, Parameter(runtime_.Call(item, "get_Value"), depth + 1));
+            }
+            return {std::move(result)};
+        }
+        if (kind == KindValue("Array")) {
+            LuaParameter::Array result;
+            for (auto* item : ArrayItems(token, "params", 32768)) result.push_back(Parameter(item, depth + 1));
+            return {std::move(result)};
+        }
+        if (IsNull(token)) return {};
+        if (kind == KindValue("Boolean")) {
+            return {*static_cast<const bool*>(runtime_.Unbox(runtime_.Call(token, "get_Value")))};
+        }
+        if (kind == KindValue("String")) return {TextValue(token, "params", true, 32768)};
+        if (kind == KindValue("Integer")) {
+            auto text = runtime_.ReadString(runtime_.Call(token, "ToString"));
+            std::int64_t number{};
+            auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+            if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) return {number};
+        }
+        if (kind == KindValue("Float")) {
+            double number = ReadNumber(token);
+            if (std::isfinite(number)) return {number};
+        }
+        throw std::runtime_error("Unsupported Lua parameter value");
     }
 
     Object* root = nullptr;
@@ -641,17 +675,6 @@ void VerifyRuntimeFiles(const std::filesystem::path& runtime_directory) {
 std::string TextSha256(std::string_view text) {
     std::istringstream input{std::string(text)};
     return HashStream(input);
-}
-
-std::string QuoteJson(std::string_view text) {
-    constexpr char hex[] = "0123456789abcdef";
-    std::string result = "\"";
-    for (unsigned char c : text) {
-        if (c == '"' || c == '\\') { result += '\\'; result += static_cast<char>(c); }
-        else if (c < 0x20) { result += "\\u00"; result += hex[c >> 4]; result += hex[c & 15]; }
-        else result += static_cast<char>(c);
-    }
-    return result + '"';
 }
 
 std::filesystem::path PathFromUtf8(std::string_view text) {
@@ -1369,6 +1392,35 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
                 !json.IsNull(json.Get(script, "max_instructions_per_tick"))) {
             ctx.max_instructions_per_tick = static_cast<std::uint32_t>(
                 json.Integer(script, "max_instructions_per_tick", 1000));
+        }
+        if (json.Has(script, "params_json")) {
+            JsonInput params(runtime, json.TextValue(json.Get(script, "params_json"), "params_json", false, 32768));
+            ctx.params = params.Parameter(params.root);
+        }
+        if (json.Has(script, "experiment_id") && !json.IsNull(json.Get(script, "experiment_id"))) {
+            ctx.experiment_id = json.TextValue(json.Get(script, "experiment_id"), "experiment_id", false, 128);
+            if (ctx.experiment_id.find_first_of("\r\n") != ctx.experiment_id.npos) {
+                throw std::runtime_error("Lua experiment_id contains a line break");
+            }
+        }
+        if (json.Has(script, "params_sha256") && !json.IsNull(json.Get(script, "params_sha256"))) {
+            ctx.params_sha256 = json.TextValue(json.Get(script, "params_sha256"), "params_sha256", false, 64);
+            if (!ValidSha256(ctx.params_sha256)) {
+                throw std::runtime_error("Lua params_sha256 is not SHA-256");
+            }
+        }
+        if (json.Has(script, "trace")) {
+            auto* trace = json.Get(script, "trace");
+            if (json.Has(trace, "enabled") && json.Boolean(trace, "enabled")) {
+                const auto window = json.Array(trace, "window", 2);
+                for (auto* id : json.Array(trace, "unit_ids", 64)) {
+                    ctx.trace.unit_ids.insert(json.TextValue(id, "unit_ids", false, 128));
+                }
+                if (window.size() != 2 || ctx.trace.unit_ids.empty()) throw std::runtime_error("Missing trace filters");
+                ctx.trace.start = json.IntegerValue(window[0], "window", 0);
+                ctx.trace.end = json.IntegerValue(window[1], "window", 0);
+                if (ctx.trace.end < ctx.trace.start) throw std::runtime_error("Invalid trace window");
+            }
         }
         const auto script_fs = PathFromUtf8(ctx.path);
         if (!script_fs.is_absolute()) {

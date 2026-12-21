@@ -23,6 +23,7 @@ public:
     void Reset();
     void Start(const LuaScriptContext& script);
     bool Active() const noexcept;
+    bool Aborted() const noexcept;
     bool HasError() const noexcept;
     std::string ErrorMessage() const;
 

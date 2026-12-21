@@ -2,7 +2,7 @@ from collections import Counter
 
 from arkrogue.core.contracts import BOX_TYPES
 from arkrogue.spec.random_spawns import (
-    analyze_stage_spawns,
+    spawn_analysis_from_details,
     format_spawn_slots,
     has_wave_actions,
 )
@@ -161,30 +161,28 @@ def stage_summary(details):
         {**box, "type_name": box.get("type_name") or BOX_TYPES[box["type"]]}
         for box in details.get("box_candidates") or ()
     ]
-    if has_wave_actions(details):
-        analysis = analyze_stage_spawns(details)
-        special_ids = set(analysis["special_event_ids"])
-        events = [
-            {**event, "enemy_name": names.get(event["enemy_id"], event["enemy_id"])}
-            for event in details.get("events") or ()
-            if event.get("id") in special_ids
-        ]
-        spawn_slots = format_spawn_slots(analysis, details)
-        mixed_special_slots = analysis["mixed_special_slots"]
-        unsupported_random_groups = analysis["unsupported_groups"]
-    else:
-        events = [
-            {
-                **event,
-                "enemy_name": event.get("enemy_name")
-                or names.get(event["enemy_id"], event["enemy_id"]),
-            }
-            for event in details.get("events") or ()
-            if event.get("special") and event.get("special_selectable", True)
-        ]
-        spawn_slots = list(details.get("random_spawn_groups") or ())
-        mixed_special_slots = dict(details.get("mixed_special_slots") or {})
-        unsupported_random_groups = list(details.get("unsupported_random_groups") or ())
+    analysis = spawn_analysis_from_details(details)
+    special_ids = set(analysis["special_event_ids"])
+    events = [
+        {
+            **event,
+            "enemy_name": event.get("enemy_name")
+            or names.get(event["enemy_id"], event["enemy_id"]),
+        }
+        for event in details.get("events") or ()
+        if event.get("id") in special_ids
+    ]
+    # An action may inherit a selectable group through its pack.
+    for event in events:
+        if event.get("special_selectable") is False:
+            event["special_selectable"] = True
+    spawn_slots = (
+        format_spawn_slots(analysis, details)
+        if has_wave_actions(details)
+        else analysis["slots"]
+    )
+    mixed_special_slots = analysis["mixed_special_slots"]
+    unsupported_random_groups = analysis["unsupported_groups"]
 
     result = {
         "box_candidates": box_candidates,
@@ -193,6 +191,8 @@ def stage_summary(details):
         "random_spawn_groups": spawn_slots,
         "enemies": enemies,
     }
+    if analysis["fixed_special_event_ids"]:
+        result["fixed_special_event_ids"] = analysis["fixed_special_event_ids"]
     if mixed_special_slots:
         result["mixed_special_slots"] = mixed_special_slots
     if unsupported_random_groups:

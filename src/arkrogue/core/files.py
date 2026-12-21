@@ -34,9 +34,12 @@ def atomic_output(path, *, binary=False, readonly=False):
         io_temp.unlink(missing_ok=True)
 
 
-def atomic_json(path, value, *, readonly=False):
+def atomic_json(path, value, *, readonly=False, compact=False):
     with atomic_output(path, readonly=readonly) as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2)
+        if compact:
+            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
+        else:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
 
 

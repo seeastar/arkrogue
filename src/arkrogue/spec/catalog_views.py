@@ -37,6 +37,51 @@ def _max_attributes(row):
     return result
 
 
+def _blackboard_text(board):
+    parts = []
+    for item in board or ():
+        if not isinstance(item, dict):
+            continue
+        for key in ("key", "valueStr", "value"):
+            value = item.get(key)
+            if value is not None:
+                parts.append(str(value))
+    return " ".join(parts)
+
+
+def _module_search_text(module):
+    phases = (module.get("battle_data") or {}).get("phases") or ()
+    if not phases:
+        return "", ""
+    phase = max(phases, key=lambda item: item.get("equipLevel") or 0)
+    descriptions = []
+    boards = []
+    for part in phase.get("parts") or ():
+        for bundle_key in (
+            "overrideTraitDataBundle",
+            "addOrOverrideTalentDataBundle",
+        ):
+            for candidate in (part.get(bundle_key) or {}).get("candidates") or ():
+                if not isinstance(candidate, dict):
+                    continue
+                if candidate.get("name"):
+                    descriptions.append(str(candidate["name"]))
+                raw = (
+                    candidate.get("upgradeDescription")
+                    or candidate.get("additionalDescription")
+                    or candidate.get("overrideDescripton")
+                    or candidate.get("description")
+                )
+                if raw:
+                    descriptions.append(
+                        render_description(raw, candidate.get("blackboard"))["text"]
+                    )
+                bb = _blackboard_text(candidate.get("blackboard"))
+                if bb:
+                    boards.append(bb)
+    return " ".join(descriptions), " ".join(boards)
+
+
 def operator_rows(data, *, query=None, profession=None, position=None):
     projection = getattr(data, "operator_projection", None)
     if projection is not None:
@@ -83,7 +128,11 @@ def operator_rows(data, *, query=None, profession=None, position=None):
         }
 
         if query:
-            fields = {
+            tag_fields = {}
+            tags = [str(tag) for tag in (row.get("tagList") or ()) if tag]
+            if tags:
+                tag_fields["标签"] = " ".join(tags)
+            desc_fields = {
                 "档案": " ".join(
                     str(result.get(k))
                     for k in (
@@ -97,24 +146,64 @@ def operator_rows(data, *, query=None, profession=None, position=None):
                 ),
                 "特性": result["trait_description"],
             }
+            bb_fields = {}
+            trait_candidates = _eligible_candidates(row.get("trait"), dev)
+            if trait_candidates:
+                trait_bb = _blackboard_text(trait_candidates[-1].get("blackboard"))
+                if trait_bb:
+                    bb_fields["特性参数"] = trait_bb
             for i, bundle in enumerate(row.get("talents") or [], 1):
                 for t in _eligible_candidates(bundle, dev):
-                    fields[f"天赋{i}"] = (t.get("name") or "") + render_description(
-                        t.get("description"), t.get("blackboard")
-                    )["text"]
+                    desc_fields[f"天赋{i}"] = (
+                        t.get("name") or ""
+                    ) + render_description(t.get("description"), t.get("blackboard"))[
+                        "text"
+                    ]
+                    talent_bb = _blackboard_text(t.get("blackboard"))
+                    if talent_bb:
+                        bb_fields[f"天赋{i}参数"] = talent_bb
             for skill in result["skills"]:
-                fields[f"技能{skill['index']}"] = skill["name"] + (
+                desc_fields[f"技能{skill['index']}"] = skill["name"] + (
                     skill["description"] or ""
                 )
+                skill_bb = _blackboard_text(skill.get("blackboard"))
+                if skill_bb:
+                    bb_fields[f"技能{skill['index']}参数"] = skill_bb
             for m in result["modules"]:
-                fields["模组 " + m["id"]] = m["name"]
+                raw_mod = data["modules"][m["id"]]
+                mod_desc, mod_bb = _module_search_text(raw_mod)
+                desc_fields["模组 " + m["id"]] = (
+                    f"{m['name']} {mod_desc}" if mod_desc else m["name"]
+                )
+                if mod_bb:
+                    bb_fields["模组 " + m["id"] + "参数"] = mod_bb
+            all_field_order = (*tag_fields, *desc_fields, *bb_fields)
             matches = set()
+            sources_used = set()
             for term in query.casefold().split():
-                hits = [k for k, v in fields.items() if term in v.casefold()]
-                if not hits:
-                    return None
-                matches.update(hits)
-            result["matched_in"] = [k for k in fields if k in matches]
+                tag_hits = [k for k, v in tag_fields.items() if term in v.casefold()]
+                if tag_hits:
+                    matches.update(tag_hits)
+                    sources_used.add("structured_tag")
+                    continue
+                desc_hits = [k for k, v in desc_fields.items() if term in v.casefold()]
+                if desc_hits:
+                    matches.update(desc_hits)
+                    sources_used.add("description_fallback")
+                    continue
+                bb_hits = [k for k, v in bb_fields.items() if term in v.casefold()]
+                if bb_hits:
+                    matches.update(bb_hits)
+                    sources_used.add("blackboard")
+                    continue
+                return None
+            result["matched_in"] = [k for k in all_field_order if k in matches]
+            if "blackboard" in sources_used:
+                result["match_source"] = "blackboard"
+            elif "description_fallback" in sources_used:
+                result["match_source"] = "description_fallback"
+            else:
+                result["match_source"] = "structured_tag"
         return result
 
     if query or profession or position:

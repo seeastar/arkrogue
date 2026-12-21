@@ -118,12 +118,24 @@ def format_catalog_groups(kind, groups, fields):
 
 
 def format_operators(result):
+    source_labels = {
+        "structured_tag": "标签",
+        "description_fallback": "描述回退",
+        "blackboard": "参数回退",
+    }
+
     def label(row):
-        return f"{row['id']}  {row['name']}  {row['rarity']}★  {row['profession']}  {row['position']}  {','.join(row.get('matched_in', []))}".rstrip()
+        matched = ",".join(row.get("matched_in", []))
+        source = row.get("match_source")
+        tag = f"[{source_labels.get(source, source)}]" if source else ""
+        return f"{row['id']}  {row['name']}  {row['rarity']}★  {row['profession']}  {row['position']}  {matched} {tag}".rstrip()
 
     if isinstance(result, list):
         lines = []
         for row in result:
+            if "base_id" in row:
+                lines.append(format_operators(row))
+                continue
             line = label(row)
             stats = row.get("attributes")
             if stats:
@@ -143,6 +155,16 @@ def format_operators(result):
             lines.append(line)
         return "\n".join(lines)
     stats = result["attributes"]
+    if result["id"].startswith("token_"):
+        lines = [
+            f"{result['name']}  {result['id']}  {result['deploy_target_hint'] or '部署目标未知'}",
+            f"费用 {stats['cost']}  再部署 {stats['respawn_time']} 秒",
+            result["description"] or "",
+        ]
+        for item in result["talents"] + result["skills"]:
+            if item.get("description"):
+                lines.append(f"{item.get('name') or ''} {item['description']}")
+        return "\n".join(lines)
     panel = "  ".join(
         f"{label_text} {stats[field]:g}"
         if stats.get(field) is not None
@@ -163,11 +185,15 @@ def format_operators(result):
         result["trait_description"],
         f"精英{result['phase']} 等级{result['level']} 范围 {result['range_id']} {panel}",
     ]
+    for token in result.get("tokens", []):
+        lines.append(
+            f"召唤物 {token.get('name') or '资料缺失'} {token['id']} {token.get('deploy_target_hint') or ''}"
+        )
     if stats.get("issue"):
         lines.append(stats["issue"])
-    for t in result["talents"]:
+    for t in result.get("talents", []):
         lines.append(f"{t['name']} {t['description']}")
-    for s in result["skills"]:
+    for s in result.get("skills", []):
         if not s["unlocked"]:
             lines.append(f"{s['index']}. {s['name']} 尚未解锁")
             continue
@@ -192,7 +218,7 @@ def format_operators(result):
             s.get("description") or "",
         ]
         lines.append(" ".join(p for p in parts if p))
-    for m in result["modules"]:
+    for m in result.get("modules", []):
         tier = m["levels"][-1]
         lines.append(
             f"{m['id']} {m['name']} 精英{m['unlock_phase']} {m['unlock_level']}级 {tier['description']}"

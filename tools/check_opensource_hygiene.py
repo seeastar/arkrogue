@@ -320,6 +320,7 @@ def main():
         for command in (
             [sys.executable, "tools/check_player_contract.py"],
             [sys.executable, "-m", "tools.check_configuration_contract"],
+            [sys.executable, "tools/check_skill_docs.py"],
             [sys.executable, "-m", "ruff", "check", "."],
             [sys.executable, "-m", "ruff", "format", "--check"],
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],

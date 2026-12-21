@@ -223,3 +223,117 @@ def summarize_frozen_input(snapshot):
             {"category": category, "name": name} for category, name in references
         ],
     }
+
+
+def _extract_operator_rows(source):
+    if not isinstance(source, dict):
+        return []
+    if isinstance(source.get("input"), dict):
+        return _extract_operator_rows(source["input"])
+    if isinstance(source.get("battle_input"), dict):
+        return _extract_operator_rows(source["battle_input"])
+    if isinstance(source.get("summary"), dict):
+        return _extract_operator_rows(source["summary"])
+    defaults = (
+        source.get("defaults") if isinstance(source.get("defaults"), dict) else {}
+    )
+    rows = []
+    for row in source.get("operators") or ():
+        if isinstance(row, str):
+            rows.append({**defaults, "id": row})
+        elif isinstance(row, dict) and defaults:
+            rows.append({**defaults, **row})
+        else:
+            rows.append(row)
+    return rows
+
+
+def _normalize_operator_config(row):
+    if isinstance(row, str):
+        return {"id": row}
+    op_id = row.get("id")
+    # Battle input uses 0-based skill_index and potential_rank; summary/spec use 1-based.
+    if "potential_rank" in row:
+        potential = int(row["potential_rank"]) + 1
+        skill_index = (
+            int(row["skill_index"]) + 1
+            if row.get("skill_index") is not None and int(row["skill_index"]) >= 0
+            else None
+        )
+        effective_skill_level = row.get("skill_level")
+    elif "skill_index" in row:
+        potential = row.get("potential")
+        skill_index = row.get("skill_index")
+        base_lvl = row.get("skill_level")
+        mastery = row.get("mastery") or 0
+        effective_skill_level = (base_lvl + mastery) if base_lvl is not None else None
+    else:
+        potential = row.get("potential")
+        skill_index = row.get("skill")
+        base_lvl = row.get("skill_level")
+        mastery = row.get("mastery") or 0
+        effective_skill_level = (base_lvl + mastery) if base_lvl is not None else None
+    module = row.get("module")
+    norm_module = (
+        {"id": module["id"], "level": module["level"]}
+        if isinstance(module, dict) and "id" in module and "level" in module
+        else module
+    )
+    return {
+        "id": op_id,
+        "potential": potential,
+        "skill_index": skill_index,
+        "effective_skill_level": effective_skill_level,
+        "module": norm_module,
+    }
+
+
+def compare_operator_configs(spec_or_summary, battle_input_or_archive):
+    """Compare operator skill, potential, mastery/level and module across representations."""
+    left_rows = [
+        _normalize_operator_config(r) for r in _extract_operator_rows(spec_or_summary)
+    ]
+    right_rows = [
+        _normalize_operator_config(r)
+        for r in _extract_operator_rows(battle_input_or_archive)
+    ]
+    comparisons = []
+    differences = []
+    for idx in range(max(len(left_rows), len(right_rows))):
+        left = left_rows[idx] if idx < len(left_rows) else None
+        right = right_rows[idx] if idx < len(right_rows) else None
+        diffs = []
+        if left is None or right is None:
+            diffs.append("operator_count_mismatch")
+        else:
+            for field in (
+                "id",
+                "potential",
+                "skill_index",
+                "effective_skill_level",
+                "module",
+            ):
+                lv, rv = left.get(field), right.get(field)
+                if field == "module":
+                    if lv == "max":
+                        continue
+                    if lv != rv:
+                        diffs.append(field)
+                elif lv is not None and rv is not None and lv != rv:
+                    diffs.append(field)
+        item = {
+            "index": idx,
+            "id": (left or right or {}).get("id"),
+            "expected": left,
+            "actual": right,
+            "differing_fields": diffs,
+            "matched": not diffs,
+        }
+        comparisons.append(item)
+        if diffs:
+            differences.append(item)
+    return {
+        "matched": not differences,
+        "operators": comparisons,
+        "differences": differences,
+    }

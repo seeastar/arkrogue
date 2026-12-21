@@ -30,6 +30,72 @@ from arkrogue.core.runtime_paths import STATE
 PUBLIC_KEY_ASSET = "Arknights_Data/sharedassets0.assets"
 
 
+def operator_token_ids(operator_raw):
+    """Collect references from display keys, skill overrides and talent blackboards."""
+    ids = set()
+
+    def visit(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key != "key":
+                    visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+        elif isinstance(value, str) and re.fullmatch(r"token_\w+", value):
+            ids.add(value)
+
+    for identity in operator_raw.get("displayTokenDict") or {}:
+        visit(identity)
+    for field in ("talents", "skills", "blackboard"):
+        visit(operator_raw.get(field))
+    return sorted(ids)
+
+
+def token_entry(identity, data, skills):
+    phase = (data.get("phases") or [{}])[-1]
+    frame = (phase.get("attributesKeyFrames") or [{}])[-1]
+    stats = frame.get("data") or {}
+    fields = {
+        "hp": "maxHp",
+        "atk": "atk",
+        "def": "def",
+        "magic_res": "magicResistance",
+        "cost": "cost",
+        "block_cnt": "blockCnt",
+        "respawn_time": "respawnTime",
+        "attack_interval": "baseAttackTime",
+    }
+    position = {1: "MELEE", 2: "RANGED", 3: "ALL"}.get(data.get("position"))
+    description = data.get("description")
+    text = " ".join([description or "", *(s.get("description") or "" for s in skills)])
+    hint = {"MELEE": "地面", "RANGED": "高台", "ALL": "地面或高台"}.get(position)
+    if "干员所在位置" in text or "干员所在格" in text:
+        hint = "干员所在格"
+    elif "空地" in text or "空闲地块" in text:
+        hint = "空闲地块"
+    exempt = data.get("notCountInDeployLimit")
+    return {
+        "id": identity,
+        "name": data.get("name"),
+        "profession": data.get("profession"),
+        "position": position,
+        "buildable_type": data.get("buildableType"),
+        "deploy_target_hint": hint,
+        "consumes_deploy_limit": not exempt if isinstance(exempt, bool) else None,
+        "level": frame.get("level"),
+        "range_id": phase.get("rangeId"),
+        "attributes": {key: stats.get(raw) for key, raw in fields.items()},
+        "description": description,
+        "skills": skills,
+        "talents": [
+            candidate
+            for talent in data.get("talents") or []
+            for candidate in talent.get("candidates") or []
+        ],
+    }
+
+
 class TableReader(FlatTableReader):
     """Extend the table reader for the original keyframe collections."""
 

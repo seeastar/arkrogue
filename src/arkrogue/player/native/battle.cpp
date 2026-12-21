@@ -90,6 +90,7 @@ struct BattleStartup::Impl {
     BattleConfiguration configuration;
     BattleEventRecorder recorder;
     BattleLuaRuntime lua_runtime;
+    const BattleInspection* inspection = nullptr;
     HANDLE axis_receipts = INVALID_HANDLE_VALUE;
     std::uint64_t axis_receipt_session = 0;
     bool axis_receipt_terminal = false;
@@ -1779,7 +1780,7 @@ end)
 
     void StartSession() {
         if (configuration.lua_script) {
-            recorder.ResetForLua();
+            recorder.ResetForLua(configuration.lua_script->trace);
             lua_runtime.Start(*configuration.lua_script);
         } else {
             recorder.Reset(configuration.scout_interval);
@@ -1847,13 +1848,34 @@ end)
             else if (result == Enum("Torappu.Battle", "BattleController+GameResult", "LOSE")) outcome = "lose";
             else throw std::runtime_error("Finished battle has no original win/loss result to archive");
         }
+        std::string extra_identity;
+        if (configuration.lua_script && !configuration.lua_script->experiment_id.empty()) {
+            extra_identity = ",\n\"experiment_id\":" + QuoteJson(configuration.lua_script->experiment_id);
+        }
         const std::string record = "{\n\"schema\":\"arkrogue-session-result-v1\",\n\"session\":" +
             std::to_string(session_number) + ",\n\"pid\":" + std::to_string(GetCurrentProcessId()) +
             ",\n\"started_utc\":" + QuoteJson(session_started_utc) + ",\n\"ended_utc\":" + QuoteJson(UtcNow()) +
             ",\n\"session_elapsed_ms\":" + std::to_string(GetTickCount64() - session_started_ms) +
             ",\n\"outcome\":" + QuoteJson(outcome) + ",\n\"presentation_complete\":" +
             (presentation_complete ? "true" : "false") + ",\n\"snapshot_sha256\":" + QuoteJson(configuration.snapshot_sha256) +
+            extra_identity +
             ",\n\"input\":" + configuration.source_json + "\n}\n";
+        if (recorder.Active() && inspection != nullptr) {
+            recorder.CaptureTerminalSummary(*runtime, controller, *inspection, outcome);
+            if (natural && !recorder.HasTerminalSnapshot() && controller != nullptr) {
+                recorder.Terminal(*runtime, controller, *inspection, outcome);
+            }
+        }
+        const auto& diag = recorder.Diagnostics();
+        if (diag.first_error.present) {
+            PlayerLog(log, "recorder_first_error=frame:" + std::to_string(diag.first_error.frame) +
+                " callback:" + diag.first_error.callback +
+                " unit_uid:" + (diag.first_error.unit_uid ? std::to_string(*diag.first_error.unit_uid) : "null") +
+                " unit_id:" + (diag.first_error.unit_id.empty() ? "null" : diag.first_error.unit_id) +
+                " field:" + (diag.first_error.field.empty() ? "null" : diag.first_error.field) +
+                " count:" + std::to_string(diag.error_count) +
+                " message:" + diag.first_error.message);
+        }
         std::filesystem::create_directories(records_directory);
         const auto path = records_directory / ("player-" + record_identity + "-" + std::to_string(session_number) + ".json");
         recorder.Finish(path, session_number, configuration.snapshot_sha256, outcome);
@@ -2356,6 +2378,7 @@ void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, 
 
 BattleEventRecorder& BattleStartup::Recorder() noexcept { return impl_->recorder; }
 BattleLuaRuntime& BattleStartup::LuaRuntime() noexcept { return impl_->lua_runtime; }
+void BattleStartup::SetInspection(const BattleInspection* inspection) noexcept { impl_->inspection = inspection; }
 
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&

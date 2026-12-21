@@ -312,6 +312,9 @@ class ArkRogue:
         level=None,
         mastery=None,
         module=None,
+        roster=None,
+        include=None,
+        compact=False,
     ):
         from arkrogue.materials.catalog.index_db import IndexedCatalogView
         from arkrogue.spec.catalog_views import operator_rows
@@ -336,11 +339,35 @@ class ArkRogue:
                 )
             )
             data = catalog.data
-            if kind == "operator":
-                from arkrogue.spec.operator_query import operator_detail
+            if kind == "operator" or roster is not None:
+                from arkrogue.spec.operator_query import operator_detail, operator_batch
                 from arkrogue.materials.catalog.range_templates import catalog_ranges
 
-                return operator_detail(
+                if roster is not None:
+                    if kind != "operators" or any((query, profession, position)):
+                        raise ValueError("固定编队查询不能与目录筛选条件合用")
+                    return operator_batch(
+                        catalog,
+                        roster,
+                        ranges=catalog_ranges(catalog),
+                        include=include,
+                        compact=compact,
+                        limit=limit,
+                        level=level,
+                        mastery=mastery,
+                        module=module,
+                    )
+                from arkrogue.materials.catalog.battle_details import (
+                    attach_tokens,
+                    token_details,
+                )
+
+                if identifier and identifier.startswith("token_"):
+                    entry = token_details(catalog, [identifier]).get(identifier)
+                    if not entry:
+                        raise ValueError(f"未找到召唤物 {identifier}")
+                    return entry
+                detail = operator_detail(
                     catalog,
                     identifier,
                     ranges=catalog_ranges(catalog),
@@ -348,6 +375,8 @@ class ArkRogue:
                     mastery=mastery,
                     module=module,
                 )
+                attach_tokens(catalog, [detail])
+                return detail
             rows = operator_rows(
                 data, query=query, profession=profession, position=position
             )[:limit]
@@ -687,12 +716,47 @@ class ArkRogue:
         axis["identity"]["session"] = accepted["session"]
         return accepted
 
-    def brief(self, spec=None, *, frozen=None, stage_id=None, topic_id=None):
+    def entity_names(self, identifiers, *, topic_id=None):
+        from contextlib import closing
+        from arkrogue.materials.catalog.battle_details import BattleDetails
+
+        version = self._version()
+        catalog = (
+            self._catalogs.catalog(version, topic_id=topic_id, read_only=True)
+            if topic_id
+            else self._catalogs.catalog_common(version)
+        )
+        with closing(
+            BattleDetails(catalog, state=self.state, version=version)
+        ) as reader:
+            return reader.entity_names(identifiers)
+
+    def brief(
+        self,
+        spec=None,
+        *,
+        frozen=None,
+        stage_id=None,
+        topic_id=None,
+        include_roster_options=False,
+    ):
         return self._brief_context(
-            spec, frozen=frozen, stage_id=stage_id, topic_id=topic_id
+            spec,
+            frozen=frozen,
+            stage_id=stage_id,
+            topic_id=topic_id,
+            include_roster_options=include_roster_options,
         )[0]
 
-    def _brief_context(self, spec=None, *, frozen=None, stage_id=None, topic_id=None):
+    def _brief_context(
+        self,
+        spec=None,
+        *,
+        frozen=None,
+        stage_id=None,
+        topic_id=None,
+        include_roster_options=False,
+    ):
         from arkrogue.core.contracts import validate
         from arkrogue.materials.catalog.battle_details import read_stage_details
         from arkrogue.spec.battle_configuration import catalog_collection
@@ -736,8 +800,16 @@ class ArkRogue:
         variant = levels.index(stage["level_id"])
         key = f"{identity}@{variant}" if variant else identity
         details = read_stage_details(catalog, key, briefing=True)
-        panels = build_panels(snapshot or {"stage": stage}, details, catalog)
+        options = [] if include_roster_options else None
+        panels = build_panels(
+            snapshot or {"stage": stage}, details, catalog, roster_options=options
+        )
         result = build_briefing(snapshot or {"stage": stage}, details, panels, catalog)
+        if options is not None:
+            from arkrogue.materials.catalog.battle_details import attach_tokens
+
+            attach_tokens(catalog, options)
+            result["roster_options"] = options
         validate("cli/stage-briefing.schema.json", result)
         return (
             result,
@@ -828,34 +900,247 @@ class ArkRogue:
         headless=True,
         speed_scale=16.0,
         max_instructions=200000,
+        params=None,
+        trace=None,
+        experiment_id=None,
+        params_sha256=None,
+        on_started=None,
     ):
         from arkrogue.player.lua_runner import load_lua_script, read_lua_report
+        from arkrogue.player.research_store import canonical_params_sha256
         from arkrogue.player.scout import wait_for_record
+        from arkrogue.player.sweep import encode_params
 
         script = load_lua_script(script_path)
+        if params is not None and params_sha256 is None:
+            params_sha256 = canonical_params_sha256(params)
         script_payload = {
             **script,
             "max_instructions_per_tick": int(max_instructions),
         }
+        if trace:
+            script_payload["trace"] = trace
+        if params is not None:
+            script_payload["params_json"] = encode_params(params)
+        if experiment_id is not None:
+            script_payload["experiment_id"] = experiment_id
+        if params_sha256 is not None:
+            script_payload["params_sha256"] = params_sha256
         snapshot = self._frozen(_battle_request(spec, frozen))
         request = dict(kind="frozen", value=snapshot, lua_script=script_payload)
+        records_dir = self.state / "records"
         if pid is None:
             events = []
-            self._run(
-                request,
-                resident=False,
-                headless=headless,
-                speed_scale=speed_scale,
-                publish=events.append,
-                battle_timeout=600,
-            )
+            bound = {}
+
+            def _bound(accepted):
+                bound.update(accepted)
+                if on_started is not None:
+                    on_started(accepted)
+
+            try:
+                self._run(
+                    request,
+                    resident=False,
+                    headless=headless,
+                    speed_scale=speed_scale,
+                    publish=events.append,
+                    battle_timeout=600,
+                    on_started=_bound,
+                )
+            except BaseException:
+                if bound.get("pid") and bound.get("session"):
+                    from arkrogue.player.research_store import recover_bound_run
+
+                    recovered = recover_bound_run(
+                        records_dir,
+                        pid=bound["pid"],
+                        session=bound["session"],
+                        experiment_id=experiment_id,
+                        expected_script_sha256=script["sha256"],
+                        expected_frozen=snapshot,
+                        expected_params_sha256=params_sha256,
+                    )
+                    if recovered is not None:
+                        report = read_lua_report(
+                            recovered,
+                            snapshot,
+                            script,
+                            experiment_id=experiment_id,
+                            params_sha256=params_sha256,
+                        )
+                        if params is not None:
+                            report["params"] = params
+                        report["_archive_path"] = recovered["record"]
+                        report["_report_path"] = recovered["report_path"]
+                        return report
+                raise
             finished = events[-1]
         else:
             accepted = self.session("start", pid=pid, **request)
+            if on_started is not None:
+                on_started(accepted)
             finished = wait_for_record(
-                lambda: self.session(pid=pid), pid, accepted["session"]
+                lambda: self.session(pid=pid),
+                pid,
+                accepted["session"],
+                records_dir=records_dir,
+                experiment_id=experiment_id,
+                expected_script_sha256=script["sha256"],
+                expected_frozen=snapshot,
+                expected_params_sha256=params_sha256,
             )
-        return read_lua_report(finished, snapshot, script)
+        report = read_lua_report(
+            finished,
+            snapshot,
+            script,
+            experiment_id=experiment_id,
+            params_sha256=params_sha256,
+        )
+        if params is not None:
+            report["params"] = params
+        report["_archive_path"] = str(Path(finished["record"]).resolve())
+        report["_report_path"] = str(
+            Path(finished["record"]).with_suffix(".lua.json").resolve()
+        )
+        return report
+
+    def sweep_lua(
+        self,
+        script_path,
+        spec,
+        grid,
+        *,
+        pid=None,
+        speed_scale=16,
+        on_result=None,
+        prepare=None,
+        on_started=None,
+    ):
+        from arkrogue.player.lua_runner import load_lua_script
+        from arkrogue.player.sweep import (
+            encode_params,
+            grid_cases,
+            aggregate_seed_runs,
+            candidate_key,
+            rank_key,
+            ranking_metrics,
+            annotate_neighbors,
+        )
+        from arkrogue.player.research_store import canonical_params_sha256
+
+        script = load_lua_script(script_path)
+        selections = []
+        jobs = []
+        for candidate, selected, params in grid_cases(spec, grid):
+            frozen = self._frozen(dict(kind="spec", value=candidate))
+            selections.append((selected, params))
+            jobs.append(
+                (
+                    frozen,
+                    {
+                        **script,
+                        "params_json": encode_params(params),
+                        "params_sha256": canonical_params_sha256(params),
+                    },
+                )
+            )
+        rows = []
+
+        def collect(index, frozen, finished, report):
+            selected, params = selections[index]
+            report["params"] = params
+            row = dict(
+                case=index + 1,
+                seed=frozen["roguelike"]["seed"],
+                candidate_key=candidate_key(selected, params),
+                **ranking_metrics(report),
+                config_match=report.get("params_sha256")
+                == canonical_params_sha256(params),
+                params=params,
+                operator_overrides=selected,
+                progress=report["progress"],
+                pid=report["pid"],
+                session=report["session"],
+                report=str(Path(finished["record"]).with_suffix(".lua.json")),
+            )
+            if on_result:
+                on_result(row, frozen, report)
+            rows.append(row)
+
+        self.run_lua_batch(
+            jobs,
+            collect,
+            pid=pid,
+            speed_scale=speed_scale,
+            prepare=prepare,
+            on_started=on_started,
+        )
+        annotate_neighbors(rows)
+        if len(grid.get("seeds", [])) > 1:
+            rows = aggregate_seed_runs(rows)
+        return sorted(rows, key=rank_key)
+
+    def run_lua_batch(
+        self, jobs, collect, *, pid=None, speed_scale=16, prepare=None, on_started=None
+    ):
+        """Run ordered (frozen input, script payload) pairs on one headless Player."""
+        from arkrogue.player.lua_runner import read_lua_report
+        from arkrogue.player.scout import wait_for_record
+
+        if not jobs:
+            return
+        records_dir = self.state / "records"
+
+        def execute(start, status):
+            player_pid = status()["pid"]
+            for index, (frozen, script) in enumerate(jobs):
+                if prepare:
+                    script = prepare(index, frozen, script)
+                accepted = start(dict(kind="frozen", value=frozen, lua_script=script))
+                if on_started:
+                    on_started(script, player_pid, accepted["session"])
+                finished = wait_for_record(
+                    status,
+                    player_pid,
+                    accepted["session"],
+                    records_dir=records_dir,
+                    experiment_id=script.get("experiment_id"),
+                    expected_script_sha256=script["sha256"],
+                    expected_frozen=frozen,
+                    expected_params_sha256=script.get("params_sha256"),
+                )
+                report = read_lua_report(
+                    finished,
+                    frozen,
+                    script,
+                    experiment_id=script.get("experiment_id"),
+                    params_sha256=script.get("params_sha256"),
+                )
+                report["_archive_path"] = str(finished["record"])
+                report["_report_path"] = str(
+                    Path(finished["record"]).with_suffix(".lua.json")
+                )
+                collect(index, frozen, finished, report)
+
+        if pid is None:
+            self._run(
+                None,
+                resident=True,
+                headless=True,
+                speed_scale=speed_scale,
+                topic_id=jobs[0][0]["roguelike"]["topic_id"],
+                publish=None,
+                batch=execute,
+            )
+        else:
+            status = self.session(pid=pid)
+            if not status.get("headless") or status["speed_scale"] != speed_scale:
+                raise ValueError("扫参需要倍率一致的无头常驻 Player")
+            execute(
+                lambda request: self.session("start", pid=pid, **request),
+                lambda: self.session(pid=pid),
+            )
 
     def replay_axis(self, frozen, context, *, publish, timeout):
         self._run(
@@ -940,7 +1225,9 @@ class ArkRogue:
         pause=False,
         topic_id=None,
         axis=None,
+        batch=None,
         battle_timeout=None,
+        on_started=None,
         **flags,
     ):
         from arkrogue.assets.conversion.store import close_conversion_session
@@ -990,7 +1277,11 @@ class ArkRogue:
                             **caches,
                         )
 
+                    if batch is not None:
+                        return batch(start, host.refresh)
                     accepted = start(request) if request is not None else None
+                    if accepted is not None and on_started is not None:
+                        on_started(accepted)
                     pid = host.snapshot()["pid"]
                     with ResidentEndpoint(
                         self.state,

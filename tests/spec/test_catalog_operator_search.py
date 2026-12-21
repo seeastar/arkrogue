@@ -114,10 +114,51 @@ class CatalogSearch(unittest.TestCase):
             ("time", 4, "造成27真实伤害"),
         )
         self.assertEqual(rows[0]["matched_in"], ["天赋1", "技能1"])
+        self.assertEqual(rows[0]["match_source"], "description_fallback")
         self.assertEqual(rows[0]["rarity"], 5)
         self.assertEqual(rows[0]["trait_description"], "法术攻击")
         self.assertFalse(operator_rows(projected, position="MELEE"))
         self.assertFalse(operator_rows(projected, profession="medic"))
+
+    def test_match_source_tag_description_and_blackboard(self):
+        data = catalog().data
+        data["operators"]["unit"]["tagList"] = ["输出", "群攻"]
+        data["modules"]["m"]["battle_data"]["phases"][0]["parts"].append(
+            {
+                "overrideTraitDataBundle": {
+                    "candidates": [
+                        {
+                            "upgradeDescription": "额外造成{splash_ratio:0%}溅射伤害",
+                            "blackboard": [{"key": "splash_ratio", "value": 0.5}],
+                        }
+                    ]
+                }
+            }
+        )
+        projected = {
+            k: {key: _summary(k, v) for key, v in data[k].items()}
+            for k in ("operators", "templates", "skills", "modules")
+        }
+
+        tag_rows = operator_rows(projected, query="输出")
+        self.assertEqual(tag_rows, operator_rows(data, query="输出"))
+        self.assertEqual(tag_rows[0]["matched_in"], ["标签"])
+        self.assertEqual(tag_rows[0]["match_source"], "structured_tag")
+
+        mod_desc_rows = operator_rows(projected, query="50%溅射伤害")
+        self.assertEqual(mod_desc_rows, operator_rows(data, query="50%溅射伤害"))
+        self.assertEqual(mod_desc_rows[0]["matched_in"], ["模组 m"])
+        self.assertEqual(mod_desc_rows[0]["match_source"], "description_fallback")
+
+        bb_rows = operator_rows(projected, query="splash_ratio")
+        self.assertEqual(bb_rows, operator_rows(data, query="splash_ratio"))
+        self.assertEqual(bb_rows[0]["matched_in"], ["模组 m参数"])
+        self.assertEqual(bb_rows[0]["match_source"], "blackboard")
+
+        mixed_rows = operator_rows(projected, query="输出 power")
+        self.assertEqual(mixed_rows, operator_rows(data, query="输出 power"))
+        self.assertEqual(mixed_rows[0]["matched_in"], ["标签", "技能1参数"])
+        self.assertEqual(mixed_rows[0]["match_source"], "blackboard")
 
     def test_operator_by_id_and_name(self):
         detail = operator_detail(catalog(), "测试员")

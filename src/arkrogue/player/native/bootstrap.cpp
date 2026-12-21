@@ -123,6 +123,7 @@ struct PlayerSession::Impl {
     using PreprocessCharacter = void (*)(Object*, Object*, Object*, const Method*);
     using AssignEnemySkillBlackboard = void (*)(Object*, native::RelicInOut*, const Method*);
     using StormInit = void (*)(Object*, Object*, const Method*);
+    using ApplyModifier = bool (*)(Object*, void*, bool, const Method*);
     using EnemyDisappear = void (*)(Object*, bool, const Method*);
     using EnemyExit = void (*)(Object*, const Method*);
     static inline Impl* active = nullptr;
@@ -153,9 +154,12 @@ struct PlayerSession::Impl {
     AssignEnemySkillBlackboard original_assign_enemy_skill_blackboard = nullptr;
     StormInit original_storm_init = nullptr;
     bool storm_init_active = false;
+    ApplyModifier original_apply_modifier = nullptr;
     EnemyDisappear original_enemy_disappear = nullptr;
     void (*original_unit_deployed)(Object*, const Method*) = nullptr;
     void (*original_finish)(Object*, int, const Method*) = nullptr;
+    void (*original_attack_start)(Object*, const Method*) = nullptr;
+    void (*original_cast_target)(Object*, Object*, Object*, const Method*) = nullptr;
     void (*original_skill_started)(Object*, const Method*) = nullptr;
     void (*original_skill_ended)(Object*, const Method*) = nullptr;
     void (*original_controller_exit)(Object*, Object*, Object*, const Method*) = nullptr;
@@ -453,6 +457,7 @@ struct PlayerSession::Impl {
 
         // 组件由 Unity 调度，每次调用都在原版主线程；不从工作线程创建战斗。
         const auto data_utf8 = data_directory.u8string();
+        battle.SetInspection(&inspection);
         battle.Begin(runtime, {reinterpret_cast<const char*>(data_utf8.data()), data_utf8.size()},
                      configuration_path, records_directory);
         if (!configuration_path.empty()) PlayerLog(log, "battle_input_sha256=" + FileSha256(configuration_path));
@@ -768,11 +773,24 @@ struct PlayerSession::Impl {
 
     static void OnCharacterFinish(Object* unit, int reason, const Method* method) {
         auto* self = active;
+        if (reason == 2 && self->InspectionActive()) self->battle.Recorder().HpZero(self->runtime, unit);
         if (self->InspectionActive()) {
             self->battle.Recorder().Character(self->runtime, self->battle.ObservedController(),
                                               self->inspection, unit, "finish", reason);
         }
         self->original_finish(unit, reason, method);
+    }
+
+    static void OnAttackStart(Object* unit, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) self->battle.Recorder().Attack(self->runtime, unit, false, nullptr);
+        self->original_attack_start(unit, method);
+    }
+
+    static void OnCastTarget(Object* unit, Object* ability, Object* target, const Method* method) {
+        auto* self = active;
+        if (self->InspectionActive()) self->battle.Recorder().Attack(self->runtime, unit, true, target);
+        self->original_cast_target(unit, ability, target, method);
     }
 
     static void OnSkillStart(Object* unit, const Method* method) {
@@ -808,8 +826,19 @@ struct PlayerSession::Impl {
         self->original_controller_exit(controller, enemy, tile, method);
     }
 
+    static bool OnApplyModifier(Object* target, void* modifier, bool force, const Method* method) {
+        auto* self = active;
+        if (!self->InspectionActive()) return self->original_apply_modifier(target, modifier, force, method);
+        auto& recorder = self->battle.Recorder();
+        const auto before = recorder.BeforeModifier(self->runtime, target, modifier);
+        const bool applied = self->original_apply_modifier(target, modifier, force, method);
+        if (applied && before) recorder.AfterModifier(self->runtime, target, *before);
+        return applied;
+    }
+
     static void OnEnemyFinish(Object* enemy, int reason, const Method* method) {
         auto* self = active;
+        if (reason == 2 && self->InspectionActive()) self->battle.Recorder().HpZero(self->runtime, enemy);
         if (reason == 1 && self->InspectionActive()) {
             self->battle.Recorder().Enemy(self->runtime, self->battle.ObservedController(), self->inspection, enemy, true);
         }
@@ -1199,6 +1228,11 @@ struct PlayerSession::Impl {
                 self->battle.LuaRuntime().Active()) {
             self->battle.LuaRuntime().BeforeTick(
                 self->runtime, controller, self->inspection, self->battle.Recorder());
+            if (self->battle.LuaRuntime().Aborted()) {
+                PlayerLog(self->log, "elapsed_ms=" + std::to_string(GetTickCount64() - startup_clock_ms) + " lua_aborted");
+                self->battle.End();
+                return;
+            }
             if (self->battle.LuaRuntime().HasError()) {
                 PlayerLog(self->log, "lua_script_error=" + self->battle.LuaRuntime().ErrorMessage());
                 self->battle.End();
@@ -1274,10 +1308,13 @@ struct PlayerSession::Impl {
         QueueHook(HookId::EnemyDisappear, &OnEnemyDisappear, original_enemy_disappear, "Enemy.OnDisappearChanged");
         QueueHook(HookId::CharacterBorn, &OnCharacterBorn, original_unit_deployed, "Character.OnBorn");
         QueueHook(HookId::CharacterFinish, &OnCharacterFinish, original_finish, "Character.OnFinish");
+        QueueHook(HookId::AttackStart, &OnAttackStart, original_attack_start, "Unit.OnStartAttack");
+        QueueHook(HookId::CastTarget, &OnCastTarget, original_cast_target, "Entity.OnAbilityCastOnTarget");
         QueueHook(HookId::SkillStart, &OnSkillStart, original_skill_started, "Character.OnSkillStart");
         QueueHook(HookId::SkillFinish, &OnSkillFinish, original_skill_ended, "Character.OnSkillFinish");
         QueueHook(HookId::TileTrigger, &OnTileTrigger, original_tile_trigger, "Tile.Trigger");
         QueueHook(HookId::ControllerEnemyExit, &OnControllerExit, original_controller_exit, "BattleController.OnEnemyReachedExit");
+        QueueHook(HookId::ApplyModifier, &OnApplyModifier, original_apply_modifier, "Entity.DoApplyModifier");
         QueueHook(HookId::EnemyFinish, &OnEnemyFinish, original_enemy_finish, "Enemy.OnFinish");
         QueueHook(HookId::EnemyExit, &OnEnemyExit, original_enemy_exit, "Enemy.ReachExit");
         QueueHook(HookId::EnemyBorn, &OnEnemyBorn, original_enemy_born, "Enemy.Born");

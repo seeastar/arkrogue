@@ -225,6 +225,72 @@ class SharedStoreTests(unittest.TestCase):
         self.assertFalse(os.path.samefile(old / self.a, final / self.a))
         self.assertEqual(self.converted, ["a.ab", "b.ab", "a.ab"])
 
+    def test_camera_schema_source_prefers_persistent_layer_over_streaming_baseline(
+        self,
+    ):
+        base = "Arknights_Data/StreamingAssets/AB/Windows/battle/[pack]common.123abc.ab"
+        hot = "Arknights_Data/PersistentData/Bundles/battle/[pack]common.456def.ab"
+        resolve = prepare_player.camera_schema_source
+        self.assertEqual(resolve([base, hot]), hot)
+        self.assertEqual(resolve([base]), base)
+        self.assertEqual(resolve([base, base.replace(".123abc", ""), hot]), hot)
+        for path in (base, hot):
+            with self.assertRaisesRegex(ValueError, "公共包不唯一"):
+                resolve([path, path[:-9] + "abcdef.ab"])
+
+    def test_camera_schema_falls_back_to_default_resolver_when_unfixed(self):
+        from arkrogue.materials.inventory import files_digest
+
+        client = self.materials / "client"
+        source = self.state / "official"
+        name = "battle/[pack]common.123abc.ab"
+        data = b"public camera bundle"
+        hot = json.dumps(
+            {
+                "abInfos": [
+                    {
+                        "name": name,
+                        "abSize": len(data),
+                        "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
+                    }
+                ]
+            }
+        ).encode()
+        (client / MUTABLE_MANIFEST).write_bytes(hot)
+        for row in self.rows:
+            if row["path"] == MUTABLE_MANIFEST:
+                row.update(size=len(hot), sha256=digest(hot))
+        self.manifest["files_digest_sha256"] = files_digest(self.rows)
+        atomic_json(self.materials / "manifest.json", self.manifest)
+        atomic_json(self.state / "sources.json", {self.materials.name: str(source)})
+        shutil.copytree(client, source)
+        bundle = source / Path(MUTABLE_MANIFEST).parent / name
+        bundle.parent.mkdir(parents=True)
+        bundle.write_bytes(data)
+        self.assertFalse((self.materials / "resource-inventory.json").exists())
+        descriptor = prepare_player.resolve_camera_schema_source(self.materials)
+        self.assertEqual(descriptor.path, bundle)
+        self.assertEqual(descriptor.expected_sha256, digest(data))
+        self.assertEqual(descriptor.expected_size, len(data))
+
+        # Stop at the reader boundary. Real Camera types are checked by test_player_bootstrap.
+        loaded = []
+
+        class Environment:
+            objects = ()
+
+            def load_file(self, raw, *, name):
+                loaded.append((name, raw))
+
+        with self.assertRaisesRegex(ValueError, "原版完整字段定义不唯一"):
+            prepare_player.camera_schema(
+                SimpleNamespace(Environment=Environment), client
+            )
+        self.assertEqual(loaded, [(bundle.name, data)])
+        bundle.write_bytes(b"x" * len(data))
+        with self.assertRaisesRegex(ValueError, "MD5不匹配"):
+            prepare_player.resolve_camera_schema_source(self.materials)
+
     def test_camera_reuse_resolves_unfixed_public_bundle(self):
         from arkrogue.assets.conversion.selection import SourceDescriptor
 

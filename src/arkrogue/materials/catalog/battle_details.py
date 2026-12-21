@@ -14,6 +14,8 @@ from arkrogue.materials.catalog.store import (
     CatalogReader,
     TableReader,
     catalog_reference,
+    operator_token_ids,
+    token_entry,
 )
 
 
@@ -187,7 +189,7 @@ class BattleDetails:
             self.stages = catalog.data["stages"]
             self.operators = catalog.data["operators"]
         else:
-            self.stages = collection("stages")
+            self.stages = collection("stages") if "stages" in catalog.data else {}
             self.operators = collection("operators")
         key = material_directory(state=self.state, version=self.version)
         directory = ResourceLayout(self.state).catalog(key)
@@ -276,6 +278,66 @@ class BattleDetails:
                 "fixed": source["fixed"],
             },
         }
+
+    def _load_enemies(self):
+        if self.enemies is None:
+            enemies, _ = self.reader.keyed_table(
+                "gamedata/levels/enemydata/enemy_database"
+            )
+            try:
+                self.handbook, _ = self.reader.read_table(
+                    "gamedata/excel/enemy_handbook_table",
+                    "Torappu.EnemyHandBookDataGroup",
+                )
+                self.enemy_offsets, self.enemy_element = enemies.key_offsets(
+                    "Torappu.EnemyDatabase", "enemies", "key"
+                )
+            except BaseException:
+                enemies.close()
+                raise
+            self.enemies = enemies
+
+    def _token_data(self, identity):
+        if self.tokens is None:
+            self.tokens, _ = self.reader.keyed_table("gamedata/excel/token_table")
+        token_row = self.tokens.read_entry_by_key(
+            "Torappu.CharacterData", None, "key", identity
+        )
+        data = token_row["value"] if token_row else (self.operators.get(identity) or {})
+        if not data.get("name"):
+            if self.characters is None:
+                self.characters, _ = self.reader.keyed_table(
+                    "gamedata/excel/character_table"
+                )
+            char_row = self.characters.read_entry_by_key(
+                "Torappu.CharacterData", None, "key", identity
+            )
+            if char_row and isinstance(char_row.get("value"), dict):
+                data = char_row["value"]
+        return data
+
+    def resolve_token_entry(self, token_id):
+        data = self._token_data(token_id)
+        if not data:
+            return None
+        return token_entry(token_id, data, self._entity_skills(data, None))
+
+    def entity_names(self, identifiers):
+        names = {}
+        for key in identifiers:
+            if key.startswith("enemy_"):
+                self._load_enemies()
+                book = (
+                    self.handbook.get("enemyData") or self.handbook.get("enemies") or {}
+                )
+                name = self._enemy_display_name(key, book)
+            elif key.startswith(("token_", "trap_")):
+                name = self._token_data(key).get("name")
+            else:
+                name = (self.operators.get(key) or {}).get("name")
+            if name:
+                names[key] = name.strip()
+        return names
 
     def _enemy_display_name(self, enemy_id, book):
         if isinstance(book, dict):
@@ -388,22 +450,7 @@ class BattleDetails:
             )
         finally:
             parser.close()
-        if self.enemies is None:
-            enemies, _ = self.reader.keyed_table(
-                "gamedata/levels/enemydata/enemy_database"
-            )
-            try:
-                self.handbook, _ = self.reader.read_table(
-                    "gamedata/excel/enemy_handbook_table",
-                    "Torappu.EnemyHandBookDataGroup",
-                )
-                self.enemy_offsets, self.enemy_element = enemies.key_offsets(
-                    "Torappu.EnemyDatabase", "enemies", "key"
-                )
-            except BaseException:
-                enemies.close()
-                raise
-            self.enemies = enemies
+        self._load_enemies()
         conditional = {}
         for wave in waves:
             for fragment in wave.get("fragments") or []:
@@ -522,30 +569,11 @@ class BattleDetails:
         if preview:
             return {"enemies": rows, **summary}
 
-        if self.tokens is None:
-            self.tokens, _ = self.reader.keyed_table("gamedata/excel/token_table")
         devices = []
         for field in ("predefines", "hardPredefines"):
             for token in (geometry.get(field) or {}).get("tokenInsts") or []:
                 identity = token["inst"]["characterKey"]
-                token_row = self.tokens.read_entry_by_key(
-                    "Torappu.CharacterData", None, "key", identity
-                )
-                data = (
-                    token_row["value"]
-                    if token_row
-                    else (self.operators.get(identity) or {})
-                )
-                if not data.get("name"):
-                    if self.characters is None:
-                        self.characters, _ = self.reader.keyed_table(
-                            "gamedata/excel/character_table"
-                        )
-                    char_row = self.characters.read_entry_by_key(
-                        "Torappu.CharacterData", None, "key", identity
-                    )
-                    if char_row and isinstance(char_row.get("value"), dict):
-                        data = char_row["value"]
+                data = self._token_data(identity)
                 devices.append(
                     {
                         **(self._device_data(data, token) if briefing else {}),
@@ -576,7 +604,7 @@ class BattleDetails:
             "source": source,
         }
 
-    def _device_data(self, data, token):
+    def _entity_skills(self, data, level):
         skills = []
         for item in data.get("skills") or ():
             key = item.get("skillId")
@@ -590,7 +618,7 @@ class BattleDetails:
                 "Torappu.SkillDataBundle", None, "key", key
             )
             levels = ((row or {}).get("value") or {}).get("levels") or []
-            lv = token.get("mainSkillLvl") or 1
+            lv = level or len(levels) or 1
             selected = levels[lv - 1] if 1 <= lv <= len(levels) else {}
             skills.append(
                 {
@@ -602,6 +630,10 @@ class BattleDetails:
                     "sp_data": selected.get("spData"),
                 }
             )
+        return skills
+
+    def _device_data(self, data, token):
+        skills = self._entity_skills(data, token.get("mainSkillLvl") or 1)
         inst = token["inst"]
         phases = data.get("phases") or []
         phase = inst.get("phase") or 0
@@ -649,6 +681,65 @@ class BattleDetails:
             for key in sorted(keys)
             if (item := info.get(key))
         }
+
+
+def token_details(catalog, identifiers):
+    if not identifiers:
+        return {}
+    reader = BattleDetails(catalog, state=catalog.state, version=catalog.version)
+    try:
+        entries = {}
+        for identity in sorted(identifiers):
+            if entry := reader.resolve_token_entry(identity):
+                entries[identity] = entry
+        return entries
+    finally:
+        reader.close()
+
+
+def attach_tokens(catalog, rows):
+    collection = getattr(catalog.data, "collection", None)
+    operators = collection("operators") if collection else catalog.data["operators"]
+    references = []
+    for row in rows:
+        raw = operators.get(row["id"]) or operators.get(row.get("base_id")) or {}
+        refs = operator_token_ids(
+            {**raw, "skills": [*(raw.get("skills") or []), *row["skills"]]}
+        )
+        references.append(refs)
+    entries = token_details(catalog, {key for refs in references for key in refs})
+    for row, refs in zip(rows, references, strict=True):
+        row["tokens"] = []
+        for key in refs:
+            if key not in entries:
+                row["tokens"].append({"id": key, "available": False})
+                continue
+            entry = entries[key]
+            row["tokens"].append(
+                {
+                    **{
+                        k: entry[k]
+                        for k in (
+                            "name",
+                            "id",
+                            "position",
+                            "consumes_deploy_limit",
+                            "deploy_target_hint",
+                        )
+                    },
+                    "cost": entry["attributes"]["cost"],
+                    "respawn_time": entry["attributes"]["respawn_time"],
+                    "description": entry["description"]
+                    or next(
+                        (
+                            skill["description"]
+                            for skill in entry["skills"]
+                            if skill["description"]
+                        ),
+                        None,
+                    ),
+                }
+            )
 
 
 def read_stage_details(catalog, stage_id, *, briefing=False):
