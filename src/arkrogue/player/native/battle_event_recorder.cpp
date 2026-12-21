@@ -43,11 +43,6 @@ BattleCombatStats::Key CombatKey(Runtime& runtime, Object* unit) {
     return {side == 1, BattleInspection::UnitIdentity(runtime, unit)};
 }
 
-double Hp(Runtime& runtime, Object* unit) {
-    // Torappu.FP 低 32 位为小数。realDelta 包含屏障变化，单独读取生命值。
-    return std::ldexp(static_cast<double>(runtime.GetField<std::int64_t>(unit, "m_hp")), -32);
-}
-
 int DefaultSide(Runtime& runtime) {
     auto* type = runtime.FindClass("Torappu", "PlayerSide", "Torappu.Common");
     return runtime.GetStaticField<int>(type, "DEFAULT");
@@ -63,19 +58,21 @@ std::string UnitKind(Runtime& runtime, Object* unit) {
     }
 }
 
-void ReadLife(Runtime& runtime, Object* controller,
+void ReadLife(Runtime& runtime, Object* controller, std::optional<int>& cached_side,
               std::optional<std::int32_t>& life,
               std::optional<std::int32_t>& temp) noexcept {
     if (!controller) return;
     try {
-        int side = DefaultSide(runtime);
+        if (!cached_side) cached_side = DefaultSide(runtime);
+        int side = *cached_side;
         std::array<void*, 1> args{&side};
         if (auto* value = runtime.Call(controller, runtime.FindBoundMethod(MethodId::GetLifePoint), args)) {
             life = *static_cast<const std::int32_t*>(runtime.Unbox(value));
         }
     } catch (...) {}
     try {
-        int side = DefaultSide(runtime);
+        if (!cached_side) cached_side = DefaultSide(runtime);
+        int side = *cached_side;
         std::array<void*, 1> args{&side};
         if (auto* value = runtime.Call(controller, runtime.FindBoundMethod(MethodId::GetTempLifePoint), args)) {
             temp = *static_cast<const std::int32_t*>(runtime.Unbox(value));
@@ -171,7 +168,7 @@ BattleStateView::FieldDiagnostics BattleEventRecorder::MakeViewDiagnostics(unsig
 
 void BattleEventRecorder::FlushLifeDelta(Runtime& runtime, Object* controller, const BattleInspection& inspection, unsigned frame) noexcept {
     std::optional<std::int32_t> life, temp;
-    ReadLife(runtime, controller, life, temp);
+    ReadLife(runtime, controller, default_side_, life, temp);
     if (!life && !temp) return;
     const bool initialized = last_life_point_.has_value() || last_temp_life_point_.has_value();
     const std::int32_t before_life = last_life_point_.value_or(life.value_or(0));
@@ -215,6 +212,16 @@ void BattleEventRecorder::FlushLifeDelta(Runtime& runtime, Object* controller, c
     if (temp) last_temp_life_point_ = *temp;
 }
 
+double BattleEventRecorder::Hp(Runtime& runtime, Object* unit) {
+    auto* type = runtime.GetObjectClass(unit);
+    if (type != hp_type_) {
+        hp_field_ = runtime.ResolveField(type, "m_hp", false, sizeof(std::int64_t));
+        hp_type_ = type;
+    }
+    // Torappu.FP 低 32 位为小数，屏障变化不计入生命值。
+    return std::ldexp(static_cast<double>(runtime.GetFieldDirect<std::int64_t>(unit, hp_field_)), -32);
+}
+
 std::optional<BattleEventRecorder::Settlement> BattleEventRecorder::BeforeModifier(
         Runtime& runtime, Object* target, void* modifier) noexcept {
     if (!active_ || interval_ || terminal_) return {};
@@ -229,11 +236,13 @@ std::optional<BattleEventRecorder::Settlement> BattleEventRecorder::BeforeModifi
                 return BattleCombatStats::Key{false, 0};
             }
             const auto key = CombatKey(runtime, unit);
-            combat_.Register(key, runtime.ReadString(runtime.Call(unit, "get_id")));
+            if (!combat_.Has(key)) combat_.Register(key, runtime.ReadString(runtime.Call(unit, "get_id")));
             return key;
         };
+        // 原版可能在 FixedUpdate 内推进帧号，首次结算时再取值。
+        if (!in_tick_ || !modifier_frame_) modifier_frame_ = BattleInspection::FrameNumber(runtime);
         return Settlement{identify(runtime.ReadValueProperty(modifier, MethodId::ModifierSource)),
-            identify(target), property(MethodId::ModifierDamage), Hp(runtime, target), BattleInspection::FrameNumber(runtime)};
+            identify(target), property(MethodId::ModifierDamage), Hp(runtime, target), *modifier_frame_};
     } catch (const std::exception& error) {
         if (combat_error_.empty()) combat_error_ = error.what();
         RecordError(SafeFrame(runtime, LastFrame()), "BeforeModifier", std::nullopt, "", "", error.what());
@@ -265,10 +274,11 @@ void BattleEventRecorder::Reset(unsigned interval) {
     *this = BattleEventRecorder{};
     interval_ = interval;
     active_ = interval > 0;
+    SyncFastFlags();
 }
 
 void BattleEventRecorder::Attack(Runtime& runtime, Object* unit, bool cast, Object* target) noexcept {
-    if (!active_ || terminal_ || !trace_.Enabled()) return;
+    if (!attack_trace_fast_) return;
     try {
         const auto frame = BattleInspection::FrameNumber(runtime);
         if (!trace_.InWindow(frame)) return;
@@ -277,7 +287,10 @@ void BattleEventRecorder::Attack(Runtime& runtime, Object* unit, bool cast, Obje
         trace_.Record(frame, BattleInspection::UnitIdentity(runtime, unit), id, cast,
             target ? std::optional<unsigned>(BattleInspection::UnitIdentity(runtime, target)) : std::nullopt,
             target ? runtime.ReadString(runtime.Call(target, "get_id")) : "");
-        if (trace_.Truncated()) diagnostics_.truncated_sections.push_back("attack_trace");
+        if (trace_.Truncated()) {
+            diagnostics_.truncated_sections.push_back("attack_trace");
+            SyncFastFlags();
+        }
     } catch (const std::exception& error) {
         RecordError(LastFrame(), "Attack", std::nullopt, "", "attack_trace", error.what());
     }
@@ -287,6 +300,7 @@ void BattleEventRecorder::ResetForLua(const LuaTrace& filter) {
     *this = BattleEventRecorder{};
     trace_.filter = filter;
     active_ = true;
+    SyncFastFlags();
 }
 
 void BattleEventRecorder::Event(unsigned frame, std::string_view kind, const std::string& fields) {
@@ -338,7 +352,7 @@ void BattleEventRecorder::Enemy(Runtime& runtime, Object* controller, const Batt
         if (exiting) {
             if (!exited_.insert(*uid).second) return;
             std::optional<std::int32_t> life_before, temp_before;
-            ReadLife(runtime, controller, life_before, temp_before);
+            ReadLife(runtime, controller, default_side_, life_before, temp_before);
             exited_by_frame_[frame].emplace_back(*uid, id);
             try {
                 auto* hp = runtime.Call(runtime.Call(enemy, "get_hp"), "AsFloat");
@@ -443,7 +457,7 @@ void BattleEventRecorder::Character(Runtime& runtime, Object* controller, const 
 
 void BattleEventRecorder::Compare(unsigned frame, const Unit& unit, bool is_character,
                                   BattleStateView& view, BattleStateView::FieldDiagnostics* diag) {
-    const auto old = previous_.find({is_character, unit.uid});
+    const auto old = previous_.find(BattleStateView::UnitKey(is_character, unit.uid));
     const auto* prior = old == previous_.end() ? nullptr : &old->second;
     if (!is_character && unit.finish_reason == 1 && exited_.insert(unit.uid).second) {
         exited_by_frame_[frame].emplace_back(unit.uid, unit.id);
@@ -462,8 +476,10 @@ void BattleEventRecorder::Compare(unsigned frame, const Unit& unit, bool is_char
             RecordError(frame, "Compare", unit.uid, unit.id, "mode_snapshot", error.what());
         }
     }
-    for (const auto& flag : unit.abnormal_flags) {
-        if (!prior || !prior->abnormal_flags.contains(flag)) {
+    auto added = unit.abnormal_mask & ~(prior ? prior->abnormal_mask : 0);
+    for (unsigned i = 0; added; ++i, added >>= 1) {
+        if (added & 1) {
+            auto flag = BattleStateView::kAbnormalFlags[i].first;
             Event(frame, "abnormal_applied", Identity(unit.uid, unit.id) + ",\"flag\":" + QuoteJson(flag));
         }
     }
@@ -479,10 +495,10 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
         diagnostics_.last_tick_frame = frame;
         auto diag = MakeViewDiagnostics(frame);
         BattleStateView view(runtime, controller, inspection);
-        decltype(previous_) current;
+        current_.clear();
         std::string positions;
         for (bool is_character : {true, false}) {
-            for (auto& unit : view.EventUnits(is_character, !is_character && interval_ && frame % interval_ == 0, &diag)) {
+            for (auto& unit : view.EventUnits(is_character, !is_character && interval_ && frame % interval_ == 0, &diag, &unit_meta_)) {
                 if (!interval_) {
                     try {
                         combat_.Register({unit.friendly, unit.uid}, unit.id);
@@ -497,10 +513,11 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
                            ",\"row\":" + std::to_string(unit.row) + ",\"col\":" + std::to_string(unit.col) +
                            Identity(unit.uid, unit.id) + "}");
                 }
-                current.emplace(std::make_pair(is_character, unit.uid), std::move(unit));
+                current_.emplace(BattleStateView::UnitKey(is_character, unit.uid),
+                                 EventUnitState{unit.mode_index, unit.abnormal_mask});
             }
         }
-        previous_ = std::move(current);
+        previous_.swap(current_);
         FlushLifeDelta(runtime, controller, inspection, frame);
         if (interval_ > 0 && frame % interval_ == 0) {
             Append(samples_, "{\"frame\":" + std::to_string(frame) + ",\"enemies\":[" + positions + "]}");
@@ -525,7 +542,7 @@ void BattleEventRecorder::CaptureTerminalSummary(Runtime& runtime, Object* contr
     terminal_summary_.frame = *battle_end_frame_;
     if (!outcome.empty()) terminal_summary_.outcome = std::string(outcome);
     if (!controller) return;
-    ReadLife(runtime, controller, terminal_summary_.life_point, terminal_summary_.temp_life_point);
+    ReadLife(runtime, controller, default_side_, terminal_summary_.life_point, terminal_summary_.temp_life_point);
     try {
         if (auto* value = runtime.Call(controller, "get_maxLifePoint")) {
             terminal_summary_.max_life_point = *static_cast<const std::int32_t*>(runtime.Unbox(value));
@@ -548,6 +565,7 @@ void BattleEventRecorder::Terminal(Runtime& runtime, Object* controller, const B
     CaptureTerminalSummary(runtime, controller, inspection, outcome);
     const unsigned frame = battle_end_frame_.value_or(LastFrame());
     terminal_ = true;
+    SyncFastFlags();
     try {
         auto diag = MakeViewDiagnostics(frame);
         Snapshot(frame, "terminal", BattleStateView(runtime, controller, inspection).SnapshotJson(&diag));

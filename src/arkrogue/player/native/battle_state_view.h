@@ -2,6 +2,7 @@
 
 #include "battle_inspection.h"
 #include <functional>
+#include <unordered_map>
 
 namespace ark {
 
@@ -19,7 +20,28 @@ public:
             try { on_error(callback, unit_uid, unit_id, field, message); } catch (...) {}
         }
     };
+    static constexpr std::pair<std::string_view, std::string_view> kAbnormalFlags[] = {
+        {"bound", "get_isGroundBound"},
+        {"camouflage", "get_isCamouflage"},
+        {"cold", "get_isCold"},
+        {"feared", "get_isFeared"},
+        {"frozen", "get_isFrozen"},
+        {"hidden", "get_isHidden"},
+        {"invincible", "get_isInvincible"},
+        {"palsy", "get_isPalsy"},
+        {"reborn", "get_isInRebornState"},
+        {"silenced", "get_isSilenced"},
+        {"sleeping", "get_isSleeping"},
+        {"stunned", "get_isStunned"},
+        {"target_free", "get_isTargetFree"},
+    };
+    struct UnitMeta { std::string id, kind; bool boss; };
+    using UnitMetaCache = std::unordered_map<std::uint64_t, UnitMeta>;
+    static std::uint64_t UnitKey(bool character, unsigned uid) {
+        return (std::uint64_t(character) << 32) | uid;
+    }
     struct Unit {
+        std::uint16_t abnormal_mask = 0;
         std::uint32_t uid;
         std::string id, kind;
         float hp, max_hp, world_x, world_y;
@@ -122,8 +144,9 @@ public:
     };
     BattleStateView(il2cpp::Runtime& runtime, il2cpp::Object* controller, const BattleInspection& inspection)
         : runtime_(runtime), controller_(controller), inspection_(inspection) {}
-    enum class ReadMode { Full, Events, EventsWithPosition };
-    std::vector<Unit> EventUnits(bool character, bool sample_position, FieldDiagnostics* diag) const;
+    enum class ReadMode { Events, EventsWithPosition };
+    std::vector<Unit> EventUnits(bool character, bool sample_position, FieldDiagnostics* diag,
+                                 UnitMetaCache* cache = nullptr) const;
     struct TileState {
         int row, col;
         std::string key, buildable;
@@ -133,9 +156,25 @@ public:
     };
     std::optional<TileState> Tile(int row, int col) const;
     GlobalState ReadGlobal() const;
-    std::vector<UnitDetail> UnitDetails(bool character) const;
-    std::optional<UnitDetail> FindUnit(bool character, std::optional<std::uint32_t> uid, std::string_view id) const;
-    std::vector<CardState> CardStates() const;
+    int ReadCost() const;
+    int ReadMaxCost() const;
+    int ReadLifePoint() const;
+    int ReadRemainingDeployLimit() const;
+    int ReadMaxLifePoint() const;
+    int ReadRemainingEnemies() const;
+    std::optional<float> ReadCostRate() const;
+    enum class Group { Core, Vitals, Position, Combat, Abnormal, Range, Active, Summary, Advanced, Relations, Enemy, Count };
+    struct UnitEntry {
+        il2cpp::Object* object;
+        UnitDetail value;
+        unsigned loaded = 0;
+        bool range_requested = false;
+        il2cpp::Object* range = nullptr;
+    };
+    std::vector<UnitEntry> IndexUnits(bool character) const;
+    void PrepareEnemyRange(UnitEntry& entry) const;
+    void LoadGroup(UnitEntry& entry, bool character, Group group, FieldDiagnostics* diag = nullptr) const;
+    std::vector<CardState> CardStates(std::vector<il2cpp::Object*>* objects = nullptr) const;
     std::vector<DeviceState> DeviceStates() const;
     std::string SnapshotJson(FieldDiagnostics* diag = nullptr) const;
     std::string GlobalFields(FieldDiagnostics* diag = nullptr) const;
@@ -144,7 +183,8 @@ public:
     std::vector<std::string> Devices(FieldDiagnostics* diag = nullptr) const;
 
 private:
-    Unit ReadUnit(il2cpp::Object* unit, bool character, bool friendly, FieldDiagnostics* diag = nullptr, ReadMode mode = ReadMode::Full) const;
+    Unit ReadUnit(il2cpp::Object* unit, bool character, bool friendly, FieldDiagnostics* diag, ReadMode mode,
+                  UnitMetaCache* cache = nullptr) const;
     UnitDetail ReadUnitDetail(il2cpp::Object* unit, bool character, bool friendly, FieldDiagnostics* diag = nullptr) const;
     il2cpp::Runtime& runtime_;
     il2cpp::Object* controller_;

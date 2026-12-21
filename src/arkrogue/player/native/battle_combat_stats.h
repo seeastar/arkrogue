@@ -40,6 +40,7 @@ public:
         bool lethal = false, finished = false;
     };
 
+    bool Has(Key key) const noexcept { return units_.contains(key); }
     void Register(Key key, std::string_view id);
     void Record(unsigned frame, Key source, Key target, int type, double delta, bool lethal);
     void Finish(Key target);

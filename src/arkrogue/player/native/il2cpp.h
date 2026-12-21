@@ -83,6 +83,14 @@ public:
                        std::string_view image = "Assembly-CSharp") const;
 
     // 字段沿基类查找。size 必须等于实际字段存储大小；引用字段传 Object* 的地址。
+    Field* ResolveField(Class* type, std::string_view name, bool is_static, std::size_t size) const;
+    // 使用同一类型、同一大小已校验的实例字段。
+    template <typename T>
+    T GetFieldDirect(Object* object, Field* field) const {
+        T value{};
+        ReadResolvedField(object, field, &value);
+        return value;
+    }
     void GetField(Object* object, std::string_view name, void* value,
                   std::size_t size) const;
     // 原版 API 返回引用或装箱字段，避免调用者复制含托管引用的结构体。
@@ -136,6 +144,9 @@ public:
     Object* ArrayGetValue(Object* array, std::size_t index) const;
     void* Unbox(Object* object) const;
     void* ResolveICall(std::string_view name) const;
+    void SetGcDisabled(bool disabled) const;
+    void CollectGc(std::int32_t max_generations = 1) const;
+    std::int64_t GcUsedBytes() const;
 
     // 跨 Unity 回调保存对象时显式持有根；调用者在 domain 关闭前配对释放。
     RootHandle Root(Object* object) const;
@@ -148,6 +159,7 @@ private:
     DWORD owner_thread_ = 0;
 
     Api& GetApi() const;
+    void ReadResolvedField(Object*, Field*, void*) const;
     Field* FindField(Class* type, std::string_view name) const;
     void CheckField(Field* field, bool is_static, std::size_t size) const;
     void* FieldWriteArgument(Field* field, const void* buffer) const;

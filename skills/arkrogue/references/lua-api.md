@@ -77,10 +77,14 @@
 - `api.wait_frames(n, { label = "..." })` / `api.wait_frame(target_frame, { label = "..." })`
 - `api.wait_seconds(sec, { label = "..." })`
 - `api.wait_cost(needed, { label = "...", timeout_seconds = 60 })`
-- `api.wait_until(label, pred_fn, { label = "...", timeout_seconds = 90 })`
+- `api.wait_until(label, pred_fn, { label = "...", timeout_seconds = 90, poll_interval = 1 })`
 - `spawn(fn, { name = "..." })`：派生并行子协程
-- `when(name, pred_fn, action_fn, { once = false, cooldown_frames = 30 })`：注册并行触发器
+- `when(name, pred_fn, action_fn, { once = false, cooldown_frames = 30, poll_interval = 5, min_frame = 30, max_frame = 900 })`：注册并行触发器
 - `api.log(msg)` / `api.snapshot(tag)` / `api.assert(cond, msg)`
+
+`poll_interval` 表示两次检查至少间隔多少逻辑帧，默认 1 帧。`wait_until` 会立即检查一次，超时仍按游戏时间判断。`when` 的 `min_frame` 和 `max_frame` 指定检查范围，包含两端，省略时不限制。短暂的条件建议保持每帧检查。
+
+单位表的字段按需读取，`pairs(unit)` 可遍历全部字段。跨帧或执行动作后需要最新值时，请用实例编号重新查询，已读取的字段会保留在原表中。
 
 ## 5. 常用实战模式片段
 

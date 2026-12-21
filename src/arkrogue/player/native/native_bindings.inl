@@ -110,6 +110,21 @@ ARK_HOOK(ApplicationSetLogCallbackDefined, "UnityEngine.CoreModule", "UnityEngin
 ARK_HOOK(AbResourceLoad, "Assembly-CSharp", "Torappu.Resource.AB.ABResourceManager", "Load", false, "UnityEngine.Object", "System.String")
 ARK_HOOK(AbResourceBundleLoadFailed, "Assembly-CSharp", "Torappu.Resource.AB.ABResourceManager", "_LogWhenLoadBundleFailed", false, "System.Void", "System.String,Torappu.Resource.AB.ABResourceManager+BundleInfo")
 ARK_HOOK(BattleBgmNotifyPlay, "Assembly-CSharp", "Torappu.Battle.BattleBGMManager", "NotifyPlayByModule", false, "System.Void", "Torappu.Battle.IBattleBGMModule,Torappu.Battle.BattleBGMManager+BattleBGMInfo")
+// Spine visual-only presentation hooks (headless fast mode only; EventTimeline is never hooked).
+ARK_HOOK(SpineSkeletonRendererLateUpdate, "spine-unity", "Spine.Unity.SkeletonRenderer", "LateUpdate", false, "System.Void", "")
+ARK_HOOK(SpineSkeletonGraphicUpdateMesh, "spine-unity", "Spine.Unity.SkeletonGraphic", "UpdateMesh", false, "System.Void", "System.Boolean")
+ARK_HOOK(SpineRotateTimelineApply, "spine-unity", "Spine.RotateTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineColorTimelineApply, "spine-unity", "Spine.ColorTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineDeformTimelineApply, "spine-unity", "Spine.DeformTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineTwoColorTimelineApply, "spine-unity", "Spine.TwoColorTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineScaleTimelineApply, "spine-unity", "Spine.ScaleTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineTranslateTimelineApply, "spine-unity", "Spine.TranslateTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineShearTimelineApply, "spine-unity", "Spine.ShearTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineAttachmentTimelineApply, "spine-unity", "Spine.AttachmentTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineDrawOrderTimelineApply, "spine-unity", "Spine.DrawOrderTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
+ARK_HOOK(SpineAnimStateApplyRotate, "spine-unity", "Spine.AnimationState", "ApplyRotateTimeline", true, "System.Void", "Spine.RotateTimeline,Spine.Skeleton,System.Single,System.Single,Spine.MixBlend,System.Single[],System.Int32,System.Boolean")
+ARK_HOOK(SpineAnimStateApplyAttachment, "spine-unity", "Spine.AnimationState", "ApplyAttachmentTimeline", false, "System.Void", "Spine.AttachmentTimeline,Spine.Skeleton,System.Single,Spine.MixBlend,System.Boolean")
+ARK_HOOK(TorappuAudioMiddlewareUpdate, "Assembly-CSharp", "Torappu.Audio.Middleware.TorappuAudioMiddleware", "Update", false, "System.Void", "System.Single")
 
 // Value layouts use boxed field offsets as returned by IL2CPP.
 ARK_VALUE("Assembly-CSharp", "Torappu.GridPosition", 8, 4, "row:System.Int32:16,col:System.Int32:20")

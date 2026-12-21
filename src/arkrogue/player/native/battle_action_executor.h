@@ -57,9 +57,9 @@ public:
     };
 
     ActionOutcome CanDeploy(std::optional<std::uint32_t> uid, std::string_view id,
-                            int row, int col, DeployCheck& details);
+                            int row, int col, DeployCheck& details, il2cpp::Object* resolved = nullptr);
     ActionOutcome CanSkill(std::optional<std::uint32_t> uid, std::string_view id,
-                           SkillCheck& details);
+                           SkillCheck& details, il2cpp::Object* resolved = nullptr);
 
     ActionOutcome Deploy(std::optional<std::uint32_t> card_uid, std::string_view char_id,
                          std::int32_t row, std::int32_t col, std::string_view direction,
@@ -74,7 +74,7 @@ public:
 
 private:
     ActionOutcome CheckDeploy(std::optional<std::uint32_t> uid, std::string_view id,
-                              int row, int col, il2cpp::Object*& tile, DeployCheck* details);
+                              int row, int col, il2cpp::Object*& tile, DeployCheck* details, il2cpp::Object* resolved = nullptr);
     ActionOutcome CheckSkill(std::optional<std::uint32_t> uid, std::string_view id,
                              il2cpp::Object*& unit, SkillCheck* details);
     il2cpp::Runtime& runtime_;

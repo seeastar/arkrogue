@@ -18,6 +18,9 @@ extern "C" {
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <map>
+#include <tuple>
+#include <unordered_map>
 
 namespace ark {
 namespace {
@@ -178,7 +181,14 @@ function api.wait_until(label, pred, opts)
     opts = opts or {}
     local deadline = opts.timeout_seconds and (_native.time() + opts.timeout_seconds) or nil
     _set_wait("wait_until", opts.label or tostring(label or "wait_until"))
-    while not pred() do
+    local interval = math.max(1, math.floor(tonumber(opts.poll_interval) or 1))
+    local next_check = _native.frame()
+    while true do
+        local frame = _native.frame()
+        if frame >= next_check then
+            if pred() then break end
+            next_check = frame + interval
+        end
         if deadline and _native.time() >= deadline then
             _clear_wait()
             return false
@@ -206,14 +216,20 @@ function spawn(fn, opts)
     return task.id
 end
 
+local trigger_count = 0
 function when(name, pred, action, opts)
+    trigger_count = trigger_count + 1
     opts = opts or {}
     local trig = {
-        name = tostring(name or ("when_" .. tostring(#_triggers + 1))),
+        name = tostring(name or ("when_" .. tostring(trigger_count))),
         pred = pred,
         action = action,
         once = opts.once == true,
         cooldown_frames = tonumber(opts.cooldown_frames) or 0,
+        poll_interval = math.max(1, math.floor(tonumber(opts.poll_interval) or 1)),
+        min_frame = tonumber(opts.min_frame),
+        max_frame = tonumber(opts.max_frame),
+        last_checked = nil,
         last_fired = -1000000,
         active = true,
     }
@@ -227,17 +243,35 @@ function __ark_init()
     end
 end
 
+local function compact(items, field, remove)
+    local dest = 1
+    for i = 1, #items do
+        if items[i][field] ~= remove then
+            items[dest] = items[i]
+            dest = dest + 1
+        end
+    end
+    for i = dest, #items do items[i] = nil end
+end
+
 function __ark_tick()
     local frame = _native.frame()
+    local remove_triggers, remove_tasks = false, false
     for i = 1, #_triggers do
         local trig = _triggers[i]
-        if trig.active and (frame - trig.last_fired >= trig.cooldown_frames) then
+        if trig.max_frame and frame > trig.max_frame then
+            trig.active = false
+        elseif trig.active and (not trig.min_frame or frame >= trig.min_frame)
+            and frame - trig.last_fired >= trig.cooldown_frames
+            and (not trig.last_checked or frame - trig.last_checked >= trig.poll_interval) then
+            trig.last_checked = frame
             if trig.pred() then
                 trig.last_fired = frame
                 trig.action()
                 if trig.once then trig.active = false end
             end
         end
+        if not trig.active then remove_triggers = true end
     end
     local i = 1
     while i <= #_tasks do
@@ -256,8 +290,11 @@ function __ark_tick()
         else
             task.done = true
         end
+        if task.done then remove_tasks = true end
         i = i + 1
     end
+    if remove_triggers then compact(_triggers, "active", false) end
+    if remove_tasks then compact(_tasks, "done", true) end
 end
 
 function __ark_pending()
@@ -290,74 +327,156 @@ void AppendJson(std::string& rows, const std::string& item) {
     rows += item;
 }
 
-void PushUnitTable(lua_State* L, const BattleStateView::UnitDetail& u) {
-    lua_newtable(L);
-    lua_pushinteger(L, static_cast<lua_Integer>(u.base.uid));
-    lua_setfield(L, -2, "instance_uid");
-    lua_pushinteger(L, static_cast<lua_Integer>(u.base.uid));
-    lua_setfield(L, -2, "uid");
-    lua_pushlstring(L, u.base.id.data(), u.base.id.size());
-    lua_setfield(L, -2, "id");
-    lua_pushlstring(L, u.base.kind.data(), u.base.kind.size());
-    lua_setfield(L, -2, "kind");
-    lua_pushnumber(L, u.base.hp);
-    lua_setfield(L, -2, "hp");
-    lua_pushnumber(L, u.base.max_hp);
-    lua_setfield(L, -2, "max_hp");
-    lua_pushinteger(L, u.base.row);
-    lua_setfield(L, -2, "row");
-    lua_pushinteger(L, u.base.col);
-    lua_setfield(L, -2, "col");
-    lua_pushnumber(L, u.base.world_x);
-    lua_setfield(L, -2, "world_x");
-    lua_pushnumber(L, u.base.world_y);
-    lua_setfield(L, -2, "world_y");
-    lua_pushlstring(L, u.direction.data(), u.direction.size());
-    lua_setfield(L, -2, "direction");
-    lua_pushnumber(L, u.shield);
-    lua_setfield(L, -2, "shield");
-    lua_pushnumber(L, u.barrier);
-    lua_setfield(L, -2, "barrier");
-    lua_pushnumber(L, u.atk);
-    lua_setfield(L, -2, "atk");
-    lua_pushnumber(L, u.def);
-    lua_setfield(L, -2, "def");
-    lua_pushnumber(L, u.magic_res);
-    lua_setfield(L, -2, "magic_res");
-    lua_pushnumber(L, u.attack_speed);
-    lua_setfield(L, -2, "attack_speed");
-    lua_pushnumber(L, u.move_speed);
-    lua_setfield(L, -2, "move_speed");
-    lua_pushinteger(L, u.block_cnt);
-    lua_setfield(L, -2, "block_cnt");
-    lua_pushboolean(L, u.is_invincible ? 1 : 0);
-    lua_setfield(L, -2, "is_invincible");
+using Group = BattleStateView::Group;
 
-    lua_newtable(L);
-    for (const auto& flag : u.base.abnormal_flags) {
-        lua_pushboolean(L, 1);
-        lua_setfield(L, -2, flag.c_str());
-    }
-    lua_setfield(L, -2, "abnormal_flags");
+Group FieldGroup(std::string_view key) {
+    if (key == "skill_active") return Group::Active;
+    static const std::unordered_map<std::string_view, Group> fields{
+        {"kind", Group::Core},
+        {"hp", Group::Vitals},
+        {"max_hp", Group::Vitals},
+        {"shield", Group::Vitals},
+        {"barrier", Group::Vitals},
+        {"row", Group::Position},
+        {"col", Group::Position},
+        {"world_x", Group::Position},
+        {"world_y", Group::Position},
+        {"direction", Group::Position},
+        {"atk", Group::Combat},
+        {"def", Group::Combat},
+        {"magic_res", Group::Combat},
+        {"attack_speed", Group::Combat},
+        {"move_speed", Group::Combat},
+        {"block_cnt", Group::Combat},
+        {"is_invincible", Group::Abnormal},
+        {"abnormal_flags", Group::Abnormal},
+        {"is_transitioning", Group::Abnormal},
+        {"attack_range_tiles", Group::Range},
+        {"card_uid", Group::Relations},
+        {"owner_uid", Group::Relations},
+        {"blocked_enemy_uids", Group::Relations},
+        {"skill_id", Group::Summary},
+        {"sp", Group::Summary},
+        {"max_sp", Group::Summary},
+        {"skill_state", Group::Summary},
+        {"skill_remaining_seconds", Group::Summary},
+        {"skill_remaining_progress", Group::Summary},
+        {"skill_charges", Group::Summary},
+        {"skill_trigger_count", Group::Summary},
+        {"skill_is_used_up", Group::Summary},
+        {"skill_ready", Group::Summary},
+        {"can_trigger_skill", Group::Summary},
+        {"can_retrigger_skill", Group::Summary},
+        {"can_manual_stop", Group::Summary},
+        {"skill_is_ammo", Group::Advanced},
+        {"skill_ammo", Group::Advanced},
+        {"skill_max_ammo", Group::Advanced},
+        {"skill_is_overload", Group::Advanced},
+        {"skill_is_overloaded", Group::Advanced},
+        {"skill_overload_ratio", Group::Advanced},
+        {"skill_overload_remaining_progress", Group::Advanced},
+        {"skill_has_chant", Group::Advanced},
+        {"skill_in_chant", Group::Advanced},
+        {"skill_chant_progress", Group::Advanced},
+        {"skill_toggled", Group::Advanced},
+        {"is_boss", Group::Enemy},
+        {"weight", Group::Enemy},
+        {"mode_index", Group::Enemy},
+        {"is_blocking", Group::Enemy},
+        {"blocked_by_uid", Group::Enemy},
+        {"distance_to_exit", Group::Enemy},
+    };
+    const auto it = fields.find(key);
+    return it == fields.end() ? Group::Count : it->second;
+}
 
-    lua_newtable(L);
-    for (std::size_t i = 0; i < u.attack_range_tiles.size(); ++i) {
-        lua_newtable(L);
-        lua_pushinteger(L, u.attack_range_tiles[i].first);
+void PushGroup(lua_State* L, const BattleStateView::UnitDetail& u, Group group) {
+    switch (group) {
+    case Group::Core:
+        lua_pushlstring(L, u.base.kind.data(), u.base.kind.size());
+        lua_setfield(L, -2, "kind");
+        break;
+    case Group::Vitals:
+        lua_pushnumber(L, u.base.hp);
+        lua_setfield(L, -2, "hp");
+        lua_pushnumber(L, u.base.max_hp);
+        lua_setfield(L, -2, "max_hp");
+        lua_pushnumber(L, u.shield);
+        lua_setfield(L, -2, "shield");
+        lua_pushnumber(L, u.barrier);
+        lua_setfield(L, -2, "barrier");
+        break;
+    case Group::Position:
+        lua_pushinteger(L, u.base.row);
         lua_setfield(L, -2, "row");
-        lua_pushinteger(L, u.attack_range_tiles[i].second);
+        lua_pushinteger(L, u.base.col);
         lua_setfield(L, -2, "col");
-        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-    }
-    lua_setfield(L, -2, "attack_range_tiles");
+        lua_pushnumber(L, u.base.world_x);
+        lua_setfield(L, -2, "world_x");
+        lua_pushnumber(L, u.base.world_y);
+        lua_setfield(L, -2, "world_y");
+        lua_pushlstring(L, u.direction.data(), u.direction.size());
+        lua_setfield(L, -2, "direction");
+        break;
+    case Group::Combat:
+        lua_pushnumber(L, u.atk);
+        lua_setfield(L, -2, "atk");
+        lua_pushnumber(L, u.def);
+        lua_setfield(L, -2, "def");
+        lua_pushnumber(L, u.magic_res);
+        lua_setfield(L, -2, "magic_res");
+        lua_pushnumber(L, u.attack_speed);
+        lua_setfield(L, -2, "attack_speed");
+        lua_pushnumber(L, u.move_speed);
+        lua_setfield(L, -2, "move_speed");
+        lua_pushinteger(L, u.block_cnt);
+        lua_setfield(L, -2, "block_cnt");
+        break;
+    case Group::Abnormal:
+        lua_pushboolean(L, u.is_invincible ? 1 : 0);
+        lua_setfield(L, -2, "is_invincible");
 
-    if (u.base.friendly) {
+        lua_newtable(L);
+        for (const auto& flag : u.base.abnormal_flags) {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, flag.c_str());
+        }
+        lua_setfield(L, -2, "abnormal_flags");
+
+        if (!u.base.friendly) {
+            lua_pushboolean(L, u.is_transitioning);
+            lua_setfield(L, -2, "is_transitioning");
+        }
+        break;
+    case Group::Range:
+        lua_newtable(L);
+        for (std::size_t i = 0; i < u.attack_range_tiles.size(); ++i) {
+            lua_newtable(L);
+            lua_pushinteger(L, u.attack_range_tiles[i].first);
+            lua_setfield(L, -2, "row");
+            lua_pushinteger(L, u.attack_range_tiles[i].second);
+            lua_setfield(L, -2, "col");
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+        lua_setfield(L, -2, "attack_range_tiles");
+        break;
+    case Group::Relations:
+        if (!u.base.friendly) break;
         lua_pushinteger(L, static_cast<lua_Integer>(u.card_uid));
         lua_setfield(L, -2, "card_uid");
         if (u.owner_uid) {
             lua_pushinteger(L, static_cast<lua_Integer>(*u.owner_uid));
             lua_setfield(L, -2, "owner_uid");
         }
+        lua_newtable(L);
+        for (std::size_t i = 0; i < u.blocked_enemy_uids.size(); ++i) {
+            lua_pushinteger(L, static_cast<lua_Integer>(u.blocked_enemy_uids[i]));
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+        lua_setfield(L, -2, "blocked_enemy_uids");
+        break;
+    case Group::Summary:
+        if (!u.base.friendly) break;
         lua_pushlstring(L, u.skill_id.data(), u.skill_id.size());
         lua_setfield(L, -2, "skill_id");
         if (u.sp) {
@@ -388,8 +507,6 @@ void PushUnitTable(lua_State* L, const BattleStateView::UnitDetail& u) {
         }
         lua_pushboolean(L, u.skill_is_used_up ? 1 : 0);
         lua_setfield(L, -2, "skill_is_used_up");
-        lua_pushboolean(L, u.base.skill_active.value_or(false) ? 1 : 0);
-        lua_setfield(L, -2, "skill_active");
         lua_pushboolean(L, u.can_trigger_skill ? 1 : 0);
         lua_setfield(L, -2, "skill_ready");
         lua_pushboolean(L, u.can_trigger_skill ? 1 : 0);
@@ -398,6 +515,14 @@ void PushUnitTable(lua_State* L, const BattleStateView::UnitDetail& u) {
         lua_setfield(L, -2, "can_retrigger_skill");
         lua_pushboolean(L, u.can_manual_stop ? 1 : 0);
         lua_setfield(L, -2, "can_manual_stop");
+        break;
+    case Group::Active:
+        if (!u.base.friendly) break;
+        lua_pushboolean(L, u.base.skill_active.value_or(false) ? 1 : 0);
+        lua_setfield(L, -2, "skill_active");
+        break;
+    case Group::Advanced:
+        if (!u.base.friendly) break;
         lua_pushboolean(L, u.skill_is_ammo ? 1 : 0);
         lua_setfield(L, -2, "skill_is_ammo");
         if (u.skill_ammo) {
@@ -432,21 +557,15 @@ void PushUnitTable(lua_State* L, const BattleStateView::UnitDetail& u) {
             lua_pushboolean(L, *u.skill_toggled ? 1 : 0);
             lua_setfield(L, -2, "skill_toggled");
         }
-        lua_newtable(L);
-        for (std::size_t i = 0; i < u.blocked_enemy_uids.size(); ++i) {
-            lua_pushinteger(L, static_cast<lua_Integer>(u.blocked_enemy_uids[i]));
-            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-        }
-        lua_setfield(L, -2, "blocked_enemy_uids");
-    } else {
+        break;
+    case Group::Enemy:
+        if (u.base.friendly) break;
         lua_pushboolean(L, u.is_boss ? 1 : 0);
         lua_setfield(L, -2, "is_boss");
         lua_pushinteger(L, u.weight);
         lua_setfield(L, -2, "weight");
         lua_pushinteger(L, u.base.mode_index.value_or(0));
         lua_setfield(L, -2, "mode_index");
-        lua_pushboolean(L, u.is_transitioning ? 1 : 0);
-        lua_setfield(L, -2, "is_transitioning");
         lua_pushboolean(L, u.is_blocking ? 1 : 0);
         lua_setfield(L, -2, "is_blocking");
         if (u.blocked_by_uid) {
@@ -457,6 +576,8 @@ void PushUnitTable(lua_State* L, const BattleStateView::UnitDetail& u) {
             lua_pushnumber(L, *u.distance_to_exit);
             lua_setfield(L, -2, "distance_to_exit");
         }
+        break;
+    case Group::Count: break;
     }
 }
 
@@ -550,6 +671,82 @@ struct BattleLuaRuntime::Impl {
     std::string human_steps_;
     std::string action_errors_;
 
+    template<class T>
+    struct Index {
+        std::vector<T> items;
+        std::unordered_map<unsigned, std::size_t> by_uid;
+        std::unordered_map<std::string, std::vector<std::size_t>> by_id;
+
+        void Add(unsigned uid, const std::string& id, std::size_t i) {
+            by_uid.try_emplace(uid, i);
+            by_id[id].push_back(i);
+        }
+
+        T* Find(std::optional<unsigned> uid, const std::string& id, bool unique = false) {
+            if (uid) {
+                auto it = by_uid.find(*uid);
+                return it == by_uid.end() ? nullptr : &items[it->second];
+            }
+            auto it = by_id.find(id);
+            if (it == by_id.end() || (unique && it->second.size() != 1)) return nullptr;
+            return &items[it->second.front()];
+        }
+    };
+
+    using UnitIndex = Index<BattleStateView::UnitEntry>;
+    using CardIndex = Index<BattleStateView::CardState>;
+    template<class Check>
+    struct Preflight { ActionOutcome outcome; Check details; };
+    struct FrameCache {
+        std::optional<UnitIndex> characters, enemies;
+        std::optional<CardIndex> cards;
+        std::vector<il2cpp::Object*> card_objects;
+        std::optional<int> cost, max_cost, life_point, max_life_point, remaining_enemies, remaining_deploy_limit;
+        std::optional<std::optional<float>> cost_rate;
+        std::map<std::tuple<unsigned, int, int>, Preflight<BattleActionExecutor::DeployCheck>> deploy;
+        std::unordered_map<unsigned, Preflight<BattleActionExecutor::SkillCheck>> skills;
+    };
+    FrameCache* cache = nullptr;
+    std::optional<int> active_wave;
+
+    UnitIndex& Units(bool character) {
+        auto& index = character ? cache->characters : cache->enemies;
+        if (!index) {
+            UnitIndex result;
+            result.items = View().IndexUnits(character);
+            for (std::size_t i = 0; i < result.items.size(); ++i) {
+                const auto& unit = result.items[i].value.base;
+                result.Add(unit.uid, unit.id, i);
+            }
+            index.emplace(std::move(result));
+        }
+        return *index;
+    }
+
+    CardIndex& Cards() {
+        if (!cache->cards) {
+            CardIndex result;
+            result.items = View().CardStates(&cache->card_objects);
+            for (std::size_t i = 0; i < result.items.size(); ++i) {
+                const auto& card = result.items[i];
+                result.Add(card.card_uid, card.id, i);
+            }
+            cache->cards.emplace(std::move(result));
+        }
+        return *cache->cards;
+    }
+
+    template<class T>
+    T Scalar(std::optional<T> FrameCache::*slot, T (BattleStateView::*read)() const) {
+        if (!cache) {
+            luaL_error(L, "state query requires an active tick");
+            return {};
+        }
+        auto& value = cache->*slot;
+        if (!value) value.emplace((View().*read)());
+        return *value;
+    }
+
     ~Impl() { Close(); }
 
     void Close() {
@@ -584,6 +781,8 @@ struct BattleLuaRuntime::Impl {
                       std::optional<int> row, std::optional<int> col,
                       std::string_view direction, std::string_view extra,
                       std::string_view reason) {
+        // 成功操作开始新的查询周期，代理不持有旧索引或托管指针。
+        *cache = FrameCache{};
         const auto seq = NextSeq();
         ++total_actions;
         const std::string action_id = "lua_" + std::to_string(total_actions);
@@ -628,45 +827,45 @@ struct BattleLuaRuntime::Impl {
 
     // ---- Lua C 绑定 ----
     static int LuaFrame(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().frame);
+        lua_pushinteger(L, Self(L)->current_frame);
         return 1;
     }
     static int LuaTime(lua_State* L) {
-        lua_pushnumber(L, Self(L)->View().ReadGlobal().elapsed_seconds);
+        lua_pushnumber(L, Self(L)->current_time);
         return 1;
     }
     static int LuaCost(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().cost);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::cost, &BattleStateView::ReadCost));
         return 1;
     }
     static int LuaMaxCost(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().max_cost);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::max_cost, &BattleStateView::ReadMaxCost));
         return 1;
     }
     static int LuaCostRate(lua_State* L) {
-        const auto rate = Self(L)->View().ReadGlobal().cost_rate;
+        const auto rate = Self(L)->Scalar(&FrameCache::cost_rate, &BattleStateView::ReadCostRate);
         if (rate) lua_pushnumber(L, *rate);
         else lua_pushnil(L);
         return 1;
     }
     static int LuaLifePoint(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().life_point);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::life_point, &BattleStateView::ReadLifePoint));
         return 1;
     }
     static int LuaMaxLifePoint(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().max_life_point);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::max_life_point, &BattleStateView::ReadMaxLifePoint));
         return 1;
     }
     static int LuaRemainingEnemies(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().remaining_enemies);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::remaining_enemies, &BattleStateView::ReadRemainingEnemies));
         return 1;
     }
     static int LuaRemainingDeployLimit(lua_State* L) {
-        lua_pushinteger(L, Self(L)->View().ReadGlobal().remaining_deploy_limit);
+        lua_pushinteger(L, Self(L)->Scalar(&FrameCache::remaining_deploy_limit, &BattleStateView::ReadRemainingDeployLimit));
         return 1;
     }
     static int LuaWave(lua_State* L) {
-        const auto wave = Self(L)->View().ReadGlobal().active_wave;
+        const auto wave = Self(L)->active_wave;
         if (wave) lua_pushinteger(L, *wave);
         else lua_pushnil(L);
         return 1;
@@ -699,56 +898,129 @@ struct BattleLuaRuntime::Impl {
         return {std::nullopt, {}};
     }
 
-    static int LuaUnit(lua_State* L) {
-        auto [uid, id] = ReadRef(L, 1);
-        const auto found = Self(L)->View().FindUnit(true, uid, id);
-        if (!found) { lua_pushnil(L); return 1; }
-        PushUnitTable(L, *found);
-        return 1;
+    static int ProxyRead(lua_State* L) {
+        auto* self = Self(L);
+        const auto uid = static_cast<unsigned>(lua_tointeger(L, lua_upvalueindex(2)));
+        const bool character = lua_toboolean(L, lua_upvalueindex(3)) != 0;
+        const bool pairs = lua_gettop(L) == 1;
+        if (!pairs && lua_type(L, 2) != LUA_TSTRING) return 0;
+        const auto group = pairs ? Group::Count : FieldGroup(lua_tostring(L, 2));
+        if (!pairs && group == Group::Count) return 0;
+
+        // 闭包只持有身份。每次都通过当前帧、当前操作后的索引定位对象。
+        auto* entry = self->controller ? self->Units(character).Find(uid, {}) : nullptr;
+        if (entry) {
+            auto view = self->View();
+            if (!pairs && group == Group::Active && entry->value.base.friendly) {
+                view.LoadGroup(*entry, character, group);
+                lua_pushboolean(L, entry->value.base.skill_active.value_or(false));
+                lua_pushvalue(L, 2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, 1);
+                return 1;
+            }
+            lua_newtable(L);
+            if (pairs) {
+                for (unsigned i = 0; i < static_cast<unsigned>(Group::Count); ++i) {
+                    auto field = static_cast<Group>(i);
+                    view.LoadGroup(*entry, character, field);
+                    PushGroup(L, entry->value, field);
+                }
+            } else {
+                view.LoadGroup(*entry, character, group);
+                PushGroup(L, entry->value, group);
+                lua_pushvalue(L, 2);
+                lua_rawget(L, -2);
+                lua_pushvalue(L, 2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, 1);
+                return 1;
+            }
+            // 保留脚本已写入的字段和已返回的嵌套表。
+            lua_pushnil(L);
+            while (lua_next(L, -2)) {
+                lua_pushvalue(L, -2);
+                const bool missing = lua_rawget(L, 1) == LUA_TNIL;
+                lua_pop(L, 1);
+                if (missing) {
+                    lua_pushvalue(L, -2);
+                    lua_pushvalue(L, -2);
+                    lua_rawset(L, 1);
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        if (!pairs) {
+            lua_pushvalue(L, 2);
+            lua_rawget(L, 1);
+            return 1;
+        }
+        lua_getglobal(L, "next");
+        lua_pushvalue(L, 1);
+        lua_pushnil(L);
+        return 3;
     }
 
-    static int LuaUnits(lua_State* L) {
-        const auto units = Self(L)->View().UnitDetails(true);
-        lua_newtable(L);
-        for (std::size_t i = 0; i < units.size(); ++i) {
-            PushUnitTable(L, units[i]);
-            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    static void PushProxy(lua_State* L, bool character, BattleStateView::UnitEntry& entry) {
+        if (!character) Self(L)->View().PrepareEnemyRange(entry);
+        const auto& unit = entry.value.base;
+        lua_createtable(L, 0, 4);
+        lua_pushinteger(L, unit.uid);
+        lua_setfield(L, -2, "uid");
+        lua_pushinteger(L, unit.uid);
+        lua_setfield(L, -2, "instance_uid");
+        lua_pushlstring(L, unit.id.data(), unit.id.size());
+        lua_setfield(L, -2, "id");
+        lua_createtable(L, 0, 3);
+        lua_pushlightuserdata(L, Self(L));
+        lua_pushinteger(L, unit.uid);
+        lua_pushboolean(L, character);
+        lua_pushcclosure(L, ProxyRead, 3);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, "__index");
+        lua_setfield(L, -2, "__pairs");
+        lua_pushboolean(L, 0);
+        lua_setfield(L, -2, "__metatable");
+        lua_setmetatable(L, -2);
+    }
+
+    static int QueryUnits(lua_State* L, bool character, bool list) {
+        if (!Self(L)->cache) return luaL_error(L, "unit query requires an active tick");
+        auto& index = Self(L)->Units(character);
+        if (list) {
+            lua_newtable(L);
+            lua_Integer i = 0;
+            for (auto& entry : index.items) {
+                PushProxy(L, character, entry);
+                lua_rawseti(L, -2, ++i);
+            }
+        } else {
+            auto [uid, id] = ReadRef(L, 1);
+            auto* entry = index.Find(uid, id);
+            if (entry) PushProxy(L, character, *entry);
+            else lua_pushnil(L);
         }
         return 1;
     }
 
-    static int LuaFindEnemy(lua_State* L) {
-        auto [uid, id] = ReadRef(L, 1);
-        const auto found = Self(L)->View().FindUnit(false, uid, id);
-        if (!found) { lua_pushnil(L); return 1; }
-        PushUnitTable(L, *found);
-        return 1;
-    }
-
-    static int LuaEnemies(lua_State* L) {
-        const auto enemies = Self(L)->View().UnitDetails(false);
-        lua_newtable(L);
-        for (std::size_t i = 0; i < enemies.size(); ++i) {
-            PushUnitTable(L, enemies[i]);
-            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-        }
-        return 1;
-    }
+    static int LuaUnit(lua_State* L) { return QueryUnits(L, true, false); }
+    static int LuaUnits(lua_State* L) { return QueryUnits(L, true, true); }
+    static int LuaFindEnemy(lua_State* L) { return QueryUnits(L, false, false); }
+    static int LuaEnemies(lua_State* L) { return QueryUnits(L, false, true); }
 
     static int LuaCard(lua_State* L) {
         auto [uid, id] = ReadRef(L, 1);
-        for (const auto& card : Self(L)->View().CardStates()) {
-            if ((uid && card.card_uid == *uid) || (!uid && card.id == id)) {
-                PushCardTable(L, card);
-                return 1;
-            }
-        }
-        lua_pushnil(L);
+        if (!Self(L)->cache) return luaL_error(L, "card query requires an active tick");
+        auto* card = Self(L)->Cards().Find(uid, id);
+        if (card) PushCardTable(L, *card);
+        else lua_pushnil(L);
         return 1;
     }
 
     static int LuaCards(lua_State* L) {
-        const auto cards = Self(L)->View().CardStates();
+        if (!Self(L)->cache) return luaL_error(L, "card query requires an active tick");
+        const auto& cards = Self(L)->Cards().items;
         lua_newtable(L);
         for (std::size_t i = 0; i < cards.size(); ++i) {
             PushCardTable(L, cards[i]);
@@ -810,12 +1082,25 @@ struct BattleLuaRuntime::Impl {
         const int col = static_cast<int>(luaL_checkinteger(L, 3));
         auto [uid, id] = ReadRef(L, 1);
         BattleActionExecutor exec(*self->runtime, self->controller);
-        BattleActionExecutor::DeployCheck details;
-        const auto state = self->View().ReadGlobal();
-        PushCheck(L, exec.CanDeploy(uid, id, row, col, details));
-        lua_pushinteger(L, state.cost);
+        auto& cards = self->Cards();
+        auto* card = cards.Find(uid, id, true);
+        Preflight<BattleActionExecutor::DeployCheck> fallback;
+        auto* check = &fallback;
+        if (card) {
+            auto [it, inserted] = self->cache->deploy.try_emplace(std::make_tuple(card->card_uid, row, col));
+            check = &it->second;
+            if (inserted) {
+                auto* object = self->cache->card_objects[cards.by_uid.at(card->card_uid)];
+                check->outcome = exec.CanDeploy(uid, id, row, col, check->details, object);
+            }
+        } else {
+            check->outcome = exec.CanDeploy(uid, id, row, col, check->details);
+        }
+        const auto& details = check->details;
+        PushCheck(L, check->outcome);
+        lua_pushinteger(L, self->Scalar(&FrameCache::cost, &BattleStateView::ReadCost));
         lua_setfield(L, -2, "cost");
-        lua_pushinteger(L, state.remaining_deploy_limit);
+        lua_pushinteger(L, self->Scalar(&FrameCache::remaining_deploy_limit, &BattleStateView::ReadRemainingDeployLimit));
         lua_setfield(L, -2, "remaining_deploy_limit");
         if (details.required_cost) {
             lua_pushinteger(L, *details.required_cost);
@@ -847,8 +1132,18 @@ struct BattleLuaRuntime::Impl {
         if (!self->controller) return luaL_error(L, "can_skill requires an active tick");
         auto [uid, id] = ReadRef(L, 1);
         BattleActionExecutor exec(*self->runtime, self->controller);
-        BattleActionExecutor::SkillCheck details;
-        PushCheck(L, exec.CanSkill(uid, id, details));
+        auto* entry = self->Units(true).Find(uid, id, true);
+        Preflight<BattleActionExecutor::SkillCheck> fallback;
+        auto* check = &fallback;
+        if (entry && entry->value.base.friendly) {
+            auto [it, inserted] = self->cache->skills.try_emplace(entry->value.base.uid);
+            check = &it->second;
+            if (inserted) check->outcome = exec.CanSkill(uid, id, check->details, entry->object);
+        } else {
+            check->outcome = exec.CanSkill(uid, id, check->details);
+        }
+        const auto& details = check->details;
+        PushCheck(L, check->outcome);
         lua_pushboolean(L, details.can_trigger_skill);
         lua_setfield(L, -2, "can_trigger_skill");
         lua_pushboolean(L, details.can_retrigger_skill);
@@ -1250,13 +1545,28 @@ void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* cont
                                   const BattleInspection& inspection,
                                   BattleEventRecorder& recorder) noexcept {
     if (!impl_->active || Aborted() || !impl_->initialized || impl_->error_message || !impl_->L) return;
+    Impl::FrameCache cache;
+    struct EndTick {
+        Impl& impl;
+        ~EndTick() {
+            lua_sethook(impl.L, nullptr, 0, 0);
+            impl.batch_pause.reset();
+            impl.cache = nullptr;
+            impl.runtime = nullptr;
+            impl.controller = nullptr;
+            impl.inspection = nullptr;
+            impl.recorder = nullptr;
+        }
+    } end_tick{*impl_};
+    impl_->cache = &cache;
     try {
         impl_->runtime = &runtime;
         impl_->controller = controller;
         impl_->inspection = &inspection;
         impl_->recorder = &recorder;
-        const auto global = impl_->View().ReadGlobal();
-        impl_->current_frame = global.frame;
+        const auto global = inspection.ReadFrame(runtime, controller);
+        impl_->active_wave = global.active_wave;
+        impl_->current_frame = global.number;
         impl_->current_time = global.elapsed_seconds;
 
         lua_sethook(impl_->L, InstructionLimitHook, LUA_MASKCOUNT, static_cast<int>(impl_->max_instructions));
@@ -1264,23 +1574,12 @@ void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* cont
         if (lua_pcall(impl_->L, 0, 0, 0) != LUA_OK) {
             const char* err = lua_tostring(impl_->L, -1);
             if (!Aborted()) impl_->error_message = err ? err : "lua_tick_error";
-            impl_->error_frame = global.frame;
+            impl_->error_frame = global.number;
             lua_settop(impl_->L, 0);
         }
-        lua_sethook(impl_->L, nullptr, 0, 0);
-        impl_->batch_pause.reset();
-        impl_->runtime = nullptr;
-        impl_->controller = nullptr;
-        impl_->inspection = nullptr;
-        impl_->recorder = nullptr;
     } catch (const std::exception& e) {
-        impl_->batch_pause.reset();
         impl_->error_message = e.what();
         impl_->error_frame = impl_->current_frame;
-        impl_->runtime = nullptr;
-        impl_->controller = nullptr;
-        impl_->inspection = nullptr;
-        impl_->recorder = nullptr;
     }
 }
 

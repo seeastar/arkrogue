@@ -184,13 +184,13 @@ BattleActionExecutor::ScopedPause::~ScopedPause() {
 }
 
 ActionOutcome BattleActionExecutor::CanDeploy(std::optional<std::uint32_t> uid, std::string_view id,
-                                               int row, int col, DeployCheck& details) {
+                                               int row, int col, DeployCheck& details, Object* resolved) {
     Object* tile = nullptr;
-    return CheckDeploy(uid, id, row, col, tile, &details);
+    return CheckDeploy(uid, id, row, col, tile, &details, resolved);
 }
 
 ActionOutcome BattleActionExecutor::CheckDeploy(std::optional<std::uint32_t> card_uid, std::string_view char_id,
-                                                 int row, int col, Object*& tile, DeployCheck* details) {
+                                                 int row, int col, Object*& tile, DeployCheck* details, Object* resolved) {
     if (!controller_) return Fail("battle_unavailable", "BattleController is unavailable");
     if (Unbox<bool>(runtime_, runtime_.Call(controller_, "get_isAutoReplayOn"))) {
         return Fail("auto_replay_active", "Cannot deploy while auto replay is active");
@@ -200,13 +200,13 @@ ActionOutcome BattleActionExecutor::CheckDeploy(std::optional<std::uint32_t> car
     auto* deck = runtime_.Call(controller_, runtime_.FindBoundMethod(MethodId::GetSideDeck), side_args);
     if (!deck) return Fail("deck_unavailable", "Battle deck is unavailable");
 
-    Object* card = nullptr;
-    if (card_uid) {
+    Object* card = resolved;
+    if (!card && card_uid) {
         auto uid = *card_uid;
         std::array<void*, 1> args{&uid};
         card = runtime_.Call(deck, "FindCard", args);
         if (!card) return Fail("card_not_found", "No card with card_uid=" + std::to_string(uid));
-    } else {
+    } else if (!card) {
         auto* cards = runtime_.Call(deck, "get_cards");
         std::size_t matches = 0;
         for (std::size_t i = 0; cards && i < runtime_.ArrayLength(cards); ++i) {
@@ -303,8 +303,8 @@ ActionOutcome BattleActionExecutor::Deploy(std::optional<std::uint32_t> card_uid
 }
 
 ActionOutcome BattleActionExecutor::CanSkill(std::optional<std::uint32_t> uid, std::string_view id,
-                                              SkillCheck& details) {
-    Object* unit = nullptr;
+                                              SkillCheck& details, Object* resolved) {
+    Object* unit = resolved;
     return CheckSkill(uid, id, unit, &details);
 }
 
@@ -315,7 +315,7 @@ ActionOutcome BattleActionExecutor::CheckSkill(std::optional<std::uint32_t> unit
         return Fail("auto_replay_active", "Cannot trigger skill while auto replay is active");
     }
     std::string code, message;
-    unit = FindAliveCharacter(runtime_, controller_, unit_uid, char_id, code, message);
+    if (!unit) unit = FindAliveCharacter(runtime_, controller_, unit_uid, char_id, code, message);
     if (!unit) return Fail(std::move(code), std::move(message));
 
     const auto actual_uid = Unbox<std::uint32_t>(runtime_, runtime_.Call(unit, "get_instanceUid"));

@@ -121,6 +121,24 @@ arkrogue control [--pid <PID>] <动作> [动作参数...] [--json]
 
 ---
 
+## Lua 条件检查与高速运行
+
+默认每个逻辑帧检查一次条件。若条件只在特定时间段内有意义，可以为 `when(name, pred, action, opts)` 指定起止帧。下面的例子会在第 30、35、40 帧检查费用，首次满足后停止检查。
+
+```lua
+when("费用充足", function() return api.cost() >= 20 end,
+    function() api.log("可以部署") end,
+    { min_frame = 30, max_frame = 40, poll_interval = 5, once = true })
+```
+
+- `min_frame` 和 `max_frame` 只用于 `when`，包含两端。省略某一端时，该端不设限制。`cooldown_frames` 从上一次触发动作开始计算。
+- `when` 和 `api.wait_until(label, pred, opts)` 都接受 `poll_interval`。间隔向下取整，最小为 1 帧。等待开始时立即检查一次，之后按间隔检查。`timeout_seconds` 仍逐帧判断。只持续一帧的条件可能被跳过。
+- 单位表按需读取字段，`pairs(unit)` 会补全字段。已读字段保留首次读取的值。动作后或跨帧需要最新状态时，重新调用 `api.unit(uid)` 或 `api.find_enemy(uid)`。旧表尚未读取的字段按实例编号重新查找，单位已离场时返回 `nil`。
+
+独立 Player 使用 `--headless` 且 `--speed-scale` 大于 1 时，会在战斗运行期间关闭活跃相机。实验性批处理默认关闭。在启动 Player 前设置环境变量 `ARKROGUE_CAPTURE_STEP_FRAMES=8`，可让 Unity 使用固定的渲染时间步长（8/30 秒，上限 1 秒）。实际每次更新推进的逻辑帧数还受时间倍率和引擎调度影响。暂停和结算会恢复正常计时。删除变量或设为 0 即关闭实验。复用常驻进程时需要在启动 `serve` 前设置。
+
+每场战斗结束后，`arkrogue-startup.log` 中的 `battle_perf` 行汇总准备时间、战斗用时和各回调耗时。有效倍速按每秒 30 个逻辑帧计算。`fixed_ticks` 统计运行期间的物理更新次数，可能多于结算帧号。`modifier_ms` 单独展示伤害统计耗时，与调用它的回调耗时存在重叠，计算 `other_ms` 时不重复扣除。
+
 ## Lua 脚本的只读操作预检
 
 在 `lua run` 的战斗回调中，脚本可先查询当帧能否操作。预检不暂停战斗、不提交操作，也不会向战报写入动作或动作错误。两个接口都返回一张表，`ok` 表示是否通过，`reason` 为 `ok` 或失败原因。无法读取的可选字段为 `nil`。
@@ -139,6 +157,8 @@ end
 ```
 
 [圆石技艺预检验收脚本](../../tools/player/check_lua_preflight.lua)使用莫菲丝和维什戴尔的手牌，依次检查费用不足、重复预检、地块占用、技能充能和撤退后的再部署冷却。成功时战报应只有一次部署和一次撤退，且中止原因为 `preflight_passed`。
+
+[单帧查询验收脚本](../../tools/player/check_lua_frame_cache.lua)使用圆石技艺四人编队，凛御银灰携带三技能。它检查触发窗口、等待间隔、同帧动作后的查询、单位字段遍历和离场后的跨帧读取。成功时中止原因为 `frame_cache_passed`。
 
 ## 安装 AI Skill
 

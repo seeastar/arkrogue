@@ -42,6 +42,13 @@ using il2cpp::Object;
 
 
 constexpr ULONGLONG kResourceGatherTimeoutMs = 120000;
+constexpr std::int64_t kFastGcWatermarkBytes = 512LL * 1024 * 1024;
+
+bool FastGcDisabledByEnv() noexcept {
+    char value[8]{};
+    const auto length = GetEnvironmentVariableA("ARKROGUE_DISABLE_FAST_GC", value, sizeof(value));
+    return length == 1 && value[0] == '1';
+}
 
 std::string Utf8(const std::filesystem::path& path) {
     const auto bytes = path.generic_u8string();
@@ -80,10 +87,71 @@ T ReadBox(il2cpp::Runtime& runtime, Object* value) {
 
 }  // namespace
 
+std::int64_t BattlePerfCounters::Now() noexcept {
+    LARGE_INTEGER value{};
+    QueryPerformanceCounter(&value);
+    return value.QuadPart;
+}
+
 struct BattleStartup::Impl {
+    BattlePerfCounters perf;
+
+    void FinishPerf() {
+        if (!perf.session_start || perf.finished) return;
+        perf.finished = perf.Now();
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        const double ms = 1000.0 / frequency.QuadPart;
+        const auto start = perf.running_start ? perf.running_start : perf.finished;
+        const double wall = (perf.finished - start) * ms;
+        unsigned frames = 0;
+        try {
+            if (perf.running_start) frames = BattleInspection::FrameNumber(*runtime);
+        } catch (...) {}
+        char line[512]{};
+        std::snprintf(line, sizeof(line),
+            "battle_perf prep_ms=%.2f battle_wall_ms=%.2f battle_effective_speed=%.3f ms_per_frame=%.4f "
+            "lua_ms=%.2f fixed_ms=%.2f modifier_ms=%.2f recorder_ms=%.2f other_ms=%.2f "
+            "fixed_ticks=%u render_frames=%u ticks_per_render=%.2f frames=%u "
+            "gc_peak_delta_mb=%.1f gc_watermarks=%u",
+            (start - perf.session_start) * ms, wall, wall ? frames * 1000.0 / (30 * wall) : 0,
+            frames ? wall / frames : 0, perf.lua * ms, perf.fixed * ms, perf.modifier * ms,
+            perf.recorder * ms, wall - (perf.lua + perf.fixed + perf.recorder) * ms,
+            perf.fixed_ticks, perf.render_frames,
+            perf.render_frames ? double(perf.fixed_ticks) / perf.render_frames : 0, frames,
+            static_cast<double>(gc_peak_delta_bytes) / (1024.0 * 1024.0), gc_watermark_collects);
+        PlayerLog(log, line);
+    }
+
     HANDLE log = nullptr;
     bool headless = false;
     bool hide_camera = false;
+    bool fast_gc_enabled = false;
+    bool gc_suppressed = false;
+    bool* fast_presentation_skip_flag = nullptr;
+    bool* fast_inspection_active_flag = nullptr;
+    std::int64_t gc_baseline_bytes = 0;
+    std::int64_t gc_peak_delta_bytes = 0;
+    unsigned gc_watermark_collects = 0;
+
+    void SyncFastStateFlags() noexcept {
+        if (fast_presentation_skip_flag) {
+            *fast_presentation_skip_flag = headless && speed_scale > 1.0f && state == BattleStartupState::Running;
+        }
+        if (fast_inspection_active_flag) {
+            *fast_inspection_active_flag =
+                state == BattleStartupState::Ready || state == BattleStartupState::Running;
+        }
+    }
+
+    void SetState(BattleStartupState next) noexcept {
+        state = next;
+        SyncFastStateFlags();
+    }
+    std::vector<Object*> disabled_cameras;
+    float capture_delta = 0;
+    bool capturing = false;
+    void (*set_capture_delta)(float) = nullptr;
     float speed_scale = 1.0f;
     il2cpp::Runtime* runtime = nullptr;
     BattleStartupState state = BattleStartupState::Idle;
@@ -1724,7 +1792,7 @@ end)
         scene_operation = LoadOriginalMapScene(in_out);
         if (scene_operation == nullptr) throw std::runtime_error("Unity did not start the map scene load");
         // 场景内原版 BattleLauncher 读取已绑定输入并建场。
-        state = BattleStartupState::LoadingBattleScene;
+        SetState(BattleStartupState::LoadingBattleScene);
     }
 
     Object* LoadOriginalMapScene(Object* in_out) {
@@ -1745,7 +1813,116 @@ end)
 
     bool mode_table_loaded = false;
 
+    void ConfigureCapture() {
+        if (!headless || speed_scale <= 1 || set_capture_delta) return;
+        char value[32]{};
+        const auto length = GetEnvironmentVariableA("ARKROGUE_CAPTURE_STEP_FRAMES", value, sizeof(value));
+        if (!length || length >= sizeof(value)) return;
+        unsigned frames = 0;
+        const auto parsed = std::from_chars(value, value + length, frames);
+        if (parsed.ec != std::errc{} || parsed.ptr != value + length || !frames) return;
+        set_capture_delta = std::bit_cast<void (*)(float)>(
+            runtime->ResolveICall("UnityEngine.Time::set_captureDeltaTime"));
+        capture_delta = std::min(30u, frames) / 30.0f;
+    }
+
+    void SetCapture(bool enabled) noexcept {
+        if (!set_capture_delta || enabled == capturing) return;
+        set_capture_delta(enabled ? capture_delta : 0.0f);
+        capturing = enabled;
+    }
+
+    void HideCameras() {
+        if (!hide_camera) return;
+        bool enabled = false;
+        if (speed_scale > 1) {
+            const auto count = std::bit_cast<int (*)()>(
+                runtime->ResolveICall("UnityEngine.Camera::GetAllCamerasCount"))();
+            if (count > 0) {
+                auto* type = Type("UnityEngine", "Camera", "UnityEngine.CoreModule");
+                auto* cameras = runtime->NewArray(type, count);
+                const auto copied = std::bit_cast<int (*)(Object*)>(
+                    runtime->ResolveICall("UnityEngine.Camera::GetAllCamerasImpl"))(cameras);
+                for (int i = 0; i < copied && i < count; ++i) {
+                    auto* camera = runtime->ArrayGetValue(cameras, i);
+                    if (!IsAlive(camera)) continue;
+                    disabled_cameras.push_back(Keep(camera));
+                    Call(camera, "set_enabled", {&enabled});
+                }
+            }
+        }
+        auto* manager = Static(Type("Torappu.Battle", "CameraController"), "get_instance");
+        auto* main = manager ? Call(manager, "get_camera") : nullptr;
+        if (IsAlive(main)) Call(main, "set_enabled", {&enabled});
+    }
+
+    void RecordGcUsage() noexcept {
+        if (!runtime || !gc_suppressed) return;
+        try {
+            const auto delta = runtime->GcUsedBytes() - gc_baseline_bytes;
+            if (delta > gc_peak_delta_bytes) gc_peak_delta_bytes = delta;
+        } catch (...) {}
+    }
+
+    void CheckGcWatermark() noexcept {
+        if (!runtime || !gc_suppressed) return;
+        try {
+            const auto delta = runtime->GcUsedBytes() - gc_baseline_bytes;
+            if (delta > gc_peak_delta_bytes) gc_peak_delta_bytes = delta;
+            if (delta > kFastGcWatermarkBytes) {
+                runtime->SetGcDisabled(false);
+                runtime->CollectGc(1);
+                runtime->SetGcDisabled(true);
+                gc_baseline_bytes = runtime->GcUsedBytes();
+                ++gc_watermark_collects;
+            }
+        } catch (const std::exception& exception) {
+            PlayerLog(log, std::string("fast_gc_watermark_error=") + exception.what());
+        }
+    }
+
+    void SetBattleGcSuppressed(bool suppress, bool collect_on_restore = false) noexcept {
+        if (!runtime) return;
+        if (suppress) {
+            if (!fast_gc_enabled || gc_suppressed) return;
+            try {
+                gc_baseline_bytes = runtime->GcUsedBytes();
+                runtime->SetGcDisabled(true);
+                gc_suppressed = true;
+            } catch (const std::exception& exception) {
+                PlayerLog(log, std::string("fast_gc_disable_error=") + exception.what());
+            }
+            return;
+        }
+        if (!gc_suppressed) return;
+        RecordGcUsage();
+        try {
+            runtime->SetGcDisabled(false);
+            gc_suppressed = false;
+            if (collect_on_restore) runtime->CollectGc(1);
+        } catch (const std::exception& exception) {
+            gc_suppressed = false;
+            PlayerLog(log, std::string("fast_gc_restore_error=") + exception.what());
+        }
+    }
+
+    void RestoreRendering() noexcept {
+        if (fast_presentation_skip_flag) *fast_presentation_skip_flag = false;
+        SetBattleGcSuppressed(false, true);
+        SetCapture(false);
+        bool enabled = true;
+        for (auto* camera : disabled_cameras) {
+            try {
+                if (IsAlive(camera)) Call(camera, "set_enabled", {&enabled});
+            } catch (const std::exception& exception) {
+                PlayerLog(log, exception.what());
+            }
+        }
+        disabled_cameras.clear();
+    }
+
     void ConfigurePlayback() {
+        ConfigureCapture();
         if (headless) {
             // The managed listener setters are stripped from the game assembly.
             std::bit_cast<void (*)(float)>(runtime->ResolveICall("UnityEngine.AudioListener::set_volume"))(0.0f);
@@ -1763,6 +1940,7 @@ end)
         if (speed_scale == 1) return;
         auto* time = Type("UnityEngine", "Time", "UnityEngine.CoreModule");
         float scale = playing && !ReadBox<bool>(*runtime, Call(controller, "get_isPaused")) ? speed_scale : 1.0f;
+        SetCapture(playing && scale > 1 && state == BattleStartupState::Running);
         if (ReadBox<float>(*runtime, Static(time, "get_timeScale")) != scale) {
             Static(time, "set_timeScale", {&scale});
         }
@@ -1779,6 +1957,11 @@ end)
     }
 
     void StartSession() {
+        perf = {};
+        perf.session_start = perf.Now();
+        gc_baseline_bytes = 0;
+        gc_peak_delta_bytes = 0;
+        gc_watermark_collects = 0;
         if (configuration.lua_script) {
             recorder.ResetForLua(configuration.lua_script->trace);
             lua_runtime.Start(*configuration.lua_script);
@@ -1818,7 +2001,7 @@ end)
         ExecuteLua("__ark_player_battle_lifecycle.session = " + std::to_string(session_number) +
                    "; __ark_player_battle_lifecycle.complete = -1; __ark_player_battle_lifecycle.seed = " +
                    std::to_string(SessionBattleSeed()));
-        state = BattleStartupState::PreparingInput;
+        SetState(BattleStartupState::PreparingInput);
         step = "prepare_new_battle_session";
     }
 
@@ -1973,13 +2156,15 @@ end)
                                state != BattleStartupState::Running)) {
             return false;
         }
+        RestoreRendering();
         SetPlaybackSpeed(false);
+        FinishPerf();
         ArchiveSession(state == BattleStartupState::Finished);
         restart_after_cleanup = restart;
         cleanup_requested_at = update_number;
         cleanup_started_ms = GetTickCount64();
         cleanup_step = 0;
-        state = BattleStartupState::Cleaning;
+        SetState(BattleStartupState::Cleaning);
         step = "battle_cleanup_requested";
         return true;
     }
@@ -2113,7 +2298,7 @@ end)
                 StartNextSession();
             } else {
                 SetIdleFrameRate(true);
-                state = BattleStartupState::EnvironmentReady;
+                SetState(BattleStartupState::EnvironmentReady);
                 step = "environment_ready_without_battle";
             }
             break;
@@ -2180,7 +2365,7 @@ end)
                 StartSession();
             } else {
                 SetIdleFrameRate(true);
-                state = BattleStartupState::EnvironmentReady;
+                SetState(BattleStartupState::EnvironmentReady);
                 step = "public_environment_ready";
             }
             break;
@@ -2201,7 +2386,7 @@ end)
         }
         if (current != controller) {
             controller = Keep(current);
-            state = BattleStartupState::CreatingBattle;
+            SetState(BattleStartupState::CreatingBattle);
             step = "original_battle_initializing";
         }
         const auto battle_state = runtime->GetField<std::int32_t>(controller, "m_state");
@@ -2222,26 +2407,28 @@ end)
                 Type("Torappu.Battle.UI", "UIController"), "s_instance") != nullptr) {
             ConfirmRandomTargets();
             ConfirmOpening();
+            SetBattleGcSuppressed(false, true);
             // 原版战斗开场演出的完成回调负责 StartGame，不在宿主中提前开战。
-            state = BattleStartupState::Ready;
+            SetState(BattleStartupState::Ready);
             step = "original_battle_ready";
         } else if (battle_state == 2) {  // 本版本 State.PLAYING。
             ConfirmRandomTargets();
             ConfirmOpening();
-            if (hide_camera && state != BattleStartupState::Running) {
-                auto* cameras = Static(Type("Torappu.Battle", "CameraController"), "get_instance");
-                auto* camera = cameras ? Call(cameras, "get_camera") : nullptr;
-                if (IsAlive(camera)) {
-                    bool enabled = false;
-                    Call(camera, "set_enabled", {&enabled});
-                }
+            if (state != BattleStartupState::Running) {
+                HideCameras();
+                SetBattleGcSuppressed(true);
+            } else {
+                CheckGcWatermark();
             }
-            state = BattleStartupState::Running;
+            if (!perf.running_start) perf.running_start = perf.Now();
+            SetState(BattleStartupState::Running);
             step = "original_battle_playing";
             SetPlaybackSpeed(true);
         } else if (battle_state == 3) {  // 本版本 State.FINISHED。
             SetPlaybackSpeed(false);
-            state = BattleStartupState::Finished;
+            SetBattleGcSuppressed(false, true);
+            FinishPerf();
+            SetState(BattleStartupState::Finished);
             step = presentation_complete ? "original_battle_presentation_complete"
                                          : "original_battle_finished_local";
             PollPresentationComplete();
@@ -2260,6 +2447,9 @@ BattleStartup::BattleStartup(void* log, const PlayerOptions& options) : impl_(st
     impl_->headless = options.headless;
     impl_->hide_camera = options.headless && !options.no_graphics;
     impl_->speed_scale = options.speed_scale;
+    impl_->fast_gc_enabled = options.headless && options.speed_scale > 1.0f && !FastGcDisabledByEnv();
+    impl_->fast_presentation_skip_flag = &fast_presentation_skip_active_;
+    impl_->fast_inspection_active_flag = &fast_inspection_active_;
 }
 
 // Shutdown 在 domain 关闭前配对释放根；析构不触碰可能已经关闭的 IL2CPP。
@@ -2293,10 +2483,10 @@ void BattleStartup::Begin(il2cpp::Runtime& runtime, std::string_view data_direct
             !impl_->prepared_resources.initial_snapshots.contains(impl_->configuration.snapshot_sha256))) {
             throw std::runtime_error("Initial snapshot does not match the prepared Player resource inventory");
         }
-        impl_->state = BattleStartupState::PreparingServices;
+        impl_->SetState(BattleStartupState::PreparingServices);
     } catch (const std::exception& exception) {
         impl_->error = exception.what();
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
     }
 }
 
@@ -2310,7 +2500,7 @@ bool BattleStartup::PopulateOpeningWind(il2cpp::Object* system) {
         return impl_->PopulateOpeningWind(system);
     } catch (const std::exception& exception) {
         impl_->error = "prepare_original_storm: " + std::string(exception.what());
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
         return false;
     }
 }
@@ -2352,11 +2542,12 @@ bool BattleStartup::ObserveAxisTick(Object* controller, bool before_tick) noexce
     } catch (const std::exception& exception) {
         impl_->InterruptAxis("native_axis_observation_error");
         impl_->error = exception.what();
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
         return false;
     } catch (...) {
         impl_->InterruptAxis("native_axis_observation_error");
-        impl_->state = BattleStartupState::Failed;
+        impl_->error = "Unknown native axis observation error";
+        impl_->SetState(BattleStartupState::Failed);
         return false;
     }
 }
@@ -2369,12 +2560,15 @@ void BattleStartup::RecordAxisSpawn(Object* controller, std::uint32_t card_uid, 
     } catch (const std::exception& exception) {
         impl_->InterruptAxis("axis_deployment_observation_failed");
         impl_->error = exception.what();
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
     } catch (...) {
         impl_->InterruptAxis("axis_deployment_observation_failed");
-        impl_->state = BattleStartupState::Failed;
+        impl_->error = "Unknown axis deployment observation error";
+        impl_->SetState(BattleStartupState::Failed);
     }
 }
+
+BattlePerfCounters& BattleStartup::Perf() noexcept { return impl_->perf; }
 
 BattleEventRecorder& BattleStartup::Recorder() noexcept { return impl_->recorder; }
 BattleLuaRuntime& BattleStartup::LuaRuntime() noexcept { return impl_->lua_runtime; }
@@ -2416,9 +2610,10 @@ void BattleStartup::Tick() {
             break;
         }
     } catch (const std::exception& exception) {
+        impl_->RestoreRendering();
         impl_->InterruptAxis("battle_initialization_or_runtime_error");
         impl_->error = exception.what();
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
     }
 }
 
@@ -2477,7 +2672,7 @@ bool BattleStartup::Start(const std::filesystem::path& prepared_battle) {
     } catch (const std::exception& exception) {
         impl_->InterruptAxis("session_start_failed");
         impl_->error = exception.what();
-        impl_->state = BattleStartupState::Failed;
+        impl_->SetState(BattleStartupState::Failed);
         return false;
     }
 }
@@ -2571,6 +2766,7 @@ void BattleStartup::Shutdown() {
     if (impl_->runtime == nullptr) {
         return;
     }
+    impl_->RestoreRendering();
     if (impl_->gather_running && impl_->gather_wrapped_routine != nullptr) {
         impl_->Token(impl_->global_initializer, native::MethodId::StopCoroutine, {impl_->gather_wrapped_routine});
         impl_->gather_running = false;
@@ -2603,7 +2799,11 @@ xlua.hotfix(CS.Torappu.Battle.UI.UIBattleFinishServiceState, 'OnEnter', nil)
     impl_->ReleaseRoots(impl_->session_roots);
     impl_->ReleaseRoots(impl_->cleanup_roots);
     impl_->ReleaseRoots(impl_->environment_roots);
+    fast_presentation_skip_active_ = false;
+    fast_inspection_active_ = false;
     impl_ = std::make_unique<Impl>();
+    impl_->fast_presentation_skip_flag = &fast_presentation_skip_active_;
+    impl_->fast_inspection_active_flag = &fast_inspection_active_;
 }
 
 BattleStartupState BattleStartup::State() const noexcept {

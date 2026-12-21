@@ -6,7 +6,10 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <stdexcept>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace ark::il2cpp {
@@ -88,7 +91,12 @@ constexpr std::uint32_t kVirtual = 0x40;
     X(ICall, resolve_icall, (const char*)) \
     X(std::uint32_t, gchandle_new, (Object*, bool)) \
     X(Object*, gchandle_get_target, (std::uint32_t)) \
-    X(void, gchandle_free, (std::uint32_t))
+    X(void, gchandle_free, (std::uint32_t)) \
+    X(void, gc_disable, ()) \
+    X(void, gc_enable, ()) \
+    X(void, gc_collect, (std::int32_t)) \
+    X(bool, gc_is_disabled, ()) \
+    X(std::int64_t, gc_get_used_size, ())
 
 template <typename Function>
 Function Export(HMODULE module, const char* name) {
@@ -199,6 +207,19 @@ bool IsExecutableImageAddress(HMODULE module, const void* address) {
 }
 
 struct Runtime::Api {
+    // 成员名由已加载的程序集持有。查询使用 string_view，类名别名单独复制。
+    using MemberKey = std::tuple<Class*, std::string_view, std::size_t, bool>;
+    struct Hash {
+        std::size_t operator()(const MemberKey& key) const {
+            const auto& [type, name, argument, flag] = key;
+            return std::hash<std::string_view>{}(name) ^ std::hash<Class*>{}(type) ^
+                (argument * 31 + flag);
+        }
+    };
+
+    std::map<std::tuple<std::string, std::string, std::string>, Class*, std::less<>> classes;
+    std::unordered_map<MemberKey, const Method*, Hash> methods;
+    std::unordered_map<MemberKey, Field*, Hash> fields;
     HMODULE module = nullptr;
 #define DECLARE_API(result, name, args) result (*name) args = nullptr;
     ARK_IL2CPP_API(DECLARE_API)
@@ -263,6 +284,8 @@ std::string Runtime::ClassName(Class* type) const {
 Class* Runtime::FindClass(std::string_view namesp, std::string_view type,
                           std::string_view image) const {
     auto& api = GetApi();
+    const auto key = std::make_tuple(namesp, type, image);
+    if (auto it = api.classes.find(key); it != api.classes.end()) return it->second;
     const auto space = Identifier(namesp);
     const auto requested = Identifier(type);
     const auto image_name = Identifier(image);
@@ -308,6 +331,7 @@ Class* Runtime::FindClass(std::string_view namesp, std::string_view type,
     if (result == nullptr) {
         throw std::runtime_error("IL2CPP class not found: " + space + "." + requested + " in " + image_name);
     }
+    if (api.classes.size() < 512) api.classes.emplace(key, result);
     return result;
 }
 
@@ -425,6 +449,8 @@ std::vector<std::byte> Runtime::ConstructNullableValue(Class* nullable_type, Obj
 const Method* Runtime::FindMethod(Class* type, std::string_view name, std::size_t argc,
                                   bool is_static) const {
     auto& api = GetApi();
+    const Api::MemberKey key{type, name, argc, is_static};
+    if (auto it = api.methods.find(key); it != api.methods.end()) return it->second;
     const auto method_name = Identifier(name);
     for (Class* current = type; current != nullptr; current = api.class_get_parent(current)) {
         const Method* found = nullptr;
@@ -441,6 +467,9 @@ const Method* Runtime::FindMethod(Class* type, std::string_view name, std::size_
             found = method;
         }
         if (found != nullptr) {
+            if (api.methods.size() < 2048) {
+                api.methods.emplace(Api::MemberKey{type, api.method_get_name(found), argc, is_static}, found);
+            }
             return found;
         }
         if (method_name == ".ctor" || method_name == ".cctor") {
@@ -607,21 +636,23 @@ Object* Runtime::Call(Object* object, const Method* method, std::span<void*> arg
     if (method == nullptr) {
         throw std::runtime_error("IL2CPP method is null");
     }
-    const std::string operation = ClassName(api.method_get_class(method)) + "." + api.method_get_name(method);
+    const auto operation = [&, method] {
+        return ClassName(api.method_get_class(method)) + "." + api.method_get_name(method);
+    };
     const auto flags = api.method_get_flags(method, nullptr);
     if (api.method_get_param_count(method) != args.size() ||
         ((flags & kStatic) != 0) != (object == nullptr) ||
         (api.method_is_generic(method) && !api.method_is_inflated(method))) {
-        throw std::runtime_error("IL2CPP invocation arguments or instance mismatch: " + operation);
+        throw std::runtime_error("IL2CPP invocation arguments or instance mismatch: " + operation());
     }
     if (object != nullptr) {
         if (!api.class_is_assignable_from(api.method_get_class(method), GetObjectClass(object))) {
-            throw std::runtime_error("IL2CPP receiver type mismatch: " + operation);
+            throw std::runtime_error("IL2CPP receiver type mismatch: " + operation());
         }
         if ((flags & kVirtual) != 0) {
             method = api.object_get_virtual_method(object, method);
             if (method == nullptr) {
-                throw std::runtime_error("IL2CPP virtual implementation unavailable: " + operation);
+                throw std::runtime_error("IL2CPP virtual implementation unavailable: " + operation());
             }
         }
     }
@@ -632,7 +663,7 @@ Object* Runtime::Call(Object* object, const Method* method, std::span<void*> arg
     Object* exception = nullptr;
     Object* result = api.runtime_invoke(method, instance, args.data(), &exception);
     if (exception != nullptr) {
-        ThrowManaged(operation, exception);
+        ThrowManaged(operation(), exception);
     }
     return result;
 }
@@ -644,6 +675,22 @@ Object* Runtime::CallStatic(Class* type, std::string_view method, std::span<void
 Object* Runtime::CallStatic(std::string_view namesp, std::string_view type, std::string_view method,
                             std::span<void*> args, std::string_view image) const {
     return CallStatic(FindClass(namesp, type, image), method, args);
+}
+
+Field* Runtime::ResolveField(Class* type, std::string_view name, bool is_static, std::size_t size) const {
+    auto& api = GetApi();
+    const Api::MemberKey key{type, name, size, is_static};
+    if (auto it = api.fields.find(key); it != api.fields.end()) return it->second;
+    auto* field = FindField(type, name);
+    CheckField(field, is_static, size);
+    if (api.fields.size() < 1024) {
+        api.fields.emplace(Api::MemberKey{type, api.field_get_name(field), size, is_static}, field);
+    }
+    return field;
+}
+
+void Runtime::ReadResolvedField(Object* object, Field* field, void* value) const {
+    GetApi().field_get_value(object, field, value);
 }
 
 void Runtime::CheckField(Field* field, bool is_static, std::size_t size) const {
@@ -665,8 +712,7 @@ void Runtime::CheckField(Field* field, bool is_static, std::size_t size) const {
 
 void Runtime::GetField(Object* object, std::string_view name, void* value, std::size_t size) const {
     auto& api = GetApi();
-    Field* field = FindField(GetObjectClass(object), name);
-    CheckField(field, false, size);
+    Field* field = ResolveField(GetObjectClass(object), name, false, size);
     if (value == nullptr) {
         throw std::runtime_error("IL2CPP GetField destination is null: " + Identifier(name));
     }
@@ -736,8 +782,7 @@ void* Runtime::FieldWriteArgument(Field* field, const void* buffer) const {
 
 void Runtime::SetField(Object* object, std::string_view name, const void* value, std::size_t size) const {
     auto& api = GetApi();
-    Field* field = FindField(GetObjectClass(object), name);
-    CheckField(field, false, size);
+    Field* field = ResolveField(GetObjectClass(object), name, false, size);
     if (value == nullptr) {
         throw std::runtime_error("IL2CPP SetField source is null: " + Identifier(name));
     }
@@ -755,8 +800,7 @@ void Runtime::Initialize(Class* type) const {
 
 void Runtime::GetStaticField(Class* type, std::string_view name, void* value, std::size_t size) const {
     auto& api = GetApi();
-    Field* field = FindField(type, name);
-    CheckField(field, true, size);
+    Field* field = ResolveField(type, name, true, size);
     if (value == nullptr) {
         throw std::runtime_error("IL2CPP GetStaticField destination is null: " + Identifier(name));
     }
@@ -766,8 +810,7 @@ void Runtime::GetStaticField(Class* type, std::string_view name, void* value, st
 
 void Runtime::SetStaticField(Class* type, std::string_view name, const void* value, std::size_t size) const {
     auto& api = GetApi();
-    Field* field = FindField(type, name);
-    CheckField(field, true, size);
+    Field* field = ResolveField(type, name, true, size);
     if ((static_cast<std::uint32_t>(api.field_get_flags(field)) & kLiteral) != 0 || value == nullptr) {
         throw std::runtime_error("IL2CPP cannot write a literal field or null source: " + Identifier(name));
     }
@@ -927,6 +970,23 @@ void* Runtime::ResolveICall(std::string_view name) const {
         throw std::runtime_error("IL2CPP internal call not found: " + call_name);
     }
     return std::bit_cast<void*>(result);
+}
+
+void Runtime::SetGcDisabled(bool disabled) const {
+    auto& api = GetApi();
+    if (disabled) {
+        if (!api.gc_is_disabled()) api.gc_disable();
+    } else if (api.gc_is_disabled()) {
+        api.gc_enable();
+    }
+}
+
+void Runtime::CollectGc(std::int32_t max_generations) const {
+    GetApi().gc_collect(max_generations);
+}
+
+std::int64_t Runtime::GcUsedBytes() const {
+    return GetApi().gc_get_used_size();
 }
 
 RootHandle Runtime::Root(Object* object) const {

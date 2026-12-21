@@ -38,14 +38,8 @@ T Value(Runtime& runtime, Object* value) {
     return *static_cast<const T*>(runtime.Unbox(value));
 }
 
-// Player 每进程只绑定一个 domain。缓存方法声明，避免每帧为每个单位遍历类的全部方法。
 Object* Get(Runtime& runtime, Object* object, std::string_view name) {
-    auto* type = runtime.GetObjectClass(object);
-    static thread_local std::map<il2cpp::Class*, std::map<std::string, const il2cpp::Method*, std::less<>>> methods;
-    auto& table = methods[type];
-    auto it = table.find(name);
-    if (it == table.end()) it = table.emplace(name, runtime.FindMethod(type, name, 0)).first;
-    return runtime.Call(object, it->second);
+    return runtime.Call(object, name);
 }
 
 template <typename T>
@@ -241,19 +235,10 @@ std::string RouteIndex(Runtime& runtime, Object* controller, Object* cursor,
 }
 }  // namespace
 
-BattleStateView::Unit BattleStateView::ReadUnit(Object* unit, bool character, bool friendly,
-                                                  FieldDiagnostics* diag, ReadMode mode) const {
-    auto& r = runtime_;
-    Unit result{};
-    const bool full = mode == ReadMode::Full;
-    result.uid = Read<unsigned>(r, unit, "get_instanceUid");
-    result.id = Text(r, Get(r, unit, "get_id"));
-    result.kind = character ? "operator" : "enemy";
-    TryOptional(diag, "ReadUnit", result.uid, result.id, "kind", [&] {
-        if (character) result.kind = Kind(r, Get(r, unit, "get_data"));
-    });
-    if (full) result.max_hp = Fixed(r, Get(r, unit, "get_maxHp"));
-    if (mode != ReadMode::Events) TryOptional(diag, "ReadUnit", result.uid, result.id, "position", [&] {
+namespace {
+void ReadPosition(Runtime& r, Object* unit, BattleStateView::Unit& result,
+                  BattleStateView::FieldDiagnostics* diag) {
+    TryOptional(diag, "ReadUnit", result.uid, result.id, "position", [&] {
         const auto world = Read<native::Vector3>(r, unit, "get_worldPosition");
         const auto grid = Read<native::GridPosition>(r, unit, "get_gridPosition");
         result.world_x = world.x;
@@ -261,42 +246,68 @@ BattleStateView::Unit BattleStateView::ReadUnit(Object* unit, bool character, bo
         result.row = grid.row;
         result.col = grid.col;
     });
-    if (full || !character) TryOptional(diag, "ReadUnit", result.uid, result.id, "finish_reason", [&] {
+}
+
+void ReadFlags(Runtime& r, Object* unit, BattleStateView::Unit& result,
+                  BattleStateView::FieldDiagnostics* diag, bool full) {
+    for (unsigned i = 0; i < std::size(BattleStateView::kAbnormalFlags); ++i) {
+        const auto& [key, getter] = BattleStateView::kAbnormalFlags[i];
+        TryOptional(diag, "ReadUnit", result.uid, result.id, key, [&] {
+            if (Read<bool>(r, unit, getter)) {
+                result.abnormal_mask |= static_cast<std::uint16_t>(1u << i);
+                if (full) result.abnormal_flags.emplace(key);
+            }
+        });
+    }
+}
+
+void ReadModeIndex(Runtime& r, Object* unit, BattleStateView::Unit& result,
+                  BattleStateView::FieldDiagnostics* diag) {
+    TryOptional(diag, "ReadUnit", result.uid, result.id, "mode_index", [&] {
+        result.mode_index = Read<int>(r, unit, "get_currentModeIndex");
+    });
+}
+
+}  // namespace
+
+BattleStateView::Unit BattleStateView::ReadUnit(Object* unit, bool character, bool friendly,
+                                                  FieldDiagnostics* diag, ReadMode mode, UnitMetaCache* cache) const {
+    auto& r = runtime_;
+    Unit result{};
+    result.uid = Read<unsigned>(r, unit, "get_instanceUid");
+    const auto meta_key = UnitKey(character, result.uid);
+    bool boss = false;
+    const auto cached = cache ? cache->find(meta_key) : UnitMetaCache::iterator{};
+    if (cache && cached != cache->end()) {
+        const auto& meta = cached->second;
+        result.id = meta.id;
+        result.kind = meta.kind;
+        boss = meta.boss;
+    } else {
+        result.id = Text(r, Get(r, unit, "get_id"));
+        result.kind = character ? "operator" : "enemy";
+        if (!character) boss = Read<bool>(r, unit, "get_isBoss");
+        TryOptional(diag, "ReadUnit", result.uid, result.id, "kind", [&] {
+            if (character) result.kind = Kind(r, Get(r, unit, "get_data"));
+            if (cache) cache->emplace(meta_key, UnitMeta{result.id, result.kind, boss});
+        });
+    }
+    if (mode != ReadMode::Events) ReadPosition(r, unit, result, diag);
+    if (!character) TryOptional(diag, "ReadUnit", result.uid, result.id, "finish_reason", [&] {
         result.finish_reason = Read<int>(r, unit, "get_finishReason");
     });
-    if (full || result.finish_reason == 1) result.hp = Fixed(r, Get(r, unit, "get_hp"));
+    if (result.finish_reason == 1) result.hp = Fixed(r, Get(r, unit, "get_hp"));
     result.friendly = friendly;
-    if (character && !full && result.kind != "operator") return result;
-    if (character && full) {
-        TryOptional(diag, "ReadUnit", result.uid, result.id, "skill_active", [&] {
-            bool active = Read<bool>(r, unit, "get_isInSkillState");
-            if (auto* skill = Get(r, unit, "get_skill")) {
-                active = active || Read<bool>(r, skill, "get_isAffecting");
-            }
-            result.skill_active = active;
-        });
-    } else if (!character) {
-        TryOptional(diag, "ReadUnit", result.uid, result.id, "mode_index", [&] {
-            result.mode_index = Read<int>(r, unit, "get_currentModeIndex");
-        });
+    if (character && result.kind != "operator") return result;
+    if (!character) {
+        ReadModeIndex(r, unit, result, diag);
+        if (!boss) return result;
     }
-    if (!full && !character && !Read<bool>(r, unit, "get_isBoss")) return result;
-    static constexpr std::pair<std::string_view, std::string_view> flags[] = {
-        {"stunned", "get_isStunned"}, {"frozen", "get_isFrozen"}, {"cold", "get_isCold"},
-        {"bound", "get_isGroundBound"}, {"sleeping", "get_isSleeping"}, {"silenced", "get_isSilenced"},
-        {"palsy", "get_isPalsy"}, {"feared", "get_isFeared"}, {"hidden", "get_isHidden"},
-        {"camouflage", "get_isCamouflage"}, {"invincible", "get_isInvincible"},
-        {"target_free", "get_isTargetFree"}, {"reborn", "get_isInRebornState"},
-    };
-    for (const auto& [key, getter] : flags) {
-        TryOptional(diag, "ReadUnit", result.uid, result.id, key, [&] {
-            if (Read<bool>(r, unit, getter)) result.abnormal_flags.emplace(key);
-        });
-    }
+    ReadFlags(r, unit, result, diag, false);
     return result;
 }
 
-std::vector<BattleStateView::Unit> BattleStateView::EventUnits(bool character, bool sample_position, FieldDiagnostics* diag) const {
+std::vector<BattleStateView::Unit> BattleStateView::EventUnits(bool character, bool sample_position, FieldDiagnostics* diag, UnitMetaCache* cache) const {
     const auto mode = sample_position ? ReadMode::EventsWithPosition : ReadMode::Events;
     std::vector<Unit> result;
     auto* type = runtime_.FindClass("Torappu.Battle", character ? "Character" : "Enemy");
@@ -304,7 +315,7 @@ std::vector<BattleStateView::Unit> BattleStateView::EventUnits(bool character, b
         TryOptional(diag, "Units", std::nullopt, "", character ? "characters" : "enemies", [&] {
             Each(runtime_, Collection(runtime_, controller_, friendly), [&](Object* unit) {
                 try {
-                    if (runtime_.IsInstance(unit, type)) result.push_back(ReadUnit(unit, character, friendly, diag, mode));
+                    if (runtime_.IsInstance(unit, type)) result.push_back(ReadUnit(unit, character, friendly, diag, mode, cache));
                 } catch (const std::exception& error) {
                     std::optional<std::uint32_t> uid;
                     std::string id;
@@ -316,6 +327,27 @@ std::vector<BattleStateView::Unit> BattleStateView::EventUnits(bool character, b
         });
     }
     return result;
+}
+
+namespace {
+int ReadCounter(Runtime& runtime, Object* controller, MethodId method) {
+    int side = Side(runtime);
+    std::array<void*, 1> args{&side};
+    return Value<int>(runtime, runtime.Call(controller, runtime.FindBoundMethod(method), args));
+}
+}  // namespace
+
+int BattleStateView::ReadCost() const { return ReadCounter(runtime_, controller_, MethodId::GetCost); }
+int BattleStateView::ReadMaxCost() const { return ReadCounter(runtime_, controller_, MethodId::GetMaxCost); }
+int BattleStateView::ReadLifePoint() const { return ReadCounter(runtime_, controller_, MethodId::GetLifePoint); }
+int BattleStateView::ReadRemainingDeployLimit() const { return ReadCounter(runtime_, controller_, MethodId::GetRemainingCharacterCnt); }
+int BattleStateView::ReadMaxLifePoint() const { return Read<int>(runtime_, controller_, "get_maxLifePoint"); }
+int BattleStateView::ReadRemainingEnemies() const { return Read<int>(runtime_, controller_, "get_remainingEnemiesCnt"); }
+std::optional<float> BattleStateView::ReadCostRate() const {
+    if (Read<bool>(runtime_, controller_, "get_isCostLocked")) return 0.0f;
+    const float period = Read<float>(runtime_, controller_, "get_costTimerPeriodTime");
+    if (period > 0) return 1.0f / period;
+    return std::nullopt;
 }
 
 BattleStateView::GlobalState BattleStateView::ReadGlobal() const {
@@ -347,180 +379,245 @@ BattleStateView::GlobalState BattleStateView::ReadGlobal() const {
     return state;
 }
 
-BattleStateView::UnitDetail BattleStateView::ReadUnitDetail(Object* unit, bool character, bool friendly,
-                                                              FieldDiagnostics* diag) const {
+void BattleStateView::PrepareEnemyRange(UnitEntry& entry) const {
+    if (entry.range_requested) return;
+    // 首次调用会影响原版后续返回的范围。与枚举敌人的时机对齐，坐标仍按需展开。
+    TryOptional(nullptr, "ReadUnitDetail", entry.value.base.uid, entry.value.base.id, "attack_range_tiles", [&] {
+        entry.range = Get(runtime_, entry.object, "get_attackRangeTiles");
+        entry.range_requested = true;
+    });
+}
+
+void BattleStateView::LoadGroup(UnitEntry& entry, bool character, Group group, FieldDiagnostics* diag) const {
+    const auto bit = 1u << static_cast<unsigned>(group);
+    if (entry.loaded & bit) return;
     auto& r = runtime_;
-    UnitDetail detail{};
-    detail.base = ReadUnit(unit, character, friendly, diag);
-    const auto uid = detail.base.uid;
-    const auto& unit_id = detail.base.id;
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "direction", [&] {
-        const int dir = Read<int>(r, unit, "get_direction");
-        static constexpr std::string_view directions[]{"up", "right", "down", "left"};
-        if (dir >= 0 && dir < 4) detail.direction = std::string(directions[dir]);
-    });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "shield", [&] { detail.shield = Fixed(r, Get(r, unit, "get_shieldToShow")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "barrier", [&] { detail.barrier = Fixed(r, Get(r, unit, "get_es")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "atk", [&] { detail.atk = Fixed(r, Get(r, unit, "get_atk")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "def", [&] { detail.def = Fixed(r, Get(r, unit, "get_def")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "magic_res", [&] { detail.magic_res = Fixed(r, Get(r, unit, "get_magicResistance")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "attack_speed", [&] { detail.attack_speed = Fixed(r, Get(r, unit, "get_attackSpeed")); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "move_speed", [&] { detail.move_speed = Read<float>(r, unit, "get_moveSpeed"); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "block_cnt", [&] { detail.block_cnt = Read<int>(r, unit, "get_blockCnt"); });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "taunt_level", [&] { detail.taunt_level = Read<int>(r, unit, "get_tauntLevel"); });
-    detail.is_invincible = detail.base.abnormal_flags.contains("invincible");
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "attack_range_tiles", [&] {
-        if (auto* range = Get(r, unit, "get_attackRangeTiles")) {
-            detail.has_attack_range = true;
-            Each(r, range, [&](Object* tile) {
-                const auto pos = Read<native::GridPosition>(r, tile, "get_gridPosition");
-                detail.attack_range_tiles.emplace_back(pos.row, pos.col);
-            });
-        }
-    });
-    if (!character) {
+    auto* unit = entry.object;
+    auto& detail = entry.value;
+    auto& result = detail.base;
+    const auto uid = result.uid;
+    const auto& unit_id = result.id;
+    switch (group) {
+    case Group::Core:
+        result.kind = character ? "operator" : "enemy";
+        if (character) TryOptional(diag, "ReadUnit", uid, unit_id, "kind", [&] {
+            result.kind = Kind(r, Get(r, unit, "get_data"));
+        });
+        TryOptional(diag, "ReadUnit", uid, unit_id, "finish_reason", [&] {
+            result.finish_reason = Read<int>(r, unit, "get_finishReason");
+        });
+        break;
+    case Group::Position:
+        ReadPosition(r, unit, result, diag);
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "direction", [&] {
+            const int dir = Read<int>(r, unit, "get_direction");
+            static constexpr std::string_view directions[]{"up", "right", "down", "left"};
+            if (dir >= 0 && dir < 4) detail.direction = std::string(directions[dir]);
+        });
+        break;
+    case Group::Vitals:
+        result.hp = Fixed(r, Get(r, unit, "get_hp"));
+        result.max_hp = Fixed(r, Get(r, unit, "get_maxHp"));
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "shield", [&] { detail.shield = Fixed(r, Get(r, unit, "get_shieldToShow")); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "barrier", [&] { detail.barrier = Fixed(r, Get(r, unit, "get_es")); });
+        break;
+    case Group::Combat:
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "atk", [&] { detail.atk = Fixed(r, Get(r, unit, "get_atk")); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "def", [&] { detail.def = Fixed(r, Get(r, unit, "get_def")); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "magic_res", [&] { detail.magic_res = Fixed(r, Get(r, unit, "get_magicResistance")); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "attack_speed", [&] { detail.attack_speed = Fixed(r, Get(r, unit, "get_attackSpeed")); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "move_speed", [&] { detail.move_speed = Read<float>(r, unit, "get_moveSpeed"); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "block_cnt", [&] { detail.block_cnt = Read<int>(r, unit, "get_blockCnt"); });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "taunt_level", [&] { detail.taunt_level = Read<int>(r, unit, "get_tauntLevel"); });
+        break;
+    case Group::Abnormal:
+        ReadFlags(r, unit, result, diag, true);
+        detail.is_invincible = result.abnormal_flags.contains("invincible");
+        detail.is_transitioning = !character && result.abnormal_flags.contains("reborn");
+        break;
+    case Group::Range:
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "attack_range_tiles", [&] {
+            if (auto* range = entry.range_requested ? entry.range : Get(r, unit, "get_attackRangeTiles")) {
+                detail.has_attack_range = true;
+                Each(r, range, [&](Object* tile) {
+                    const auto pos = Read<native::GridPosition>(r, tile, "get_gridPosition");
+                    detail.attack_range_tiles.emplace_back(pos.row, pos.col);
+                });
+            }
+        });
+        break;
+    case Group::Enemy:
+        if (character) break;
+        ReadModeIndex(r, unit, result, diag);
         TryOptional(diag, "ReadUnitDetail", uid, unit_id, "enemy_fields", [&] {
             auto* cursor = Get(r, unit, "get_moveCursor");
             auto* blocker = Get(r, unit, "get_blocker");
             detail.is_boss = Read<bool>(r, unit, "get_isBoss");
             detail.weight = Read<int>(r, unit, "get_massLevel");
-            detail.is_transitioning = detail.base.abnormal_flags.contains("reborn");
             detail.is_blocking = blocker != nullptr;
             if (blocker) detail.blocked_by_uid = Read<unsigned>(r, blocker, "get_instanceUid");
             if (cursor) detail.distance_to_exit = Read<float>(r, cursor, "get_distToExit");
         });
-        return detail;
+        break;
+    case Group::Relations:
+        if (!character) break;
+        LoadGroup(entry, character, Group::Core, diag);
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "blocked_enemy_uids", [&] {
+            Each(r, Get(r, unit, "get_blockedEnemies"), [&](Object* enemy) {
+                detail.blocked_enemy_uids.push_back(Read<unsigned>(r, enemy, "get_instanceUid"));
+            });
+        });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "card_uid", [&] {
+            detail.card_uid = Read<unsigned>(r, unit, "get_cardUid");
+            detail.predefined = Read<bool>(r, unit, "get_isBuiltPredefined");
+        });
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "owner_uid", [&] {
+            const auto host = Read<unsigned>(r, unit, "get_tokenOrHostUid");
+            if ((detail.base.kind == "token" || detail.base.kind == "trap") && host != 0 && host != detail.card_uid) {
+                detail.owner_card_uid = host;
+                auto* char_type = r.FindClass("Torappu.Battle", "Character");
+                for (bool f : {true, false}) {
+                    Each(r, Collection(r, controller_, f), [&](Object* candidate) {
+                        if (detail.owner_uid || !r.IsInstance(candidate, char_type)) return;
+                        const auto cand_uid = Read<unsigned>(r, candidate, "get_instanceUid");
+                        if (cand_uid != detail.base.uid && Read<unsigned>(r, candidate, "get_cardUid") == host) {
+                            detail.owner_uid = cand_uid;
+                        }
+                    }, "get_count");
+                    if (detail.owner_uid) break;
+                }
+            }
+        });
+        break;
+    case Group::Active:
+        if (!character) break;
+        TryOptional(diag, "ReadUnit", result.uid, result.id, "skill_active", [&] {
+            bool active = Read<bool>(r, unit, "get_isInSkillState");
+            if (auto* skill = Get(r, unit, "get_skill")) {
+                active = active || Read<bool>(r, skill, "get_isAffecting");
+            }
+            result.skill_active = active;
+        });
+        break;
+    case Group::Summary:
+        if (!character) break;
+        LoadGroup(entry, character, Group::Core, diag);
+        LoadGroup(entry, character, Group::Active, diag);
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill", [&] {
+            auto* skill = Get(r, unit, "get_skill");
+            if (!skill) return;
+            detail.has_skill = true;
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_id", [&] {
+                auto* data = Get(r, skill, "get_data");
+                auto* id = data ? r.GetField<Object*>(data, "skillId") : nullptr;
+                if (id) detail.skill_id = Text(r, id);
+            });
+            bool unit_alive = (detail.base.finish_reason == 0);
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "alive", [&] {
+                unit_alive = unit_alive && Read<bool>(r, unit, "get_alive");
+            });
+            detail.sp = Fixed(r, Get(r, unit, "get_sp"));
+            detail.max_sp = Read<int>(r, unit, "get_maxSp");
+            if (!unit_alive) {
+                detail.skill_state = "ended";
+                detail.can_trigger_skill = false;
+                detail.can_retrigger_skill = false;
+                detail.can_manual_stop = false;
+                return;
+            }
+            int side = Side(r);
+            std::array<void*, 1> args{&side};
+            const bool trigger = Value<bool>(
+                r, r.Call(skill, r.FindBoundMethod(MethodId::SkillIsOpTriggerable), args));
+            const bool active = detail.base.skill_active.value_or(false);
+            const bool retrigger = active && Value<bool>(r, r.Call(skill, "IsOpRetriggerable", args));
+            const bool ready = Fixed(r, Get(r, skill, "get_progressToReady")) >= 1.0f;
+            const bool locked = !Read<bool>(r, skill, "get_ownerSkillActivatable");
+            detail.skill_state = active ? "active" : trigger ? "ready" : locked ? "lock" : ready ? "ready" : "charging";
+            detail.skill_remaining_seconds = Fixed(r, Get(r, skill, "get_remainingTime"));
+            detail.skill_remaining_progress = Fixed(r, Get(r, skill, "get_remainingProgress"));
+            detail.skill_charges = Read<int>(r, skill, "get_availableCnt");
+            detail.skill_trigger_count = Read<int>(r, skill, "get_triggerCnt");
+            detail.skill_is_used_up = Read<bool>(r, skill, "get_isUsedUp");
+            detail.can_trigger_skill = trigger;
+            detail.can_retrigger_skill = retrigger;
+            detail.can_manual_stop = Read<bool>(r, skill, "IsSuspendable");
+        });
+        break;
+    case Group::Advanced:
+        if (!character) break;
+        LoadGroup(entry, character, Group::Summary, diag);
+        if (!detail.has_skill || detail.skill_state == "ended") break;
+        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill", [&] {
+            auto* skill = Get(r, unit, "get_skill");
+            if (!skill) return;
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_ammo", [&] {
+                auto* ammo_type = r.FindClass("Torappu.Battle", "CastSkillWithLimitTimes");
+                if (ammo_type && r.IsInstance(skill, ammo_type)) {
+                    detail.skill_is_ammo = true;
+                    detail.skill_ammo = Read<int>(r, skill, "get_remainingCount");
+                    detail.skill_max_ammo = Read<int>(r, skill, "get_maxCount");
+                }
+            });
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_overload", [&] {
+                detail.skill_is_overload = Read<bool>(r, skill, "get_isOverloadSkill");
+                detail.skill_is_overloaded = Read<bool>(r, skill, "get_isOverloaded");
+                if (detail.skill_is_overload) {
+                    detail.skill_overload_ratio = Fixed(r, Get(r, skill, "get_overloadRatio"));
+                    detail.skill_overload_remaining_progress = Fixed(r, Get(r, skill, "get_remainingOverloadProgress"));
+                }
+            });
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_chant", [&] {
+                detail.skill_has_chant = Read<bool>(r, skill, "get_hasChant");
+                detail.skill_in_chant = Read<bool>(r, skill, "get_isInChant");
+                if (detail.skill_has_chant) {
+                    detail.skill_chant_progress = Read<float>(r, skill, "get_chantProgress");
+                }
+            });
+            TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_toggled", [&] {
+                auto* toggle_type = r.FindClass("Torappu.Battle", "ToggleSkill");
+                if (toggle_type && r.IsInstance(skill, toggle_type)) {
+                    detail.skill_toggled = Read<bool>(r, skill, "get_toggled");
+                }
+            });
+        });
+        break;
+    case Group::Count: return;
     }
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "blocked_enemy_uids", [&] {
-        Each(r, Get(r, unit, "get_blockedEnemies"), [&](Object* enemy) {
-            detail.blocked_enemy_uids.push_back(Read<unsigned>(r, enemy, "get_instanceUid"));
-        });
-    });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "card_uid", [&] {
-        detail.card_uid = Read<unsigned>(r, unit, "get_cardUid");
-        detail.predefined = Read<bool>(r, unit, "get_isBuiltPredefined");
-    });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "owner_uid", [&] {
-        const auto host = Read<unsigned>(r, unit, "get_tokenOrHostUid");
-        if ((detail.base.kind == "token" || detail.base.kind == "trap") && host != 0 && host != detail.card_uid) {
-            detail.owner_card_uid = host;
-            auto* char_type = r.FindClass("Torappu.Battle", "Character");
-            for (bool f : {true, false}) {
-                Each(r, Collection(r, controller_, f), [&](Object* candidate) {
-                    if (detail.owner_uid || !r.IsInstance(candidate, char_type)) return;
-                    const auto cand_uid = Read<unsigned>(r, candidate, "get_instanceUid");
-                    if (cand_uid != detail.base.uid && Read<unsigned>(r, candidate, "get_cardUid") == host) {
-                        detail.owner_uid = cand_uid;
-                    }
-                }, "get_count");
-                if (detail.owner_uid) break;
-            }
-        }
-    });
-    TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill", [&] {
-        auto* skill = Get(r, unit, "get_skill");
-        if (!skill) return;
-        detail.has_skill = true;
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_id", [&] {
-            auto* data = Get(r, skill, "get_data");
-            auto* id = data ? r.GetField<Object*>(data, "skillId") : nullptr;
-            if (id) detail.skill_id = Text(r, id);
-        });
-        bool unit_alive = (detail.base.finish_reason == 0);
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "alive", [&] {
-            unit_alive = unit_alive && Read<bool>(r, unit, "get_alive");
-        });
-        detail.sp = Fixed(r, Get(r, unit, "get_sp"));
-        detail.max_sp = Read<int>(r, unit, "get_maxSp");
-        if (!unit_alive) {
-            detail.skill_state = "ended";
-            detail.can_trigger_skill = false;
-            detail.can_retrigger_skill = false;
-            detail.can_manual_stop = false;
-            return;
-        }
-        int side = Side(r);
-        std::array<void*, 1> args{&side};
-        const bool trigger = Value<bool>(
-            r, r.Call(skill, r.FindBoundMethod(MethodId::SkillIsOpTriggerable), args));
-        const bool active = detail.base.skill_active.value_or(false);
-        const bool retrigger = active && Value<bool>(r, r.Call(skill, "IsOpRetriggerable", args));
-        const bool ready = Fixed(r, Get(r, skill, "get_progressToReady")) >= 1.0f;
-        const bool locked = !Read<bool>(r, skill, "get_ownerSkillActivatable");
-        detail.skill_state = active ? "active" : trigger ? "ready" : locked ? "lock" : ready ? "ready" : "charging";
-        detail.skill_remaining_seconds = Fixed(r, Get(r, skill, "get_remainingTime"));
-        detail.skill_remaining_progress = Fixed(r, Get(r, skill, "get_remainingProgress"));
-        detail.skill_charges = Read<int>(r, skill, "get_availableCnt");
-        detail.skill_trigger_count = Read<int>(r, skill, "get_triggerCnt");
-        detail.skill_is_used_up = Read<bool>(r, skill, "get_isUsedUp");
-        detail.can_trigger_skill = trigger;
-        detail.can_retrigger_skill = retrigger;
-        detail.can_manual_stop = Read<bool>(r, skill, "IsSuspendable");
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_ammo", [&] {
-            auto* ammo_type = r.FindClass("Torappu.Battle", "CastSkillWithLimitTimes");
-            if (ammo_type && r.IsInstance(skill, ammo_type)) {
-                detail.skill_is_ammo = true;
-                detail.skill_ammo = Read<int>(r, skill, "get_remainingCount");
-                detail.skill_max_ammo = Read<int>(r, skill, "get_maxCount");
-            }
-        });
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_overload", [&] {
-            detail.skill_is_overload = Read<bool>(r, skill, "get_isOverloadSkill");
-            detail.skill_is_overloaded = Read<bool>(r, skill, "get_isOverloaded");
-            if (detail.skill_is_overload) {
-                detail.skill_overload_ratio = Fixed(r, Get(r, skill, "get_overloadRatio"));
-                detail.skill_overload_remaining_progress = Fixed(r, Get(r, skill, "get_remainingOverloadProgress"));
-            }
-        });
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_chant", [&] {
-            detail.skill_has_chant = Read<bool>(r, skill, "get_hasChant");
-            detail.skill_in_chant = Read<bool>(r, skill, "get_isInChant");
-            if (detail.skill_has_chant) {
-                detail.skill_chant_progress = Read<float>(r, skill, "get_chantProgress");
-            }
-        });
-        TryOptional(diag, "ReadUnitDetail", uid, unit_id, "skill_toggled", [&] {
-            auto* toggle_type = r.FindClass("Torappu.Battle", "ToggleSkill");
-            if (toggle_type && r.IsInstance(skill, toggle_type)) {
-                detail.skill_toggled = Read<bool>(r, skill, "get_toggled");
-            }
-        });
-    });
-    return detail;
+    entry.loaded |= bit;
 }
 
-std::vector<BattleStateView::UnitDetail> BattleStateView::UnitDetails(bool character) const {
-    std::vector<UnitDetail> result;
+BattleStateView::UnitDetail BattleStateView::ReadUnitDetail(Object* unit, bool character, bool friendly,
+                                                           FieldDiagnostics* diag) const {
+    UnitEntry entry{unit, {}};
+    entry.value.base.uid = Read<unsigned>(runtime_, unit, "get_instanceUid");
+    entry.value.base.id = Text(runtime_, Get(runtime_, unit, "get_id"));
+    entry.value.base.friendly = friendly;
+    for (unsigned i = 0; i < static_cast<unsigned>(Group::Count); ++i) {
+        LoadGroup(entry, character, static_cast<Group>(i), diag);
+    }
+    return std::move(entry.value);
+}
+
+std::vector<BattleStateView::UnitEntry> BattleStateView::IndexUnits(bool character) const {
+    std::vector<UnitEntry> result;
     auto* type = runtime_.FindClass("Torappu.Battle", character ? "Character" : "Enemy");
     const std::string_view alive_getter = character ? "get_alive" : "get_isAlive";
     for (bool friendly : {true, false}) {
         Each(runtime_, Collection(runtime_, controller_, friendly), [&](Object* unit) {
             if (runtime_.IsInstance(unit, type) && Read<bool>(runtime_, unit, alive_getter)) {
-                result.push_back(ReadUnitDetail(unit, character, friendly));
+                UnitEntry entry{unit, {}};
+                entry.value.base.uid = Read<unsigned>(runtime_, unit, "get_instanceUid");
+                entry.value.base.id = Text(runtime_, Get(runtime_, unit, "get_id"));
+                entry.value.base.friendly = friendly;
+                result.push_back(std::move(entry));
             }
         }, "get_count");
     }
     return result;
 }
 
-std::optional<BattleStateView::UnitDetail> BattleStateView::FindUnit(
-        bool character, std::optional<std::uint32_t> uid, std::string_view id) const {
-    auto* type = runtime_.FindClass("Torappu.Battle", character ? "Character" : "Enemy");
-    const std::string_view alive_getter = character ? "get_alive" : "get_isAlive";
-    std::optional<UnitDetail> found;
-    for (bool friendly : {true, false}) {
-        Each(runtime_, Collection(runtime_, controller_, friendly), [&](Object* unit) {
-            if (found || !runtime_.IsInstance(unit, type) || !Read<bool>(runtime_, unit, alive_getter)) return;
-            if (uid && Read<unsigned>(runtime_, unit, "get_instanceUid") != *uid) return;
-            if (!uid && Text(runtime_, Get(runtime_, unit, "get_id")) != id) return;
-            found = ReadUnitDetail(unit, character, friendly);
-        }, "get_count");
-        if (found) break;
-    }
-    return found;
-}
-
-std::vector<BattleStateView::CardState> BattleStateView::CardStates() const {
+std::vector<BattleStateView::CardState> BattleStateView::CardStates(std::vector<Object*>* objects) const {
     auto& r = runtime_;
     int side = Side(r);
     std::array<void*, 1> args{&side};
@@ -541,6 +638,7 @@ std::vector<BattleStateView::CardState> BattleStateView::CardStates() const {
         item.respawn_remaining_seconds = Fixed(r, Get(r, card, "get_respawnRemainingTime"));
         item.remaining_count = Read<std::int32_t>(r, card, "get_remainingCnt");
         item.occupies_deploy_limit = !Read<bool>(r, card, "get_dontOccupyDeployCnt");
+        if (objects) objects->push_back(card);
         result.push_back(std::move(item));
     }
     return result;

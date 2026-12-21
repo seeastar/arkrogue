@@ -13,6 +13,13 @@ struct Method;
 }
 
 namespace ark {
+struct BattlePerfCounters {
+    std::int64_t session_start = 0, running_start = 0, finished = 0;
+    std::int64_t lua = 0, fixed = 0, modifier = 0, recorder = 0;
+    unsigned fixed_ticks = 0, render_frames = 0;
+    static std::int64_t Now() noexcept;
+};
+
 class BattleEventRecorder;
 class BattleInspection;
 class BattleLuaRuntime;
@@ -59,10 +66,13 @@ public:
     bool ObserveAxisTick(il2cpp::Object* controller, bool before_tick) noexcept;
     void RecordAxisSpawn(il2cpp::Object* controller, std::uint32_t card_uid, std::int32_t direction,
                          bool spawned, std::uint32_t consumed_frame) noexcept;
+    BattlePerfCounters& Perf() noexcept;
     BattleEventRecorder& Recorder() noexcept;
     BattleLuaRuntime& LuaRuntime() noexcept;
     void SetInspection(const BattleInspection* inspection) noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
+    bool FastPresentationSkipActive() const noexcept { return fast_presentation_skip_active_; }
+    bool FastInspectionActive() const noexcept { return fast_inspection_active_; }
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;
     bool FailureConfirmationReady() const noexcept;
@@ -85,6 +95,8 @@ public:
 
 private:
     struct Impl;
+    bool fast_presentation_skip_active_ = false;
+    bool fast_inspection_active_ = false;
     std::unique_ptr<Impl> impl_;
 };
 

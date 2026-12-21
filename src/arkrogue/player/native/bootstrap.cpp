@@ -126,6 +126,22 @@ struct PlayerSession::Impl {
     using ApplyModifier = bool (*)(Object*, void*, bool, const Method*);
     using EnemyDisappear = void (*)(Object*, bool, const Method*);
     using EnemyExit = void (*)(Object*, const Method*);
+    using SpineTimelineApply = void (*)(Object*, Object*, float, float, Object*, float, std::int32_t, std::int32_t, const Method*);
+    using SpineApplyRotate = void (*)(Object*, Object*, float, float, std::int32_t, Object*, std::int32_t, bool, const Method*);
+    using SpineApplyAttachment = void (*)(Object*, Object*, Object*, float, std::int32_t, bool, const Method*);
+    using SpineMeshUpdate = void (*)(Object*, bool, const Method*);
+    using AudioUpdate = void (*)(Object*, float, const Method*);
+    static constexpr std::array<std::pair<native::HookId, const char*>, 9> kVisualTimelineHooks{{
+        {native::HookId::SpineRotateTimelineApply, "Spine.RotateTimeline.Apply"},
+        {native::HookId::SpineColorTimelineApply, "Spine.ColorTimeline.Apply"},
+        {native::HookId::SpineDeformTimelineApply, "Spine.DeformTimeline.Apply"},
+        {native::HookId::SpineTwoColorTimelineApply, "Spine.TwoColorTimeline.Apply"},
+        {native::HookId::SpineScaleTimelineApply, "Spine.ScaleTimeline.Apply"},
+        {native::HookId::SpineTranslateTimelineApply, "Spine.TranslateTimeline.Apply"},
+        {native::HookId::SpineShearTimelineApply, "Spine.ShearTimeline.Apply"},
+        {native::HookId::SpineAttachmentTimelineApply, "Spine.AttachmentTimeline.Apply"},
+        {native::HookId::SpineDrawOrderTimelineApply, "Spine.DrawOrderTimeline.Apply"},
+    }};
     static inline Impl* active = nullptr;
 
     HMODULE game;
@@ -167,6 +183,12 @@ struct PlayerSession::Impl {
     bool (*original_tile_trigger)(Object*, const Method*) = nullptr;
     EnemyExit original_enemy_exit = nullptr;
     EnemyExit original_enemy_born = nullptr;
+    UpdateCallback original_skeleton_renderer_late_update = nullptr;
+    SpineMeshUpdate original_skeleton_graphic_update_mesh = nullptr;
+    SpineApplyRotate original_spine_apply_rotate = nullptr;
+    SpineApplyAttachment original_spine_apply_attachment = nullptr;
+    std::array<SpineTimelineApply, kVisualTimelineHooks.size()> original_visual_timelines{};
+    AudioUpdate original_audio_middleware_update = nullptr;
     ULONGLONG last_inspection = 0;
     std::string inspection_error;
     std::string unit_inspection_error;
@@ -525,13 +547,13 @@ struct PlayerSession::Impl {
     static void OnGlobalUpdate(Object* object, const Method* method) {
         auto* self = active;
         if (self == nullptr || self->failed || self->quitting) return;
+        if (self->battle.State() == BattleStartupState::Running) ++self->battle.Perf().render_frames;
         // 清理与空闲期间仍由原版推进 Lua、时间和协程。
         if (self->battle.EnvironmentReady()) self->original_global_update(object, method);
     }
 
-    bool InspectionActive() const {
-        return battle.State() == BattleStartupState::Ready ||
-               battle.State() == BattleStartupState::Running;
+    bool InspectionActive() const noexcept {
+        return battle.FastInspectionActive();
     }
 
     bool InspectionRetained() const {
@@ -783,13 +805,21 @@ struct PlayerSession::Impl {
 
     static void OnAttackStart(Object* unit, const Method* method) {
         auto* self = active;
-        if (self->InspectionActive()) self->battle.Recorder().Attack(self->runtime, unit, false, nullptr);
+        if (!self->battle.Recorder().FastAttackTraceActive() || !self->battle.FastInspectionActive()) {
+            self->original_attack_start(unit, method);
+            return;
+        }
+        self->battle.Recorder().Attack(self->runtime, unit, false, nullptr);
         self->original_attack_start(unit, method);
     }
 
     static void OnCastTarget(Object* unit, Object* ability, Object* target, const Method* method) {
         auto* self = active;
-        if (self->InspectionActive()) self->battle.Recorder().Attack(self->runtime, unit, true, target);
+        if (!self->battle.Recorder().FastAttackTraceActive() || !self->battle.FastInspectionActive()) {
+            self->original_cast_target(unit, ability, target, method);
+            return;
+        }
+        self->battle.Recorder().Attack(self->runtime, unit, true, target);
         self->original_cast_target(unit, ability, target, method);
     }
 
@@ -828,11 +858,20 @@ struct PlayerSession::Impl {
 
     static bool OnApplyModifier(Object* target, void* modifier, bool force, const Method* method) {
         auto* self = active;
-        if (!self->InspectionActive()) return self->original_apply_modifier(target, modifier, force, method);
+        if (!self->battle.Recorder().FastModifierActive() || !self->battle.FastInspectionActive()) {
+            return self->original_apply_modifier(target, modifier, force, method);
+        }
         auto& recorder = self->battle.Recorder();
+        auto& perf = self->battle.Perf();
+        auto start = perf.Now();
         const auto before = recorder.BeforeModifier(self->runtime, target, modifier);
+        perf.modifier += perf.Now() - start;
         const bool applied = self->original_apply_modifier(target, modifier, force, method);
-        if (applied && before) recorder.AfterModifier(self->runtime, target, *before);
+        if (applied && before) {
+            start = perf.Now();
+            recorder.AfterModifier(self->runtime, target, *before);
+            perf.modifier += perf.Now() - start;
+        }
         return applied;
     }
 
@@ -1224,10 +1263,14 @@ struct PlayerSession::Impl {
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
         if (self->PausedDragActive()) return;
         if (!self->battle.ObserveAxisTick(controller, true)) return;
+        auto& perf = self->battle.Perf();
+        const bool running = self->battle.State() == BattleStartupState::Running;
         if (self->InspectionActive() && controller == self->battle.ObservedController() &&
                 self->battle.LuaRuntime().Active()) {
+            const auto start = perf.Now();
             self->battle.LuaRuntime().BeforeTick(
                 self->runtime, controller, self->inspection, self->battle.Recorder());
+            if (running) perf.lua += perf.Now() - start;
             if (self->battle.LuaRuntime().Aborted()) {
                 PlayerLog(self->log, "elapsed_ms=" + std::to_string(GetTickCount64() - startup_clock_ms) + " lua_aborted");
                 self->battle.End();
@@ -1244,12 +1287,21 @@ struct PlayerSession::Impl {
 #if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
         const auto before = self->ReadAxisTiming(controller);
 #endif
+        self->battle.Recorder().BeginTickFrame();
+        const auto fixed_start = perf.Now();
         self->original_fixed_update(controller, method);
+        self->battle.Recorder().EndTickFrame();
+        if (running) {
+            ++perf.fixed_ticks;
+            perf.fixed += perf.Now() - fixed_start;
+        }
 #if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
         self->LogAxisTiming("fixed_update", before, self->ReadAxisTiming(controller));
 #endif
         if (self->InspectionActive() && controller == self->battle.ObservedController()) {
+            const auto start = perf.Now();
             self->battle.Recorder().AfterTick(self->runtime, controller, self->inspection);
+            if (running) perf.recorder += perf.Now() - start;
         }
         if (!self->battle.ObserveAxisTick(controller, false)) return;
         if (self->dev_channel.Enabled()) {
@@ -1275,6 +1327,56 @@ struct PlayerSession::Impl {
     template <typename Callback>
     void QueueHook(native::HookId binding, Callback hook, Callback& original, const char* name) {
         QueueHook(binding, hook, name, &original);
+    }
+
+    static void OnSkeletonRendererLateUpdate(Object* renderer, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_skeleton_renderer_late_update(renderer, method);
+    }
+
+    static void OnSkeletonGraphicUpdateMesh(Object* graphic, bool use_mesh, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_skeleton_graphic_update_mesh(graphic, use_mesh, method);
+    }
+
+    static void OnSpineApplyRotate(Object* timeline, Object* skeleton, float time, float alpha,
+                                   std::int32_t blend, Object* timelines_rotation, std::int32_t index,
+                                   bool first_frame, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_spine_apply_rotate(
+            timeline, skeleton, time, alpha, blend, timelines_rotation, index, first_frame, method);
+    }
+
+    static void OnSpineApplyAttachment(Object* state, Object* timeline, Object* skeleton, float time,
+                                       std::int32_t blend, bool first_frame, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_spine_apply_attachment(state, timeline, skeleton, time, blend, first_frame, method);
+    }
+
+    static void OnAudioMiddlewareUpdate(Object* middleware, float delta_time, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_audio_middleware_update(middleware, delta_time, method);
+    }
+
+    template <std::size_t Index>
+    static void OnVisualTimelineApply(Object* timeline, Object* skeleton, float last_time, float time,
+                                      Object* events, float alpha, std::int32_t blend,
+                                      std::int32_t direction, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_visual_timelines[Index](
+            timeline, skeleton, last_time, time, events, alpha, blend, direction, method);
+    }
+
+    template <std::size_t... Indices>
+    void QueueVisualTimelineHooks(std::index_sequence<Indices...>) {
+        (QueueHook(kVisualTimelineHooks[Indices].first, &OnVisualTimelineApply<Indices>,
+                   original_visual_timelines[Indices], kVisualTimelineHooks[Indices].second), ...);
     }
 
     void QueueBattleHooks() {
@@ -1323,6 +1425,21 @@ struct PlayerSession::Impl {
         QueueHook(HookId::WaitActionQueue, &OnQueueWait, original_queue_wait,
                          "AsyncUtil.WaitWhileForFixedSeconds.MoveNext");
         QueueHook(HookId::MoveToCheckpoint, &OnCheckpointMove, original_checkpoint_move, "BasicCursor._MoveNext");
+        if (player_options.headless && player_options.speed_scale > 1.0f) {
+            QueueHook(HookId::SpineSkeletonRendererLateUpdate, &OnSkeletonRendererLateUpdate,
+                      original_skeleton_renderer_late_update, "SkeletonRenderer.LateUpdate");
+            QueueHook(HookId::SpineSkeletonGraphicUpdateMesh, &OnSkeletonGraphicUpdateMesh,
+                      original_skeleton_graphic_update_mesh, "SkeletonGraphic.UpdateMesh");
+            QueueHook(HookId::SpineAnimStateApplyRotate, &OnSpineApplyRotate,
+                      original_spine_apply_rotate, "AnimationState.ApplyRotateTimeline");
+            QueueHook(HookId::SpineAnimStateApplyAttachment, &OnSpineApplyAttachment,
+                      original_spine_apply_attachment, "AnimationState.ApplyAttachmentTimeline");
+            QueueVisualTimelineHooks(std::make_index_sequence<kVisualTimelineHooks.size()>{});
+            if (!player_options.enable_diagnostics) {
+                QueueHook(HookId::TorappuAudioMiddlewareUpdate, &OnAudioMiddlewareUpdate,
+                          original_audio_middleware_update, "TorappuAudioMiddleware.Update");
+            }
+        }
         if (player_options.enable_diagnostics) {
             diagnostics.InstallHooks(runtime);
         }
