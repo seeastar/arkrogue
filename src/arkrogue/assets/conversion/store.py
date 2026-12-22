@@ -16,7 +16,7 @@ import uuid
 
 from arkrogue.core.client_version import manifest_client_version, material_version_key
 from arkrogue.core.wire_ids import PREPARED_RESOURCES_SCHEMA, RUNTIME_PROFILE
-from arkrogue.core.state_access import state_lease
+from arkrogue.core.state_access import preparation_lease
 from arkrogue.materials.inventory import (
     link_readonly,
     remove_managed_tree,
@@ -318,7 +318,7 @@ def prepare_shared(
 
     state = materials.resolve().parents[1]
     with (
-        state_lease(state),
+        preparation_lease(state),
         (
             nullcontext(verifier) if verifier is not None else FileVerifier(state)
         ) as checks,

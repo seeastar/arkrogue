@@ -13,8 +13,8 @@ description: 使用 ArkRogue 查询主题目录、起草和校验集成战略单
   - **禁止**运行 `run`、`serve`、`start`、`scout`、`lua run/sweep/verify`、`axis replay` 或 `control`。
   - 无法执行本机 CLI 时，只给标明“未校验”的草案与可自行运行的 `validate <规格文件> --json` 命令，绝不把猜测写成目录匹配或校验通过。
 - **模式 B：开战与自动解题寻轴模式**（用户明确要求开战、侦察、写 Lua 轴自动解题或复验，且已确认规格）：
-  - 先按[解题流程](references/solving-loop.md)列出难点，用 `brief <规格> --summary --roster-options` 盘点技能与模组，用 `range find`、`range check` 核实站位，再用 `calc` 验证关键数值。向用户汇报《战前分析与大思路》及是否建议侦察，等待确认后才启动 Player、`scout` 或 `lua run`。仅当用户本次明确要求全自动执行时跳过等待。
-  - 获准执行后优先复用同一 `--state` 的无头常驻 Player（`serve --headless --speed-scale 16 --detach`），再通过 `scout` / `lua run --pid <PID>` 高速迭代；切下一场前确认回到 `EnvironmentReady`，结束时用 `session --pid <PID> quit` 回收。
+  - 先按[解题流程](references/solving-loop.md)列出难点，用 `brief <规格> --summary --roster-options` 盘点技能与模组，用 `range find`、`range check` 核实站位，再用 `calc` 验证关键数值。在《战前分析与大思路》中提出 3 条战术结构不同的思路，说明是否建议侦察。极简单关可说明理由后减至 1～2 条。向用户汇报，等待确认后才启动 Player、`scout` 或 `lua run`。仅当用户本次明确要求全自动执行时跳过等待。
+  - 获准后按需侦察，再复用同一 `--state` 下同主题、同倍率的空闲无头实例。默认并发 3 场，新建时用 `serve --topic <主题> --headless --speed-scale 16 --detach --count 3`。内存紧张降至 2，高配大批量试验可升至 4～6。切关前确认回到 `EnvironmentReady`。结束时用 `session --pid <PID> quit` 逐个回收本轮启动的实例，仅当目录内所有会话都应关闭时用 `session quit --all`。
 
 ## 通用前置步骤（模式 A / B 共用）
 
@@ -27,12 +27,14 @@ description: 使用 ArkRogue 查询主题目录、起草和校验集成战略单
 
 1. **模组与实际入场配置核对**：开战前必读 `validate --json` 中的 `summary.operators[*].module_resolution` 与 `battle_input.operators`，关注 `cli.module_special_excluded_by_max` 警告（`module: "max"` 默认排除特限模组）；开战后核对归档 `input.operators`，**仅实际装备可写入结论**。
 2. **战报完整性与零损失核实**：读战报先查 `integrity.status` 与 `goal_losses`；当 `integrity.status != "complete"` 时不得做终局/APM 排序，也不得宣称零损失（默认零损失要求永久与临时/护盾总损失均为 `0`）。
-3. **断线先恢复、勿覆盖脚本**：遇通信错误、超时或 `player.invalid_state` 时，优先执行 `arkrogue lua recover` 核对原场次归档，禁止盲目重开第二场或覆盖同名 `solve.lua`（建议先用 `arkrogue research init <目录> --spec <spec.json> --goal zero_loss` 建目录，再配合 `--research-dir <目录>` 记录预登记与脚本副本，跨会话用 `arkrogue research resume <目录>` 续研）。
+3. **断线先恢复、勿覆盖脚本**：遇通信错误、超时或 `player.invalid_state` 时，优先执行 `arkrogue lua recover` 核对原场次归档，禁止盲目重开第二场或覆盖同名脚本（建议先用 `arkrogue research init <目录> --spec <spec.json> --goal zero_loss` 建目录，再配合 `--research-dir <目录>` 记录预登记与脚本副本，跨会话用 `arkrogue research resume <目录>` 续研）。
 4. **仅用当前已实现命令**：仅调用当前 CLI 实际存在的子命令与选项（如 `lua inspect --include-normal`、`lua recover`、`session --pid <PID> quit`）。
 
 ## 指定编队的试跑与终验
 
-用 `scout` 和 `range find --scout` 找到实测接敌时间窗。让 Lua 从 `PARAMS` 读取候选值，关键条件失效时调用 `api.abort`。每轮用 `--ledger` 和 `--hypothesis` 记录假设，结合 `lua inspect` 与 `lua diff` 判断原因。用 `catalog operators --spec .local/spec.json --include skills,talents,modules --compact --json` 批量查阅编队，实际装备以校验摘要为准。部署与开技能前可用 `api.can_deploy`、`api.can_skill` 检查条件。通过 `lua inspect --focus life` 查耐久变化，按需缩小到秒数区间追踪攻击。多个候选用 `lua sweep` 对比，成对坐标放进 `cases`。只采用完整且配置一致的胜局。动态策略用 `lua verify --mode script` 复跑，定帧作业用 `--mode replay` 回放。通关后执行标准渲染和五次 ±3 帧微扰复验，交付时写明可见触发信号和容错范围。
+1. **并行试跑**。用 `catalog operators --spec .local/spec.json --include skills,talents,modules --compact --json` 核对编队，实际装备以校验摘要为准。用 `scout` 和 `range find --scout` 校对接敌时间。每条思路独立写脚本，从 `PARAMS` 取值，用 `api.can_deploy`、`api.can_skill` 预检，关键前提失效时调用 `api.abort`。每路每轮选 2～4 个粗变体，合入同一网格的 `cases`，用 `lua sweep --workers 3 --use-residents` 探索 2～3 轮。
+2. **选定主方向**。只比较完整且配置相符的场次，零损胜局可直接打磨。败局先看计入关卡总数的消灭数和漏怪剩余血量，再看跨轮增益。用 `lua inspect --focus life` 和 `lua diff` 核对技能空转与阵亡引起的连锁失守，比较保活和死前撤退回费再部署。自主淘汰无潜力的方向，记录《思路对比与收束结论》。集中改进主方向，连续 2～3 轮无进展就转向保留的备选。可行方向都受阻或需放宽锁定条件时再请用户决定。
+3. **稳健终验**。通关后降低操作密度，跨种子比较。用 `lua verify --standard-render` 单独检查标准渲染，无头微扰加 `--workers 3 --use-residents`，每种适用模式各跑 5 次。动态脚本用 `--mode script` 延迟 0～3 帧，定帧作业用 `--mode replay` 前后扰动最多 3 帧。交付可见信号、容错范围和失败样本。
 
 ## 按需参考手册
 

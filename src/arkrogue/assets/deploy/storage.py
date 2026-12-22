@@ -182,6 +182,27 @@ def unlisted_files(root, records):
     ]
 
 
+def extra_slots(state):
+    layout = ResourceLayout(state)
+    if plain_directory(layout.runtime_root):
+        for index in range(1, 16):
+            slot = layout.runtime_slot(index)
+            if plain_directory(slot):
+                yield slot
+
+
+def slot_resource_link(state, path):
+    if path.name != "resources":
+        return False
+    layout = ResourceLayout(state)
+    return (
+        path.parent.parent == layout.runtime_root
+        and re.fullmatch(r"player-w(?:[1-9]|1[0-5])", path.parent.name)
+        and path.is_junction()
+        and path.resolve().is_relative_to(layout.stores)
+    )
+
+
 def storage_status(state, *, active_store=None, active_run=None):
     rows = []
     for label, directory in (
@@ -200,6 +221,10 @@ def storage_status(state, *, active_store=None, active_run=None):
         ("表字段声明", "cache/table-schemas"),
         ("场景复用映射", "cache/scene-pairs"),
         ("Player 运行环境", "runtime/player"),
+        *(
+            ("Player 运行环境", p.relative_to(state).as_posix())
+            for p in extra_slots(state)
+        ),
         ("启动临时环境", "runtime/launcher"),
         ("暂存文件", "staging"),
         ("干员档案与方案", "profiles"),
@@ -280,6 +305,13 @@ def cleanup_candidates(state, *, active_store, active_run):
             candidates.append(path.relative_to(state).as_posix())
         else:
             unknown.append(path.relative_to(state).as_posix())
+    for slot in extra_slots(state):
+        relative = slot.relative_to(state).as_posix()
+        stamp = slot / "prepared-resources.json"
+        if plain_file(stamp) and plain_file(slot / "ArkRoguePlayer.exe"):
+            candidates.append(relative)
+        else:
+            unknown.append(relative)
     runtime = state / "runtime/player/ArkRoguePlayer_Data"
     for directory in (runtime / "StreamingAssets", runtime / "PersistentData"):
         unknown.extend(
@@ -384,6 +416,9 @@ def remove_managed(state, relative):
     logical = logical_path(io_path)
     if not logical.is_relative_to(root) or logical == root:
         raise ValueError("清理路径越出用户数据目录")
+    link = logical / "resources"
+    if slot_resource_link(root, link):
+        link.rmdir()
     # Junctions and symlinks are never followed during recursive deletion.
     for directory, folders, files in os.walk(io_path, followlinks=False):
         for name in [*folders, *files]:
@@ -474,9 +509,10 @@ def cleanup_targets(
         return distinct_targets(targets)
 
 
-def prune_preparations(state, protected=()):
+def prune_preparations(state, protected=(), *, cache=None, input_root=None):
     protected = {Path(p).resolve() for p in protected}
-    cache = ResourceLayout(state).battles
+    cache = cache or ResourceLayout(state).battles
+    input_root = input_root or ResourceLayout(state).inputs
     records = []
     for stamp in cache.glob("*/*/prepared.json"):
         try:
@@ -516,7 +552,6 @@ def prune_preparations(state, protected=()):
         remove_managed(state, stamp.parent.relative_to(state))
         removed.append(str(stamp.resolve()))
         snapshot = Path(data["snapshot"]) if data.get("snapshot") else None
-        input_root = ResourceLayout(state).inputs
         if (
             snapshot is not None
             and snapshot.is_file()

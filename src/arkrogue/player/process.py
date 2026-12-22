@@ -174,8 +174,10 @@ class PlayerProcess:
         authenticate_host: bool = True,
         headless: bool = False,
         speed_scale: float = 1.0,
+        shared_lease: bool = True,
         no_graphics: bool = False,
     ):
+        self.shared_lease = shared_lease
         self.state = Path(state)
         self.runtime_directory = (
             Path(runtime_directory)
@@ -342,7 +344,10 @@ class PlayerProcess:
                 ]
             )
         )
-        with inherited_lease(self.state) as (inherited_startup, lease_environment):
+        with inherited_lease(self.state, shared=self.shared_lease) as (
+            inherited_startup,
+            lease_environment,
+        ):
             api = c.WinDLL("kernel32", use_last_error=True)
             api.InitializeProcThreadAttributeList.argtypes = [
                 c.c_void_p,

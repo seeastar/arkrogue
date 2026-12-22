@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from arkrogue.core.state_access import state_lease
+from arkrogue.core.state_access import preparation_lease
 from arkrogue.core.layout import logical_path, os_path
 from arkrogue.assets.conversion.store import atomic_json, MUTABLE_MANIFEST
 from arkrogue.assets.planning.planner import normalized, sha256
@@ -143,7 +143,7 @@ def fix_selected_sources(
     )
 
     materials = logical_path(os_path(materials).resolve(strict=True))
-    with state_lease(materials.parents[1]):
+    with preparation_lease(materials.parents[1]):
         manifest_path = materials / "manifest.json"
         if sha256(manifest_path) != plan["source_manifest_sha256"]:
             raise ValueError("固定版本基础清单在规划后变化")

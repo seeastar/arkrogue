@@ -25,6 +25,19 @@
 
 机制参考见 PRTS 的[伤害分类](https://prts.wiki/w/伤害分类)、[元素](https://prts.wiki/w/元素)与[索敌](https://prts.wiki/w/索敌)。
 
+## 宏观战术思路原型库
+
+战前先用 `brief` 核对路线、敌人能力和可用干员，再按需用 `scout` 校对接敌时间。下表提供选思路的依据。只选编队能执行、关卡允许的打法，不必凑齐类别。
+
+| 思路 | 适用条件与验证办法 |
+| --- | --- |
+| 破抗、真伤或元素伤害 | 常规攻击难以破防时，分别核算减防减抗后的单段伤害、真伤覆盖和元素损伤能否在离场前触发爆发，先查免疫。 |
+| 优先击杀远程威胁或分流火力 | 后排先倒时，比较提前击杀与调换部署顺序。按敌人的索敌规则核对第一轮齐射由谁承受。 |
+| 控制聚怪、拖波后群攻 | 敌人分批经过同一片区域时，用减速或阻挡延长重叠时间，再集中爆发。核对控制抗性、阻挡上限、群攻目标上限和下一波到达时间。 |
+| 地形击杀或利用关卡机制 | 有坑洞、装置或特殊地块时，核对重量、推拉力度、位移方向或装置触发条件，确认能在关键敌人通过前生效。 |
+| 撤退再部署或决战技轮转 | 两次威胁相隔较远时，比对留场回转与撤退换点。复算回费、再次部署费用、冷却和落地后的技力缺口。 |
+| 前压堵门或放行收口 | 分路出怪时，比较出生点附近截击和交汇处集中防守。前者查开局费用与承伤，后者查同时到达的敌人数和漏怪风险。 |
+
 ## 按机制和数值初筛
 
 以下 PowerShell 7 示例在源码根目录运行，先设置 `$env:PYTHONUTF8='1'`、`$env:PYTHONPATH='src'`，并用 `./arkrogue.cmd brief examples/rogue6-normal.json --summary --out .local/brief.json` 生成示例简报。实际使用时换成本场规格，所有命令沿用同一数据目录。
@@ -46,43 +59,27 @@ print(sorted(rows,reverse=True)[:5])"
 
 ## 部署费用与回费衔接速查
 
+将费用事件写成 JSON 数组文件 `.local/cost-events.json`（例：`[{"type":"deploy","id":"芬"},{"type":"deploy","id":"克洛丝","at":6},{"type":"gain","amount":6,"at":19},{"type":"retreat","id":"芬","at":20}]`），再用 `calc cost` 估算：
+
 ~~~powershell
-python -c "import json
-from arkrogue.spec.calc import simulate_cost_timeline
-b=json.load(open('.local/brief.json',encoding='utf8'))
-e=b['economy']['effective']
-a,c=b['panels']['operators'][:2]
-events=[dict(type='deploy',id=a['id'],cost=a['cost']),dict(type='deploy',id=c['id'],cost=c['cost'],at=6),dict(type='gain',amount=6,at=19),dict(type='retreat',id=a['id'],at=20)]
-print(simulate_cost_timeline(e['initial_cost'],e['cost_increase_time'],events,max_cost=e['max_cost'],character_limit=e['character_limit']))"
+./arkrogue.cmd calc cost .local/brief.json --events .local/cost-events.json
 ~~~
 
-事件按输入顺序执行。自然回费从零秒起按整费累积，省略部署时间时等待到费用足够。指定时间失败时看缺口和等待帧，失败动作不改变编队。示例假定芬在第 0 秒部署，第 19 秒回 6 费。示例规格中第 6 秒下克洛丝还差 3 费，去掉 `at=6` 可计算最早部署时间。撤退默认返还实付费用的一半向下取整，同一实例再次部署仍传首部署费用，另查再部署冷却。多名同编号干员要用不同实例标识。停止回费时段另算。
+事件按输入顺序执行，干员编号或名称由简报自动匹配并默认补齐首次部署费用。自然回费从零秒起按整费累积，省略部署时间时等待到费用足够。指定时间失败时看缺口和等待帧，失败动作不改变编队。示例假定芬在第 0 秒部署、第 19 秒回 6 费，第 6 秒下克洛丝若费用不足可去掉 `at` 计算最早部署时间。撤退默认返还实付费用的一半向下取整，同一实例再次部署仍按首部署费用计，另查再部署冷却。停止回费时段另算。
 
 ## 技能选型与冷却轴对齐速查
 
 ~~~powershell
-python -c "import json
-from arkrogue.spec.calc import skill_windows
-op=json.load(open('.local/brief.json',encoding='utf8'))['panels']['operators'][0]
-s=op['skill']
-plan=skill_windows(0,s['initial_sp'],s['sp_cost'],0,sp_type=s['sp_type_name'],attack_interval_sec=op['attack_interval'],wave_windows=[(18,21),(35,40)])
-print(plan['windows'][:2],plan['waves'])"
+./arkrogue.cmd calc skill .local/brief.json --op 芬 --deploy-at 0 --waves 18-21,35-40
 ~~~
 
-示例按芬瞬发回费计算，假设就绪即用，示例波次须换成实际接敌时间。持续技能填实际秒数，期间暂停回复。无限持续技能传负值（如 `-1`）时只生成单次就绪后的永续窗口；弹药技能需另建假设。攻击回复假定每击回复一点且不断攻击，只给最短时间。受击回复不生成固定周期。`active_at_start` 表示波次开始时技能生效，`overlaps` 表示有交集，`wait_seconds` 是尚需等待的秒数。时间按每秒 30 帧向上取整。
+示例按芬第 0 秒部署且就绪即用估算，波次区间须换成实际接敌时间。持续技能期间暂停回复；无限持续技能只生成单次就绪后的永续窗口；弹药技能因持续时间取决于实战消耗，需在实战脚本中验证。攻击回复假定每击回复一点且不断攻击，只给最短时间；受击回复不生成固定周期。`active_at_start` 表示波次开始时技能生效，`overlaps` 表示有交集，`wait_seconds` 是尚需等待的秒数。时间按每秒 30 帧向上取整。
 
 ## 承伤、治疗保人与阻挡时长速查
 
 ~~~powershell
-python -c "import json
-from arkrogue.spec.calc import hit_damage,dps_summary,survival_check
-p=json.load(open('.local/brief.json',encoding='utf8'))['panels']
-a=p['operators'][0]
-e=next(x for x in p['enemies'] if x['name']=='提亚卡乌战士')
-print(dps_summary(a['atk'],a['attack_interval'],target_def=e['def'],target_hp=e['hp'],window=20))
-hit=dict(damage_per_hit=hit_damage(e['atk'],target_def=a['def']),interval=e['attack_interval'])
-heal=dict(heal_per_hit=300,interval=2.85)
-for n in (0,1,2): print(n,survival_check(a['hp'],[hit],heals=[heal]*n,duration=20))"
+./arkrogue.cmd calc dps .local/brief.json --op 芬 --enemy 提亚卡乌战士 --damage-type physical --window 20
+./arkrogue.cmd calc survival .local/brief.json --op 芬 --enemy 提亚卡乌战士 --damage-type physical --duration 20 --healer 芙蓉
 ~~~
 
-示例假定双方只用物理普攻，首次命中在一个完整间隔后，多段攻击用 `hits`，法术用 `damage_type='arts'` 与 `target_res`，真实伤害用 `'true'`。穿透先扣固定值再按比例折算。将芬换成本场重装，将假设的单次 300 治疗和间隔换成实际面板，多怪同时攻击时传入多个伤害源。先检查单击和齐射，再看平均净掉血速度与预计存活秒数。`stable` 为真时存活时间为 `None`，只说明平均治疗足够且能承受一次齐射。治疗延迟、溢出、转火和后续连续爆发仍需核对。
+示例默认按普攻面板估算，`--damage-type` 可选 `physical`、`arts` 或 `true`。先检查单击和齐射，再看平均净掉血速度与预计存活秒数。`stable` 为真时存活时间为 `None`，只说明平均治疗足够且能承受一次齐射。`calc survival` 仅估算单敌人与单单体治疗；遇到多怪齐射、双奶、多段攻击或穿透时，可按需调用 `arkrogue.spec.calc` 的 `hit_damage`、`dps_summary` 和 `survival_check` 细算。治疗延迟、溢出、转火和后续连续爆发仍需实测核对。

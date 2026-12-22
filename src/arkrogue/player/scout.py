@@ -60,6 +60,10 @@ def wait_for_record(
                 time.sleep(min(2.0, 0.2 * (2 ** (attempt - 1))))
                 continue
             return _try_recover(f"等待归档时通信中断：{error}")
+        except RuntimeError as error:
+            if records_dir is None:
+                raise
+            return _try_recover(f"等待归档期间 Player 退出：{error}")
         except DomainError as error:
             if error.code == "player.communication_failed" and retries_left > 0:
                 retries_left -= 1

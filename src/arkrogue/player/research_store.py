@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
@@ -12,6 +11,7 @@ import time
 from uuid import uuid4
 
 from arkrogue.core.files import atomic_json
+from arkrogue.core.state_access import file_lock as _exclusive_lock
 from arkrogue.player.ledger import record_experiment
 from arkrogue.player.lua_runner import load_lua_script, validate_lua_report
 from arkrogue.player.sweep import encode_params
@@ -112,30 +112,6 @@ def wait_for_stable_json(
         if time.monotonic() >= deadline:
             return None
         time.sleep(poll_interval)
-
-
-@contextmanager
-def _exclusive_lock(lock_path: Path, *, timeout: float = 10.0):
-    lock_path = Path(lock_path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + timeout
-    fd = None
-    while fd is None:
-        try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
-            os.write(fd, str(os.getpid()).encode("ascii"))
-        except FileExistsError:
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"获取研究账本锁超时：{lock_path}") from None
-            time.sleep(0.02)
-    try:
-        yield
-    finally:
-        os.close(fd)
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _ledger_runs_dir(ledger_path: Path) -> Path:

@@ -1572,15 +1572,22 @@ end)
                 if (fragment == nullptr) continue;
                 fragment = CloneLevelPart(fragment);
                 runtime->ArraySetValue(fragments, f, fragment);
-                auto* actions = CloneLevelArray(fragment, "actions");
-                for (std::int32_t a = 0; a < length(actions); ++a) {
-                    auto* original = Keep(runtime->ArrayGetValue(actions, a));
-                    if (original == nullptr) continue;
+                auto* actions = runtime->GetField<Object*>(fragment, "actions");
+                if (actions == nullptr) continue;
+                const auto originals = ReferenceElements(actions);
+                std::vector<Object*> retained;
+                retained.reserve(originals.size());
+                for (std::size_t a = 0; a < originals.size(); ++a) {
+                    auto* original = originals[a];
+                    if (original == nullptr) {
+                        retained.push_back(nullptr);
+                        continue;
+                    }
                     const auto id = std::to_string(w) + ":" + std::to_string(f) + ":" + std::to_string(a);
                     if (configuration.entry.random_spawn_enable_actions.contains(id)) {
                         applied_enable.insert(id);
                         auto* action = CloneLevelPart(original);
-                        runtime->ArraySetValue(actions, a, action);
+                        retained.push_back(action);
                         // 原版预处理器仅将非空 randomSpawnGroupKey 的动作纳入随机选择。
                         SetText(action, "randomSpawnGroupKey", "");
                         SetText(action, "randomSpawnGroupPackKey", "");
@@ -1588,21 +1595,17 @@ end)
                     }
                     if (configuration.entry.random_spawn_disable_actions.contains(id)) {
                         applied_disable.insert(id);
-                        auto* action = CloneLevelPart(original);
-                        runtime->ArraySetValue(actions, a, action);
-                        runtime->SetField(action, "count", std::int32_t{0});
-                        const auto action_type = runtime->GetField<std::int32_t>(action, "actionType");
-                        if (action_type == kActionTypeActivatePredefined) {
-                            runtime->SetField(action, "actionType", kActionTypeEmpty);
-                            SetText(action, "key", "");
-                        } else if (action_type != kActionTypeSpawn && action_type != kActionTypeEmpty) {
+                        const auto action_type = runtime->GetField<std::int32_t>(original, "actionType");
+                        if (action_type != kActionTypeSpawn && action_type != kActionTypeActivatePredefined &&
+                            action_type != kActionTypeEmpty) {
                             throw std::runtime_error("Unsupported random spawn actionType for disabling");
                         }
-                        SetText(action, "randomSpawnGroupKey", "");
-                        SetText(action, "randomSpawnGroupPackKey", "");
+                        // 与原版预处理器一样移除未选动作。数量为零仍可能触发路线预览和敌人信息展示。
                         continue;
                     }
+                    retained.push_back(original);
                 }
+                ReplaceReferences(fragment, "actions", "LevelData+WaveData+FragmentData+ActionData", retained);
             }
         }
         if (applied_enable != configuration.entry.random_spawn_enable_actions ||

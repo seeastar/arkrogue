@@ -1457,10 +1457,10 @@ def plan_snapshot(
     topic_resources=None,
     prepare_selected=None,
 ) -> dict:
-    from arkrogue.core.state_access import state_lease
+    from arkrogue.core.state_access import preparation_lease
 
     with (
-        state_lease(materials_path.resolve().parents[1])
+        preparation_lease(materials_path.resolve().parents[1])
         if reference_cache
         else nullcontext()
     ):

@@ -109,6 +109,45 @@ if api.unit("char_151_myrtle") then
 end
 ```
 
+### 持续掉血时见红撤退
+
+在部署成功后注册，传入本次部署的单位编号和血量比例阈值，例如 0.3 表示剩余生命不超过三成。先确认有人接替阻挡，按实测伤害留出反应时间。技能期间不撤，避免打断回费或关键输出。若下一击会直接击倒干员，改用下一个模板。
+
+~~~lua
+local function guard_low_hp(uid, threshold)
+    when("low_hp_" .. uid, function()
+        local u = api.unit(uid)
+        return u and u.max_hp > 0 and u.hp > 0
+            and u.hp / u.max_hp <= threshold and not u.skill_active
+    end, function()
+        api.withdraw(uid, { reason = "血条见红且技能已结束，撤退回费腾位" })
+    end, { once = true, poll_interval = 1 })
+end
+~~~
+
+### 一轮爆发结束或致死攻击前撤退
+
+在开技前注册。先观察到技能生效，再以技能结束为撤退信号，避免把尚未开技当成任务完成。若敌人能一击致死，可传入根据实测起手动作和命中帧预留反应时间后的最晚撤退帧。只在允许提前中断技能时设置这个期限，否则传 `nil`。
+
+~~~lua
+local function withdraw_after_burst(uid, deadline)
+    local started = false
+    when("burst_exit_" .. uid, function()
+        local u = api.unit(uid)
+        if not u or u.hp <= 0 then return false end
+        if u.skill_active then started = true end
+        return (started and not u.skill_active)
+            or (deadline ~= nil and api.frame() >= deadline)
+    end, function()
+        local urgent = deadline ~= nil and api.frame() >= deadline
+        api.withdraw(uid, { reason = urgent and "敌人已起手，命中前撤退"
+            or "爆发结束，撤退准备下一次部署" })
+    end, { once = true, poll_interval = 1 })
+end
+~~~
+
+两段模板分别使用，传入 `api.deploy` 返回的实例编号或 `api.unit` 返回的 `u.uid`，避免误撤再次部署的干员。用战报核对撤退是否成功、实际返还费用和下一次可部署时间。敌人接敌时间改变后需重测期限。
+
 ### 撤退过期召唤物为下一次部署腾格
 
 记录自己部署的实例编号和计划结束帧。只在召唤物已完成任务、允许撤退且仍占用目标格时执行。

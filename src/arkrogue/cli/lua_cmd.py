@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from arkrogue.cli.json_input import json_path
+from arkrogue.cli.session_cmd import instance_count
 from arkrogue.cli.report_cmd import add_report_commands, report_command
 from arkrogue.player.ledger import history, history_table
 from arkrogue.player.research_store import (
@@ -33,6 +34,26 @@ from arkrogue.player.lua_runner import (
     load_lua_script,
     summarize_verification,
 )
+
+
+def _parse_pids(value):
+    pids = [int(x) for x in value.split(",")]
+    if (
+        not 1 <= len(pids) <= 16
+        or len(set(pids)) != len(pids)
+        or not all(0 < p <= 0xFFFFFFFF for p in pids)
+    ):
+        raise ValueError("PID 无效")
+    return pids
+
+
+def _pool_options(args):
+    return dict(
+        pid=getattr(args, "pid", None),
+        pids=getattr(args, "pids", None),
+        use_residents=getattr(args, "use_residents", False),
+        workers=getattr(args, "workers", 1),
+    )
 
 
 def _speed_scale(value):
@@ -66,13 +87,10 @@ def add_lua_commands(commands):
         help="将无账目且校验完整的独立历史场次显式导入为 unverified",
     )
     recover_parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
-    sweep = sub.add_parser(
-        "sweep", help="固定编队并在同一无头 Player 内依次试跑参数网格"
-    )
-    sweep.add_argument("script", type=Path)
+    sweep = sub.add_parser("sweep", help="固定编队并行比较脚本和参数网格")
+    sweep.add_argument("script", type=Path, nargs="?")
     sweep.add_argument("--spec", type=Path, required=True)
     sweep.add_argument("--grid", type=Path, required=True)
-    sweep.add_argument("--pid", type=int)
     sweep.add_argument("--speed-scale", type=_speed_scale, default=16)
     sweep.add_argument("--verify-top", type=int, default=0)
     sweep.add_argument("--out", type=Path)
@@ -113,6 +131,17 @@ def add_lua_commands(commands):
     verify = sub.add_parser(
         "verify", help="对 Lua 战报或执行轴进行标准模式、微扰与多随机种子复验"
     )
+    for parser in (sweep, verify):
+        parser.add_argument(
+            "--workers",
+            type=instance_count,
+            default=1,
+            help="临时或自动选择的无头实例数",
+        )
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--pid", type=int)
+        group.add_argument("--pids", type=_parse_pids)
+        group.add_argument("--use-residents", action="store_true")
     for parser in (run, sweep, verify):
         parser.add_argument("--ledger", type=Path, help="追加实验记录的 JSONL 文件")
         parser.add_argument(
@@ -220,6 +249,17 @@ def _params(args):
     return params
 
 
+def _locked(method):
+    from functools import wraps
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+
+    return call
+
+
 class _BatchArchive:
     def __init__(self, args, metadata=None, jitter=0, parent_run_id=None):
         self.parent_run_id = parent_run_id
@@ -227,8 +267,17 @@ class _BatchArchive:
         self.args = args
         self.metadata = metadata
         self.jitter = jitter
+        from threading import Lock
+
+        self.lock = Lock()
         self.ids = {}
 
+    @_locked
+    def failed(self, index, current, error):
+        if self.store and index in self.ids:
+            self.store.mark_state(self.ids[index], "unverified", reason=error["error"])
+
+    @_locked
     def prepare(self, index, current, script):
         if not self.store:
             return script
@@ -259,10 +308,12 @@ class _BatchArchive:
             "experiment_id": req["run_id"],
         }
 
+    @_locked
     def bind(self, script, pid, session):
         if self.store:
             self.store.bind_run(script["experiment_id"], pid=pid, session=session)
 
+    @_locked
     def complete(self, index, current, report, out_path=None):
         archive = Path(report.pop("_archive_path"))
         raw = Path(report.pop("_report_path"))
@@ -393,7 +444,7 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
                         payload, accepted["pid"], accepted["session"]
                     ),
                 )
-                save(0, mode, current, rep, extra)
+                runs.append(save(0, mode, current, rep, extra))
                 metadata.clear()
             else:
                 jobs.append((current, payload))
@@ -403,29 +454,29 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
             run_seed = current["roguelike"]["seed"]
             rep["params"] = params
             path = archive.complete(index, current, rep)
-            runs.append(
-                dict(
-                    mode=mode,
-                    seed=run_seed,
-                    jitter_frames=jitter if mode == "jitter" else 0,
-                    outcome=rep["outcome"],
-                    duration_frames=rep["duration_frames"],
-                    diagnosis_brief=diagnosis_brief(
-                        rep, None if dynamic else extra.get("frame_shifts", actions)
-                    ),
-                    **extra,
-                )
+            result = dict(
+                mode=mode,
+                seed=run_seed,
+                jitter_frames=jitter if mode == "jitter" else 0,
+                outcome=rep["outcome"],
+                duration_frames=rep["duration_frames"],
+                diagnosis_brief=diagnosis_brief(
+                    rep, None if dynamic else extra.get("frame_shifts", actions)
+                ),
+                **extra,
             )
-            runs[-1]["progress"] = rep["progress"]
-            runs[-1].update(
+            result["progress"] = rep["progress"]
+            result.update(
                 report=path,
                 integrity=rep["integrity"]["status"],
                 zero_loss_satisfied=rep["goal_losses"]["zero_loss_satisfied"],
             )
             if mode in {"standard_render", "headless"}:
-                runs[-1]["first_divergence_frame"] = first_divergence_frame(
+                result["first_divergence_frame"] = first_divergence_frame(
                     actions, rep["executed_axis"], baseline, rep
                 )
+
+            return result
 
         if standard or (not jitter and not seeds):
             replay("standard_render" if standard else "headless", actions, seed)
@@ -444,9 +495,22 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
             for token in seeds.split(","):
                 replay("seed", actions, int(token.strip()))
 
+        def failed(index, current, error):
+            archive.failed(index, current, error)
+            mode, extra = metadata[index]
+            runs.append(
+                dict(
+                    mode=mode,
+                    seed=current["roguelike"]["seed"],
+                    outcome="error",
+                    **error,
+                    **extra,
+                )
+            )
+
         def collect(index, current, finished, rep):
             mode, extra = metadata[index]
-            save(index, mode, current, rep, extra)
+            runs.append(save(index, mode, current, rep, extra))
 
         service.run_lua_batch(
             jobs,
@@ -454,6 +518,8 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
             speed_scale=args.speed_scale,
             prepare=archive.prepare,
             on_started=archive.bind,
+            **_pool_options(args),
+            on_error=failed,
         )
     return {"mode": strategy, **summarize_verification(runs)}
 
@@ -469,8 +535,6 @@ def _store_for(args) -> ResearchStore | None:
 def _sweep(args, service):
     if args.verify_top < 0:
         raise ValueError("--verify-top 不得为负数")
-    if args.pid and args.verify_top:
-        raise ValueError("标准渲染复验需要独占数据目录，请结束外部常驻会话后省略 --pid")
     directory = (
         args.out.parent / args.out.stem if args.out else service.state / "sweeps"
     ) / uuid4().hex
@@ -483,11 +547,23 @@ def _sweep(args, service):
         atomic_json(source, frozen)
         row.update(report=str(path.resolve()), frozen=str(source.resolve()))
 
+    grid = _load_json(args.grid)
+    if isinstance(grid, dict) and isinstance(grid.get("cases"), list):
+        for case in grid["cases"]:
+            if (
+                isinstance(case, dict)
+                and isinstance(case.get("script"), str)
+                and case["script"].strip()
+            ):
+                path = args.grid.parent / case["script"]
+                if path.is_file():
+                    case["script"] = str(path.resolve())
     rows = service.sweep_lua(
         args.script,
         _load_json(args.spec),
-        _load_json(args.grid),
-        pid=args.pid,
+        grid,
+        **_pool_options(args),
+        on_error=archive.failed,
         speed_scale=args.speed_scale,
         on_result=save,
         prepare=archive.prepare,

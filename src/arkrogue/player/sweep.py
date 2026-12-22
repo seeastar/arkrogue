@@ -19,7 +19,23 @@ def encode_params(params):
     return value
 
 
-def grid_cases(spec, grid):
+_UNSET = object()
+
+
+def grid_cases(spec, grid, *, default_script=_UNSET):
+    """Keep three-field parameter expansion for callers without script metadata."""
+    for candidate, selected, params, script, label in _expand(
+        spec, grid, default_script, None
+    ):
+        if script is _UNSET and label is None:
+            yield candidate, selected, params
+        elif not script or script is _UNSET:
+            raise ValueError("每个候选需要 script 或默认脚本")
+        else:
+            yield candidate, selected, params, script, label
+
+
+def _expand(spec, grid, script, label):
     if not isinstance(spec, dict) or not isinstance(spec.get("operators"), list):
         raise ValueError("扫参需要指定编队的单场规格")
     if isinstance(grid, dict) and "seeds" in grid:
@@ -32,9 +48,11 @@ def grid_cases(spec, grid):
         ):
             raise ValueError("seeds 必须是非空、不重复的整数数组，范围 0 至 2147483646")
         dimensions = {k: v for k, v in grid.items() if k != "seeds"}
-        for candidate, selected, params in grid_cases(spec, dimensions):
+        for candidate, selected, params, path, name in _expand(
+            spec, dimensions, script, label
+        ):
             for seed in seeds:
-                yield {**candidate, "seed": seed}, selected, params
+                yield {**candidate, "seed": seed}, selected, params, path, name
         return
     if isinstance(grid, dict) and "cases" in grid:
         cases = grid["cases"]
@@ -43,14 +61,30 @@ def grid_cases(spec, grid):
         for case in cases:
             if not isinstance(case, dict):
                 raise ValueError("每个候选必须是对象")
-            if not case.keys() & {"params", "operator_overrides"}:
+            case = dict(case)
+            structured = bool(
+                case.keys() & {"script", "label", "params", "operator_overrides"}
+            )
+            for key in ("script", "label"):
+                if key in case and (
+                    not isinstance(case[key], str) or not case[key].strip()
+                ):
+                    raise ValueError(f"{key} 需要非空字符串")
+            path = case.pop("script", script)
+            name = case.pop("label", label)
+            if not structured:
                 case = {"params": case}
             if case.keys() - {"params", "operator_overrides"} or not all(
                 isinstance(d, dict) for d in case.values()
             ):
-                raise ValueError("候选只允许 params 和 operator_overrides 对象")
-            yield from grid_cases(
-                spec, {k: {name: [v] for name, v in d.items()} for k, d in case.items()}
+                raise ValueError(
+                    "候选可指定 script、label、params 和 operator_overrides，后两项必须是对象"
+                )
+            yield from _expand(
+                spec,
+                {k: {name: [v] for name, v in d.items()} for k, d in case.items()},
+                path,
+                name,
             )
         return
     if not isinstance(grid, dict) or grid.keys() - {"params", "operator_overrides"}:
@@ -80,7 +114,7 @@ def grid_cases(spec, grid):
         encode_params(arguments)
         candidate = deepcopy(spec)
         candidate["operators"] = [{**op, **selected.get(op["id"], {})} for op in roster]
-        yield candidate, selected, arguments
+        yield candidate, selected, arguments, script, label
 
 
 def ranking_metrics(report):
@@ -122,16 +156,22 @@ def eligible(row):
     return row.get("integrity") == "complete" and row.get("config_match", True)
 
 
-def candidate_key(selected, params):
-    return json.dumps(
-        [selected, params], sort_keys=True, ensure_ascii=False, separators=(",", ":")
-    )
+def candidate_key(selected, params, *, script_id=None, label=None):
+    key = [selected, params]
+    if script_id or label:
+        key.extend([script_id, label])
+    return json.dumps(key, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def aggregate_seed_runs(rows):
     groups = defaultdict(list)
     for row in rows:
-        key = candidate_key(row["operator_overrides"], row["params"])
+        key = row.get("candidate_key") or candidate_key(
+            row["operator_overrides"],
+            row["params"],
+            script_id=row.get("script"),
+            label=row.get("label"),
+        )
         groups[key].append(row)
     results = []
     for key, runs in groups.items():
@@ -139,10 +179,13 @@ def aggregate_seed_runs(rows):
         complete = [r for r in runs if eligible(r)]
         wins = [r for r in complete if r["progress"]["outcome"] == "win"]
         zero = sum(r["zero_loss_satisfied"] is True for r in wins)
+        measured = [r for r in runs if "error" not in r]
         results.append(
             dict(
                 candidate_key=key,
                 case=runs[0]["case"],
+                script=runs[0].get("script"),
+                label=runs[0].get("label"),
                 params=runs[0]["params"],
                 operator_overrides=runs[0]["operator_overrides"],
                 runs=runs,
@@ -151,22 +194,29 @@ def aggregate_seed_runs(rows):
                 win_rate=len(wins) / count,
                 zero_loss_rate=zero / count,
                 zero_loss_count=zero,
-                worst_permanent_loss=max(r["permanent_loss_total"] or 0 for r in runs),
-                worst_temp_loss=max(r["temp_loss_total"] or 0 for r in runs),
+                worst_permanent_loss=max(
+                    (r["permanent_loss_total"] or 0 for r in measured), default=None
+                ),
+                worst_temp_loss=max(
+                    (r["temp_loss_total"] or 0 for r in measured), default=None
+                ),
                 worst_total_loss=max(
-                    (r["permanent_loss_total"] or 0) + (r["temp_loss_total"] or 0)
-                    for r in runs
+                    (
+                        (r["permanent_loss_total"] or 0) + (r["temp_loss_total"] or 0)
+                        for r in measured
+                    ),
+                    default=None,
                 ),
                 min_first_loss_frame=min(
                     (
                         r["first_loss_frame"]
-                        for r in runs
+                        for r in measured
                         if r["first_loss_frame"] is not None
                     ),
                     default=None,
                 ),
-                operator_deaths=sum(r["operator_deaths"] for r in runs),
-                action_count=sum(r["progress"]["action_count"] for r in runs),
+                operator_deaths=sum(r["operator_deaths"] for r in measured),
+                action_count=sum(r["progress"]["action_count"] for r in measured),
             )
         )
     return results
@@ -179,11 +229,15 @@ def rank_key(row):
             -row["complete_rate"],
             -row["zero_loss_rate"],
             -row["win_rate"],
-            row["worst_total_loss"],
+            row["worst_total_loss"]
+            if row["worst_total_loss"] is not None
+            else float("inf"),
             -first if first is not None else -float("inf"),
             row["operator_deaths"],
             row["action_count"],
         )
+    if "error" in row:
+        return (3,)
     p = row["progress"]
     errors = p["action_error_count"] + p["assertion_failed_count"]
     deaths = row.get("operator_deaths", p["died_unit_count"])
@@ -235,6 +289,8 @@ def annotate_neighbors(rows):
             continue
         fixed = json.dumps(
             [
+                row.get("script"),
+                row.get("label"),
                 row["operator_overrides"],
                 {k: v for k, v in params.items() if k not in keys},
             ],
@@ -277,20 +333,36 @@ def annotate_neighbors(rows):
 
 
 def ranking_table(rows):
+    lines = _ranking_lines(rows)
+    if any(r.get("label") for r in rows) or len({r.get("script") for r in rows}) > 1:
+        lines[0] += " 思路/脚本 |"
+        lines[1] += "---|"
+        for i, row in enumerate(rows, 2):
+            name = row.get("label") or row.get("script") or "—"
+            lines[i] += " " + name.replace("|", r"\|").replace("\n", " ") + " |"
+    return "\n".join(lines)
+
+
+def _ranking_lines(rows):
     if rows and "seed_count" in rows[0]:
         lines = [
             "| 排名 | 编号 | 完整率 | 零损率 | 胜率 | 最坏损失 | 最早扣点帧 | 干员阵亡 | 操作 | 复验 | 配置 |",
             "|---" * 11 + "|",
         ]
         for i, row in enumerate(rows, 1):
-            config = row["candidate_key"].replace("|", "\\|")
+            config = json.dumps(
+                [row["operator_overrides"], row["params"]], ensure_ascii=False
+            ).replace("|", r"\|")
+            errors = sum("error" in run for run in row["runs"])
+            if errors:
+                config += f" (error × {errors})"
             v = row.get("verification")
             verified = f"{v['passed']}/{v['total']}" if v else "—"
             first = row["min_first_loss_frame"]
             lines.append(
                 f"| {i} | {row['case']} | {row['complete_rate']:.0%} | {row['zero_loss_count']}/{row['seed_count']} | {row['win_rate']:.0%} | {row['worst_total_loss']} | {first if first is not None else '—'} | {row['operator_deaths']} | {row['action_count']} | {verified} | {config} |"
             )
-        return "\n".join(lines)
+        return lines
     lines = [
         "| 排名 | 编号 | 结果 | 完整性 | 配置符合 | 永久/临时损失 | 扣点离场 | 干员阵亡 | 稳健性 | 干员/召唤操作 | 10 秒峰值 | 操作 | 帧数 | 复验 | 配置 |",
         "|---" * 15 + "|",
@@ -302,10 +374,18 @@ def ranking_table(rows):
         ).replace("|", "\\|")
         v = row.get("verification")
         verified = f"{v['passed']}/{v['total']}" if v else "—"
+        if "error" in row:
+            message = row["error"].replace("|", r"\|").replace("\n", " ")
+            lines.append(
+                f"| {i} | {row['case']} | error | incomplete | 未确认 |"
+                + " — |" * 9
+                + f" {config} {message} |"
+            )
+            continue
         stability = row.get("robustness", "—")
         if stability != "—":
             stability += f" ({row['neighbor_zero_loss_rate']:.0%})"
         lines.append(
             f"| {i} | {row['case']} | {p['outcome']} | {row['integrity']} | {'是' if row['config_match'] else '未确认'} | {row['permanent_loss_total']}/{row['temp_loss_total']} | {row['loss_exit_count']} | {row['operator_deaths']} | {stability} | {row['operator_action_count']}/{row['token_action_count']} | {row['peak_actions_10s']} | {p['action_count']} | {p['duration_frames']} | {verified} | {config} |"
         )
-    return "\n".join(lines)
+    return lines

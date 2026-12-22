@@ -209,7 +209,7 @@ def install_runtime_materials(runtime, *, state, verifier=None, version=None):
         )
 
 
-def _publish_unity_resource_link(layout, resource):
+def _publish_unity_resource_link(layout, resource, runtime_directory=None):
     """Give Unity a shorter route to the verified shared store."""
     if os.name != "nt" or resource.drive.startswith("\\\\"):
         return
@@ -217,7 +217,7 @@ def _publish_unity_resource_link(layout, resource):
     from _winapi import CreateJunction
     from tempfile import TemporaryDirectory
 
-    link = layout.runtime / "resources"
+    link = (runtime_directory or layout.runtime) / "resources"
     replace = link.is_junction()
     if replace:
         target = link.resolve()
@@ -230,7 +230,7 @@ def _publish_unity_resource_link(layout, resource):
 
     link.parent.mkdir(parents=True, exist_ok=True)
     # The pending directory also contains any partial result of a failed junction call.
-    with TemporaryDirectory(prefix="resource-link-", dir=layout.runtime) as staging:
+    with TemporaryDirectory(prefix="resource-link-", dir=link.parent) as staging:
         pending = Path(staging) / link.name
         try:
             CreateJunction(str(resource), str(pending))
@@ -243,6 +243,29 @@ def _publish_unity_resource_link(layout, resource):
         pending.rename(link)
 
 
+def _deploy_boot_config(source, target, row):
+    """Remove Unity's single-instance flag only from the verified slot copy."""
+    from arkrogue.core.files import atomic_output
+    from arkrogue.materials.inventory import unlink_managed_file
+
+    raw = source.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+        raise ValueError("Unity 启动配置在部署期间变化")
+    data = b"".join(
+        line
+        for line in raw.splitlines(keepends=True)
+        if line.strip() != b"single-instance="
+    )
+    row.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+    if target.is_file():
+        if target.read_bytes() == data:
+            return 0
+        unlink_managed_file(target)
+    with atomic_output(target, binary=True) as stream:
+        stream.write(data)
+    return len(data)
+
+
 def deploy_resources(
     record_path,
     *,
@@ -250,6 +273,7 @@ def deploy_resources(
     deployed_files,
     incremental,
     install_runtime,
+    runtime_directory=None,
     verifier,
     version=None,
     scene_pairs_output=None,
@@ -277,9 +301,10 @@ def deploy_resources(
     ):
         raise ValueError("共享库存与当前材料身份不同")
     layout = ResourceLayout(state)
-    runtime = layout.runtime
+    runtime = runtime_directory or layout.runtime
     if not incremental:
         install_runtime(runtime)
+    source_hashes = {r["path"]: r["sha256"] for r in inventory["files"]}
     additions = []
     copied_bytes = 0
     for row in inventory["files"]:
@@ -310,6 +335,9 @@ def deploy_resources(
                 raise ValueError("新增资源需要更换启动文件，请重新初始化 Player")
             continue
         target = runtime / "ArkRoguePlayer_Data" / Path(*relative.parts[1:])
+        if row["path"] == "Arknights_Data/boot.config":
+            copied_bytes += _deploy_boot_config(source, target, row)
+            continue
         equal = False
         if target.is_file():
             try:
@@ -333,7 +361,7 @@ def deploy_resources(
     if incremental and not additions:
         return {"delta": None, "metrics": metrics, "files": deployed_files}
     if incremental:
-        delta = record_path.parent / "resource-delta.json"
+        delta = runtime / "resource-delta.json"
         atomic_json(
             delta,
             {
@@ -346,7 +374,7 @@ def deploy_resources(
             },
         )
         return {"delta": delta, "metrics": metrics, "files": deployed_files}
-    _publish_unity_resource_link(layout, resource)
+    _publish_unity_resource_link(layout, resource, runtime)
     inventory.pop("scene_pairs_output", None)
     if scene_pairs_output is not None:
         inventory["scene_pairs_output"] = str(os_path(scene_pairs_output))
@@ -354,5 +382,5 @@ def deploy_resources(
     return {
         "delta": None,
         "metrics": metrics,
-        "files": {r["path"]: r["sha256"] for r in inventory["files"]},
+        "files": source_hashes,
     }

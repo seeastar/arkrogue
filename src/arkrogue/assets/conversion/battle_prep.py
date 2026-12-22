@@ -7,7 +7,7 @@ The same snapshot remains valid after importing matching packages.
 
 from __future__ import annotations
 
-from arkrogue.core.state_access import state_lease
+from arkrogue.core.state_access import preparation_lease
 from arkrogue.assets.conversion.store import atomic_json, inventory_record
 from arkrogue.core.layout import ResourceLayout
 from arkrogue.core.battle_wire import check_input_file_size
@@ -97,7 +97,7 @@ def merge_plans(plans: list[dict]) -> dict:
 
 def _assemble(args, *, timings=None):
     with (
-        state_lease(args.materials.resolve().parents[1]),
+        preparation_lease(args.materials.resolve().parents[1]),
         FileVerifier(
             args.materials.resolve().parents[1],
             force=getattr(args, "verify_all", False),

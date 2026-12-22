@@ -70,6 +70,7 @@ class PlayerHost:
         resource_context,
         records_directory=None,
         review_result=False,
+        runtime_directory=None,
         headless=False,
         speed_scale=1.0,
         enable_battle_commands: bool = False,
@@ -89,6 +90,8 @@ class PlayerHost:
         self.resources = resources
         self.resource_context = resource_context
         self.layout = ResourceLayout(self.state)
+        self.runtime_directory = runtime_directory or self.layout.runtime
+        self._start_path = None
         self._resource_use = None
         self.version = version
         self._process = (
@@ -96,7 +99,7 @@ class PlayerHost:
             if process is not None
             else PlayerProcess(
                 state,
-                runtime_directory=self.layout.runtime,
+                runtime_directory=self.runtime_directory,
                 launches_directory=self.layout.launches,
                 records_directory=records_directory,
                 enable_battle_commands=enable_battle_commands,
@@ -326,12 +329,17 @@ class PlayerHost:
 
     def _deploy(self, record, *, incremental, scene_pairs_output=None, verifier=None):
         use = self.resources.retain_preparation(
-            "player", record, runtime=True, records=False
+            "player",
+            record,
+            runtime=True,
+            records=False,
+            runtime_directory=self.runtime_directory,
         )
         try:
             result = self.resources.deploy(
                 self.version,
                 record,
+                runtime_directory=self.runtime_directory,
                 deployed_files=self._files,
                 incremental=incremental,
                 scene_pairs_output=scene_pairs_output,
@@ -477,6 +485,7 @@ class PlayerHost:
             except BaseException:
                 self._process.release()
                 self._invalidate()
+                self._clear_start()
                 self._last = {"state": "stopped"}
                 raise
             finally:
@@ -608,6 +617,19 @@ class PlayerHost:
                 },
             }
 
+    def _clear_start(self):
+        if self._start_path:
+            self._start_path.unlink(missing_ok=True)
+            self._start_path = None
+
+    def _new_start(self, kind):
+        self._start_path = (
+            self.state
+            / "cache/session-starts"
+            / f"{kind}-{os.getpid()}-{uuid.uuid4().hex[:12]}.json"
+        )
+        return self._start_path
+
     def start(
         self,
         record,
@@ -628,6 +650,7 @@ class PlayerHost:
             data = json.loads(record.read_bytes())
             if data.get("schema") != "arkrogue-prepared-battle-v1":
                 raise ValueError("开战必须提供完整单场准备记录")
+            self._clear_start()
             path = record
             if lua_script is not None:
                 if (
@@ -637,7 +660,7 @@ class PlayerHost:
                     or scout_interval is not None
                 ):
                     raise ValueError("Lua 脚本会话不能与作战轴、侦察或录像回放混用")
-                path = self.state / "cache/session-starts/lua.json"
+                path = self._new_start("lua")
                 atomic_json(
                     path,
                     {
@@ -656,7 +679,7 @@ class PlayerHost:
                     raise ValueError("空过侦察需要独立的无头场次")
                 if type(scout_interval) is not int or not 1 <= scout_interval < 2**31:
                     raise ValueError("采样间隔必须是正整数且小于 2^31")
-                path = self.state / "cache/session-starts/scout.json"
+                path = self._new_start("scout")
                 atomic_json(
                     path,
                     {
@@ -820,7 +843,7 @@ class PlayerHost:
             }
 
     def failure(self, message, *, code, phase):
-        log = self.layout.runtime / "arkrogue-startup.log"
+        log = self.runtime_directory / "arkrogue-startup.log"
         native_reason = None
         started_ns = self._process.started_ns
         if started_ns is not None:
@@ -889,4 +912,5 @@ class PlayerHost:
             finally:
                 self._process.release()
                 self._invalidate()
+                self._clear_start()
                 self._last = {"state": "stopped"}

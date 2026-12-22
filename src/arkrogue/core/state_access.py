@@ -1,4 +1,4 @@
-"""Keep one writing process tree attached to a real user-data directory."""
+"""Coordinate state readers, maintenance and Player slots."""
 
 from contextlib import contextmanager
 import ctypes as c
@@ -7,6 +7,18 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+from dataclasses import dataclass
+import time
+from .layout import ResourceLayout
+
+
+class Overlapped(c.Structure):
+    _fields_ = [
+        ("internal", c.c_size_t),
+        ("high", c.c_size_t),
+        ("offset", c.c_uint64),
+        ("event", w.HANDLE),
+    ]
 
 
 class FileIdentity(c.Structure):
@@ -43,6 +55,21 @@ def kernel():
     api.CloseHandle.argtypes = [w.HANDLE]
     api.GetFileInformationByHandle.argtypes = [w.HANDLE, c.POINTER(FileIdentity)]
     api.SetHandleInformation.argtypes = [w.HANDLE, w.DWORD, w.DWORD]
+    api.LockFileEx.argtypes = [
+        w.HANDLE,
+        w.DWORD,
+        w.DWORD,
+        w.DWORD,
+        w.DWORD,
+        c.POINTER(Overlapped),
+    ]
+    api.UnlockFileEx.argtypes = [
+        w.HANDLE,
+        w.DWORD,
+        w.DWORD,
+        w.DWORD,
+        c.POINTER(Overlapped),
+    ]
     return api
 
 
@@ -68,8 +95,74 @@ def process_running(pid):
         api.CloseHandle(handle)
 
 
+def _open_lock(api, path, shared, timeout, *, state=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Byte locks belong to the opening process. Share restrictions also
+    # protect inherited handles after that process closes its own copy.
+    access = 0x80000000 if state and shared else 0xC0000000
+    handle = api.CreateFileW(str(path), access, 1 if state else 7, None, 4, 0x80, None)
+    if handle == c.c_void_p(-1).value:
+        raise c.WinError(c.get_last_error())
+    deadline = time.monotonic() + timeout
+    try:
+        while not api.LockFileEx(
+            handle, 1 if shared else 3, 0, 1, 0, c.byref(Overlapped())
+        ):
+            error = c.get_last_error()
+            if error != 33:
+                raise c.WinError(error)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"文件正在使用：{path}")
+            time.sleep(0.025)
+        return handle
+    except BaseException:
+        api.CloseHandle(handle)
+        raise
+
+
+def _release(api, handle):
+    api.UnlockFileEx(handle, 0, 1, 0, c.byref(Overlapped()))
+    api.CloseHandle(handle)
+
+
+@contextmanager
+def file_lock(path, *, timeout=120.0):
+    api = kernel()
+    handle = _open_lock(api, Path(path), False, timeout)
+    try:
+        yield
+    finally:
+        _release(api, handle)
+
+
+@dataclass(frozen=True)
+class RuntimeSlot:
+    index: int
+    directory: Path
+
+
+@contextmanager
+def acquire_runtime_slot(state, *, max_slots=16):
+    layout = ResourceLayout(Path(state))
+    api = kernel()
+    for index in range(max_slots):
+        try:
+            handle = _open_lock(
+                api, layout.runtime_root / f".slot-{index}.lock", False, 0
+            )
+        except TimeoutError:
+            continue
+        try:
+            yield RuntimeSlot(index, layout.runtime_slot(index))
+        finally:
+            _release(api, handle)
+        return
+    raise RuntimeError(f"全部 {max_slots} 个 Player 运行槽位正在使用")
+
+
 class StateLease:
-    def __init__(self, root):
+    def __init__(self, root, *, shared=False):
+        self.shared = shared
         self.root = Path(root).resolve()
         self.api = kernel()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -79,6 +172,9 @@ class StateLease:
             inherited
             and Path(os.environ.get("ARKROGUE_STATE_ROOT", "")).resolve() == self.root
         ):
+            self.shared = os.environ.get("ARKROGUE_STATE_SHARED") == "1"
+            if self.shared and not shared:
+                raise OSError("共享租约不能升级为独占租约")
             self.handle = int(inherited)
             probe = self.api.CreateFileW(str(path), 0x80000000, 7, None, 3, 0x80, None)
             if probe == c.c_void_p(-1).value:
@@ -91,10 +187,9 @@ class StateLease:
             if not self.api.SetHandleInformation(self.handle, 1, 0):
                 raise c.WinError(c.get_last_error())
         else:
-            self.handle = self.api.CreateFileW(
-                str(path), 0xC0000000, 1, None, 4, 0x80, None
-            )
-            if self.handle == c.c_void_p(-1).value:
+            try:
+                self.handle = _open_lock(self.api, path, shared, 0, state=True)
+            except OSError:
                 raise OSError(
                     "用户数据目录正在被另一个实例使用，或目录不可写：" + str(self.root)
                 )
@@ -105,14 +200,23 @@ class StateLease:
             self.handle = None
 
 
+def preparation_lease(root):
+    """Standalone conversions need exclusive access. Managed writes already hold the cache lock."""
+    key = (str(Path(root).resolve()).casefold(), threading.get_ident())
+    with _guard:
+        return state_lease(root, shared=key in _leases)
+
+
 @contextmanager
-def state_lease(root):
-    key = str(Path(root).resolve()).casefold()
+def state_lease(root, *, shared=False):
+    key = (str(Path(root).resolve()).casefold(), threading.get_ident())
     with _guard:
         entry = _leases.get(key)
         if entry is None:
-            entry = [StateLease(root), 0]
+            entry = [StateLease(root, shared=shared), 0]
             _leases[key] = entry
+        if entry[0].shared and not shared:
+            raise OSError("共享租约不能升级为独占租约")
         entry[1] += 1
     try:
         yield entry[0]
@@ -125,9 +229,9 @@ def state_lease(root):
 
 
 @contextmanager
-def inherited_lease(root):
+def inherited_lease(root, *, shared=False):
     """Only the lease handle is inherited by a managed child process."""
-    with state_lease(root) as lease, _guard:
+    with state_lease(root, shared=shared) as lease, _guard:
         if not lease.api.SetHandleInformation(lease.handle, 1, 1):
             raise c.WinError(c.get_last_error())
         startup = subprocess.STARTUPINFO()
@@ -136,6 +240,7 @@ def inherited_lease(root):
             yield (
                 startup,
                 {
+                    "ARKROGUE_STATE_SHARED": str(int(lease.shared)),
                     "ARKROGUE_STATE_ROOT": str(lease.root),
                     "ARKROGUE_STATE_LEASE_HANDLE": str(lease.handle),
                 },

@@ -48,6 +48,7 @@
               "wave_started",
               "enemy_spawned",
               "enemy_leaked",
+              "life_point_changed",
               "unit_deployed",
               "unit_died",
               "unit_withdrawn",
@@ -79,6 +80,12 @@
               "null"
             ]
           },
+          "life_point_before": {
+            "type": "integer"
+          },
+          "temp_life_point_before": {
+            "type": "integer"
+          },
           "finish_reason": {
             "type": "integer",
             "minimum": 0
@@ -100,6 +107,75 @@
               "exit_hook",
               "finish_reason"
             ]
+          },
+          "before_life": {
+            "type": "integer"
+          },
+          "after_life": {
+            "type": "integer"
+          },
+          "before_temp": {
+            "type": "integer"
+          },
+          "after_temp": {
+            "type": "integer"
+          },
+          "delta_life": {
+            "type": "integer"
+          },
+          "delta_temp": {
+            "type": "integer"
+          },
+          "same_frame_exited_enemies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "frame": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "instance_uid": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "frame",
+                "instance_uid",
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unit_kind": {
+            "enum": [
+              "operator",
+              "token",
+              "trap",
+              "unknown"
+            ]
+          },
+          "card_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "owner_card_uid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "owner_uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "row": {
+            "type": "integer"
+          },
+          "col": {
+            "type": "integer"
           }
         },
         "required": [
@@ -165,6 +241,12 @@
               "required": [
                 "hp"
               ]
+            },
+            "else": {
+              "properties": {
+                "life_point_before": false,
+                "temp_life_point_before": false
+              }
             }
           },
           {
@@ -216,6 +298,77 @@
               "required": [
                 "message"
               ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "life_point_changed"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "before_life",
+                "after_life",
+                "before_temp",
+                "after_temp",
+                "delta_life",
+                "delta_temp",
+                "same_frame_exited_enemies"
+              ]
+            },
+            "else": {
+              "properties": {
+                "before_life": false,
+                "after_life": false,
+                "before_temp": false,
+                "after_temp": false,
+                "delta_life": false,
+                "delta_temp": false,
+                "same_frame_exited_enemies": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "unit_deployed",
+                    "unit_died",
+                    "unit_withdrawn",
+                    "unit_removed",
+                    "skill_started",
+                    "skill_ended",
+                    "device_triggered"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "unit_kind": false,
+                "card_uid": false,
+                "owner_card_uid": false,
+                "owner_uid": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "unit_deployed"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "row": false,
+                "col": false
+              }
             }
           }
         ]

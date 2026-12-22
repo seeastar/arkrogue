@@ -414,11 +414,13 @@ class ResidentDiscoveryTests(unittest.TestCase):
         self.assertTrue(flags & subprocess.CREATE_NEW_PROCESS_GROUP)
         self.assertFalse(flags & subprocess.DETACHED_PROCESS)
 
-    def test_launch_detached_rejects_duplicate_resident_session(self):
+    def test_explicit_exclusive_check_rejects_duplicate_resident_session(self):
         self.descriptor(101, 91)
         with patch("arkrogue.player.resident.subprocess.Popen") as popen:
+            from arkrogue.player.resident import ensure_no_resident_session
+
             with self.assertRaises(DomainError) as caught:
-                launch_detached(self.state, ["serve"])
+                ensure_no_resident_session(self.state)
 
         popen.assert_not_called()
         self.assertEqual(caught.exception.code, "cli.resident_already_running")

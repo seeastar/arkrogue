@@ -3,6 +3,15 @@
 from arkrogue.player.control_options import DIRECTIONS, SPEED_LEVELS
 
 
+def instance_count(value):
+    from argparse import ArgumentTypeError
+
+    number = int(value)
+    if not 1 <= number <= 16:
+        raise ArgumentTypeError("实例数必须为 1 至 16")
+    return number
+
+
 def add_session_commands(commands):
     group_help = {
         "control": "实时控制战斗（需启动时带 --enable-control）",
@@ -59,6 +68,10 @@ def add_session_commands(commands):
         for name in actions:
             sub = action.add_parser(name, help=action_help[name])
             sub.add_argument("--json", action="store_true", help="以 JSON 格式输出")
+            if name == "quit":
+                sub.add_argument(
+                    "--all", action="store_true", help="退出当前数据目录的全部常驻会话"
+                )
             if name == "units":
                 sub.add_argument(
                     "kind", choices=("character", "enemy"), help="单位集合类型"
@@ -113,7 +126,13 @@ def add_session_commands(commands):
 
 def session_command(args, service, publish):
     if args.command == "session":
-        publish(service.session(args.action, pid=args.pid))
+        publish(
+            service.session(
+                args.action,
+                pid=args.pid,
+                **({"all_sessions": True} if getattr(args, "all", False) else {}),
+            )
+        )
         return
     dispatch = service.observe if args.command == "observe" else service.control
     arguments = {

@@ -14,6 +14,7 @@ class ResourceBridge(Protocol):
         version,
         record: Path,
         *,
+        runtime_directory: Path | None = None,
         deployed_files: dict,
         incremental: bool,
         scene_pairs_output: Path | None = None,
@@ -25,6 +26,7 @@ class ResourceBridge(Protocol):
         owner: str,
         record: Path,
         *,
+        runtime_directory: Path | None = None,
         runtime: bool,
         records: bool,
     ) -> PreparationUse: ...

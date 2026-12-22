@@ -11,9 +11,9 @@ from arkrogue.core.files import atomic_json
 
 def _ledger_lock(ledger_path: Path):
     """Lightweight advisory lock helper shared with research_store."""
-    from contextlib import nullcontext
+    from arkrogue.core.state_access import file_lock
 
-    return nullcontext()
+    return file_lock(ledger_path.with_name(ledger_path.name + ".lock"))
 
 
 def record_experiment(
@@ -94,7 +94,10 @@ def record_experiment(
     }
     ledger = Path(ledger)
     ledger.parent.mkdir(parents=True, exist_ok=True)
-    with ledger.open("a", encoding="utf-8", newline="\n") as stream:
+    with (
+        _ledger_lock(ledger),
+        ledger.open("a", encoding="utf-8", newline="\n") as stream,
+    ):
         stream.write(
             json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
         )

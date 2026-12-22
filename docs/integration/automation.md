@@ -59,7 +59,7 @@ Python 脚本可使用 `arkrogue.player.session_client.BattleSessionClient(pid)`
 ### `observe` — 只读观察当前战斗（Observation API v1）
 
 ```powershell
-arkrogue observe [--pid <PID>] <snapshot | waves | units <character|enemy> [--offset N] | events [--after N]> [--json]
+arkrogue observe [--pid <PID>] <snapshot | waves | units <character|enemy> [--offset N] | devices [--offset N] | cards [--offset N] | events [--after N]> [--json]
 ```
 
 `observe` 和 `control` 省略 `--pid` 时，自动使用当前数据目录下唯一的常驻会话。使用 `run` 启动单场时，从 `ready` 事件读取 `pid` 并显式传入。
@@ -68,6 +68,8 @@ arkrogue observe [--pid <PID>] <snapshot | waves | units <character|enemy> [--of
 | --- | --- | --- | --- |
 | `snapshot` | — | — | 获取当前状态、帧号、逻辑时间、暂停状态、波次与关卡信息 |
 | `units` | `kind`（`character` 或 `enemy`，必填）、`--offset <整数>` | `0` | 分页读取场上我方或敌方单位属性（每页最多 32 条，按返回的 `next_offset` 续读） |
+| `devices` | `--offset <整数>` | `0` | 分页读取场上装置位置与状态 |
+| `cards` | `--offset <整数>` | `0` | 分页读取待部署手牌（含召唤物手牌）费用、冷却与数量 |
 | `waves` | — | — | 读取各波次调度组、计划出怪数量与已出场数量 |
 | `events` | `--after <整数>` | `0` | 按游标增量读取生命周期、波次与敌人事件（按 `next_cursor` 续读） |
 

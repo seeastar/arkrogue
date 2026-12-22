@@ -54,6 +54,29 @@ class ScoutReportTests(unittest.TestCase):
             "snapshots": [dict(frame=30, tag="terminal", state=state)],
         }
 
+    def test_exit_hook_life_values_are_optional_and_specific_to_leaks(self):
+        event = self.report["events"][1]
+        event.update(source="exit_hook", life_point_before=8, temp_life_point_before=0)
+        validate("cli/scout-report.schema.json", self.report)
+        self.report["events"][0]["life_point_before"] = 8
+        with self.assertRaises(DomainError):
+            validate("cli/scout-report.schema.json", self.report)
+
+    def test_device_event_accepts_original_card_identity(self):
+        event = dict(
+            frame=2,
+            kind="device_triggered",
+            instance_uid=54,
+            id="trap_011_ore",
+            unit_kind="trap",
+            card_uid=1,
+        )
+        self.report["events"].append(event)
+        validate("cli/scout-report.schema.json", self.report)
+        event["unit_kind"] = "unexpected"
+        with self.assertRaises(DomainError):
+            validate("cli/scout-report.schema.json", self.report)
+
     def test_record_matches_request_and_archive(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "battle.json"

@@ -75,7 +75,7 @@ def _validation_flags(parser, *, battle=False):
 
 
 def _parser():
-    from .session_cmd import add_session_commands
+    from .session_cmd import add_session_commands, instance_count
     from .axis_cmd import add_axis_commands
     from .lua_cmd import add_lua_commands
     from .research_cmd import add_research_commands
@@ -157,6 +157,7 @@ def _parser():
     serve = commands.add_parser("serve", help="启动常驻 Player 等待多场战斗提交")
     _source(serve, named=True)
     _battle_flags(serve)
+    serve.add_argument("--count", type=instance_count, help="并行启动的后台常驻实例数")
     serve.add_argument("--topic", help="指定常驻 Player 的主题")
     serve.add_argument(
         "--detach", action="store_true", help="在后台启动，就绪后返回终端"
@@ -511,16 +512,25 @@ def main(argv=None):
             _print_report(result, args, stream=sys.stdout)
             return int(_rejected(result, args.strict))
         elif args.command == "serve":
+            if args.count is not None and (not args.detach or args.spec or args.frozen):
+                raise ValueError("--count 需要 --detach 且不能指定 --spec 或 --frozen")
             if args.detach:
                 from arkrogue.player.resident import launch_detached
 
-                # Strip the flag and abbreviations accepted by argparse.
-                foreground = [
-                    arg
-                    for arg in remaining
-                    if not (arg.startswith("--d") and "--detach".startswith(arg))
-                ]
-                _publish(launch_detached(service.state, foreground))
+                foreground = []
+                tokens = iter(remaining)
+                for arg in tokens:
+                    option, sep, _ = arg.partition("=")
+                    if option.startswith("--d") and "--detach".startswith(option):
+                        continue
+                    if option.startswith("--c") and "--count".startswith(option):
+                        if not sep:
+                            next(tokens)
+                        continue
+                    foreground.append(arg)
+                _publish(
+                    launch_detached(service.state, foreground, count=args.count or 1)
+                )
             else:
                 request = _battle_request(args, service)
                 source = {} if request is None else {request["kind"]: request["value"]}

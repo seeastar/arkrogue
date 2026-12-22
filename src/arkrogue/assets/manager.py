@@ -11,7 +11,7 @@ import threading
 import uuid
 
 from arkrogue.core.runtime_paths import STATE, PYTHON_TOOLS, CODEC_SOURCE
-from arkrogue.core.state_access import state_lease
+from arkrogue.core.state_access import state_lease, file_lock
 from arkrogue.core.layout import ResourceLayout
 from arkrogue.materials.context import material_directory, client_source
 from arkrogue.materials.catalog.data import Catalog, catalog_paths, only_topic
@@ -56,12 +56,17 @@ class AssetManager:
         python_tools=PYTHON_TOOLS,
         codec_source=CODEC_SOURCE,
         runtime_paths=None,
+        slot_index=0,
         topic_resources=None,
     ):
         self.runtime_paths = runtime_paths
         self.topic_resources = topic_resources
         self.layout = ResourceLayout(state)
         self.state = self.layout.state
+        # Preparation records include per-launch timings and are bound by digest.
+        slot = self.layout.runtime_slot(slot_index)
+        self._battles = slot / "battles" if slot_index else self.layout.battles
+        self._inputs = slot / "inputs" if slot_index else self.layout.inputs
         self.python_tools = Path(python_tools)
         self.codec_source = Path(codec_source)
         self._write_lock = threading.RLock()
@@ -77,6 +82,15 @@ class AssetManager:
     @contextmanager
     def _writing(self):
         with self._write_lock, state_lease(self.state):
+            yield
+
+    @contextmanager
+    def _cache_writing(self):
+        with (
+            self._write_lock,
+            state_lease(self.state, shared=True),
+            file_lock(self.state / ".ark-cache.lock"),
+        ):
             yield
 
     def retain(self, owner, references):
@@ -107,7 +121,12 @@ class AssetManager:
                 for path in paths
                 if path.name == "prepared.json"
             ]
-            return prune_preparations(self.state, [*protected, *records])
+            return prune_preparations(
+                self.state,
+                [*protected, *records],
+                cache=self._battles,
+                input_root=self._inputs,
+            )
 
     def version_paths(self, version=None):
         directory = material_directory(state=self.state, version=version)
@@ -171,7 +190,7 @@ class AssetManager:
             metadata=None,
             python_tools=self.python_tools,
             codec_source=self.codec_source,
-            cache_root=self.layout.battles,
+            cache_root=self._battles,
             client=client
             if client is not None
             else client_source(state=self.state, version=version),
@@ -200,7 +219,7 @@ class AssetManager:
         from arkrogue.assets.planning.session import BattlePlanningSession
         from arkrogue.materials.verification import FileVerifier
 
-        with self._writing(), FileVerifier(self.state) as verifier:
+        with self._cache_writing(), FileVerifier(self.state) as verifier:
             args = self._request(
                 frozen_input,
                 version=version,
@@ -237,7 +256,7 @@ class AssetManager:
         from arkrogue.assets.planning.planner import warm_planning_tables
 
         with (
-            state_lease(self.state),
+            self._cache_writing(),
             self.retain("planning", self.version_paths(version)),
             FileVerifier(self.state) as verifier,
         ):
@@ -265,7 +284,7 @@ class AssetManager:
         from arkrogue.assets.conversion.public_service import prepare_public
         from arkrogue.materials.verification import FileVerifier
 
-        with self._writing():
+        with self._cache_writing():
             checkpoint()
             from arkrogue.assets.planning.request import ResourceRequest
 
@@ -307,7 +326,7 @@ class AssetManager:
             identity = hashlib.sha256(
                 json.dumps(frozen, sort_keys=True).encode()
             ).hexdigest()
-            snapshot = self.layout.input(identity)
+            snapshot = self._inputs / self.layout.input(identity).name
             with atomic_output(snapshot, binary=True) as stream:
                 stream.write(raw)
             args = self._request(
@@ -365,7 +384,7 @@ class AssetManager:
         from arkrogue.materials.catalog.battle_details import BattleDetails
         from arkrogue.materials.catalog.store import catalog_reference
 
-        lease = nullcontext() if read_only else state_lease(self.state)
+        lease = nullcontext() if read_only else state_lease(self.state, shared=True)
         with self._details_lock, lease:
             with self._uses_lock:
                 if version is None:
@@ -595,7 +614,9 @@ class AssetManager:
         with self._write_lock:
             return preparation_details(record, state=self.state, context=context)
 
-    def retain_preparation(self, owner, record, *, runtime=False, records=True):
+    def retain_preparation(
+        self, owner, record, *, runtime=False, records=True, runtime_directory=None
+    ):
         with self._write_lock:
             data = json.loads(Path(record).read_bytes())
             inventory = json.loads(Path(data["prepared_resources"]).read_bytes())
@@ -603,7 +624,7 @@ class AssetManager:
             if records:
                 paths.append(Path(record))
             if runtime:
-                paths.append(self.layout.runtime)
+                paths.append(runtime_directory or self.layout.runtime)
             return self.retain(owner, paths)
 
     @contextmanager
@@ -613,7 +634,7 @@ class AssetManager:
         from arkrogue.assets.deploy.scene_pairs import TABLE_NAME
 
         materials, catalog = self.version_paths(version)
-        with self._writing(), FileVerifier(self.state) as verifier:
+        with self._cache_writing(), FileVerifier(self.state) as verifier:
             reader = CatalogReader(
                 materials,
                 catalog / "resources.sqlite",
@@ -659,6 +680,7 @@ class AssetManager:
         version,
         record,
         *,
+        runtime_directory=None,
         deployed_files,
         incremental,
         scene_pairs_output=None,
@@ -672,7 +694,7 @@ class AssetManager:
         from arkrogue.materials.verification import FileVerifier
 
         with (
-            self._writing(),
+            self._cache_writing(),
             (
                 nullcontext(verifier)
                 if verifier is not None
@@ -697,6 +719,7 @@ class AssetManager:
                 scene_pairs_output=scene_pairs_output,
                 verifier=checks,
                 install_runtime=install_runtime,
+                runtime_directory=runtime_directory,
             )
             return result, {
                 **result["metrics"],
@@ -706,7 +729,7 @@ class AssetManager:
     def mark_verified(self, root):
         from arkrogue.assets.deploy.storage import mark_verified
 
-        with self._writing():
+        with self._cache_writing():
             mark_verified(root)
 
     def inventory(self):
@@ -738,13 +761,30 @@ class AssetManager:
 
     def _cleanup_identity(self, relative):
         from arkrogue.materials.verification import file_identity
+        from arkrogue.assets.deploy.storage import slot_resource_link
 
         root = self.state / relative
-        paths = [root, *sorted(root.rglob("*"))] if root.is_dir() else [root]
-        for path in paths:
-            if path.is_symlink() or path.is_junction():
-                raise ValueError(f"清理目录包含重解析链接，请人工检查：{path}")
-        return tuple((self.layout.relative(p), file_identity(p.stat())) for p in paths)
+        if root.is_symlink() or root.is_junction():
+            raise ValueError(f"清理目录包含重解析链接，请人工检查：{root}")
+
+        identities = []
+        for path, folders, files in root.walk() if root.is_dir() else ():
+            for name in sorted(folders + files):
+                child = path / name
+                if slot_resource_link(self.state, child):
+                    if name in folders:
+                        folders.remove(name)
+                    identities.append(
+                        (str(child.readlink()), file_identity(child.lstat()))
+                    )
+                elif child.is_symlink() or child.is_junction():
+                    raise ValueError(f"清理目录包含重解析链接，请人工检查：{child}")
+                else:
+                    identities.append(
+                        (self.layout.relative(child), file_identity(child.stat()))
+                    )
+            folders.sort()
+        return ((self.layout.relative(root), file_identity(root.stat())), *identities)
 
     def plan_cleanup(
         self,
@@ -835,6 +875,9 @@ class AssetManager:
     def cleanup(self, plan, *, before_delete=None):
         from arkrogue.assets.deploy.storage import cleanup_targets, remove_managed
 
+        with self._uses_lock:
+            if any(self._protected(self.state / p) for p in plan.targets):
+                raise ValueError("资源清理条件已变化，请重新查看本地存储")
         with self._writing():
             if plan.state != self.state:
                 raise ValueError("清理计划不属于当前用户数据目录")

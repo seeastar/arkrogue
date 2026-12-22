@@ -58,6 +58,46 @@ def _resident_sessions(state, *, prune=True):
             yield pid, data
 
 
+def list_resident_sessions(state, *, prune=True):
+    return [
+        dict(
+            pid=pid,
+            **{
+                k: data.get(k)
+                for k in (
+                    "topic_id",
+                    "headless",
+                    "speed_scale",
+                    "runtime_slot",
+                    "state",
+                )
+            },
+        )
+        for pid, data in sorted(_resident_sessions(state, prune=prune))
+    ]
+
+
+def find_idle_residents(state, *, topic_id, headless=True, speed_scale=None, pids=None):
+    from .protocol import PlayerState
+
+    result = []
+    for item in list_resident_sessions(state):
+        pid = item["pid"]
+        if item["topic_id"] != topic_id or (pids is not None and pid not in pids):
+            continue
+        try:
+            status = submit(state, pid, {"operation": "status"})
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if (
+            status.get("state") == PlayerState.EnvironmentReady
+            and status.get("headless") == headless
+            and (speed_scale is None or status.get("speed_scale") == speed_scale)
+        ):
+            result.append(pid)
+    return result
+
+
 def discover_resident_pid(state):
     pids = sorted(pid for pid, _ in _resident_sessions(state))
     if not pids:
@@ -109,8 +149,28 @@ def _detached_failure(log_path):
     return None
 
 
-def launch_detached(state, arguments):
-    ensure_no_resident_session(state)
+def launch_detached(state, arguments, *, count=1):
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not 1 <= count <= 16:
+        raise ValueError("--count 范围为 1 至 16")
+    if count == 1:
+        return _launch_one(state, arguments)
+    with ThreadPoolExecutor(count) as pool:
+        futures = [pool.submit(_launch_one, state, arguments) for _ in range(count)]
+    try:
+        return {"sessions": [f.result() for f in futures]}
+    except BaseException:
+        for f in futures:
+            if not f.exception():
+                try:
+                    submit(state, f.result()["pid"], {"operation": "quit"})
+                except (OSError, ValueError, RuntimeError):
+                    pass
+        raise
+
+
+def _launch_one(state, arguments):
     log_path = _session_directory(state) / f"serve-{uuid4().hex}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("xb") as log:
@@ -222,6 +282,9 @@ class ResidentEndpoint:
                     "resident": self.start is not None,
                     "topic_id": self.topic_id,
                     "state": self.host.snapshot()["state"],
+                    "runtime_slot": self.host.runtime_directory.name,
+                    "headless": self.host.snapshot()["headless"],
+                    "speed_scale": self.host.snapshot()["speed_scale"],
                 },
             )
         except BaseException:

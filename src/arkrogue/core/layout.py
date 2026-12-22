@@ -157,7 +157,14 @@ class ResourceLayout:
 
     @property
     def runtime(self):
-        return self.state / "runtime/player"
+        return self.runtime_slot()
+
+    @property
+    def runtime_root(self):
+        return self.state / "runtime"
+
+    def runtime_slot(self, slot_index=0):
+        return self.runtime_root / (f"player-w{slot_index}" if slot_index else "player")
 
     @property
     def launches(self):

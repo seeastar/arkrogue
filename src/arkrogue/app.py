@@ -39,7 +39,7 @@ class ArkRogue:
     def __exit__(self, *exc):
         self.close()
 
-    def _resources(self, unity=None):
+    def _resources(self, unity=None, *, slot_index=0):
         from arkrogue.assets.manager import AssetManager
         from arkrogue.spec.topics.registry import get_topic
 
@@ -51,6 +51,7 @@ class ArkRogue:
         return AssetManager(
             state=self.state,
             runtime_paths=paths,
+            slot_index=slot_index,
             topic_resources=lambda topic_id: get_topic(topic_id).resources,
             python_tools=paths.dependencies / "python-tools",
             codec_source=paths.dependencies / "ark-unpacker-lz4ak/src",
@@ -95,6 +96,7 @@ class ArkRogue:
         headless=False,
         speed_scale=1.0,
         review=False,
+        runtime_directory=None,
     ):
         from arkrogue.player.host import PlayerHost
 
@@ -109,6 +111,7 @@ class ArkRogue:
             enable_battle_commands=control,
             enable_diagnostics=diagnostics,
             authenticate_host=False,
+            runtime_directory=runtime_directory,
         )
         try:
             request = resources.scope_request(version, "public", topic_id=topic_id)
@@ -123,7 +126,7 @@ class ArkRogue:
     def status(self):
         from arkrogue.assets.deploy.unity_runtime import resolve_unity_runtime
         from arkrogue.materials.catalog.data import Catalog
-        from arkrogue.player.resident import _resident_sessions
+        from arkrogue.player.resident import list_resident_sessions
 
         version = None
         material_issue = None
@@ -148,14 +151,7 @@ class ArkRogue:
             )
             if version
             else [],
-            "sessions": [
-                {
-                    "pid": pid,
-                    "topic_id": session.get("topic_id"),
-                    "state": session["state"],
-                }
-                for pid, session in sorted(_resident_sessions(self.state, prune=False))
-            ],
+            "sessions": list_resident_sessions(self.state, prune=False),
         }
 
     def setup(self, client=None, unity_runtime=None, allow_download=True):
@@ -1007,12 +1003,16 @@ class ArkRogue:
 
     def sweep_lua(
         self,
-        script_path,
-        spec,
-        grid,
+        script_path=None,
+        spec=None,
+        grid=None,
         *,
         pid=None,
         speed_scale=16,
+        workers=1,
+        pids=None,
+        use_residents=False,
+        on_error=None,
         on_result=None,
         prepare=None,
         on_started=None,
@@ -1029,12 +1029,17 @@ class ArkRogue:
         )
         from arkrogue.player.research_store import canonical_params_sha256
 
-        script = load_lua_script(script_path)
+        scripts = {}
         selections = []
         jobs = []
-        for candidate, selected, params in grid_cases(spec, grid):
+        for candidate, selected, params, path, label in grid_cases(
+            spec, grid, default_script=script_path
+        ):
+            if path not in scripts:
+                scripts[path] = load_lua_script(path)
+            script = scripts[path]
             frozen = self._frozen(dict(kind="spec", value=candidate))
-            selections.append((selected, params))
+            selections.append((selected, params, script["path"], label))
             jobs.append(
                 (
                     frozen,
@@ -1047,18 +1052,44 @@ class ArkRogue:
             )
         rows = []
 
-        def collect(index, frozen, finished, report):
-            selected, params = selections[index]
-            report["params"] = params
-            row = dict(
+        def selection(index, frozen):
+            selected, params, path, label = selections[index]
+            return dict(
                 case=index + 1,
                 seed=frozen["roguelike"]["seed"],
-                candidate_key=candidate_key(selected, params),
+                candidate_key=candidate_key(
+                    selected,
+                    params,
+                    script_id=path if len(scripts) > 1 else None,
+                    label=label,
+                ),
+                script=path,
+                label=label,
+                params=params,
+                operator_overrides=selected,
+            )
+
+        def failed(index, frozen, error):
+            if on_error:
+                on_error(index, frozen, error)
+            rows.append(
+                dict(
+                    **selection(index, frozen),
+                    **error,
+                    config_match=False,
+                    progress={"outcome": "error"},
+                )
+            )
+
+        def collect(index, frozen, finished, report):
+            fields = selection(index, frozen)
+            params = fields["params"]
+            report["params"] = params
+            row = dict(
+                **fields,
                 **ranking_metrics(report),
                 config_match=report.get("params_sha256")
                 == canonical_params_sha256(params),
-                params=params,
-                operator_overrides=selected,
                 progress=report["progress"],
                 pid=report["pid"],
                 session=report["session"],
@@ -1075,72 +1106,46 @@ class ArkRogue:
             speed_scale=speed_scale,
             prepare=prepare,
             on_started=on_started,
+            workers=workers,
+            pids=pids,
+            use_residents=use_residents,
+            on_error=failed,
         )
+        rows.sort(key=lambda r: r["case"])
         annotate_neighbors(rows)
         if len(grid.get("seeds", [])) > 1:
             rows = aggregate_seed_runs(rows)
         return sorted(rows, key=rank_key)
 
     def run_lua_batch(
-        self, jobs, collect, *, pid=None, speed_scale=16, prepare=None, on_started=None
+        self,
+        jobs,
+        collect,
+        *,
+        workers=1,
+        pid=None,
+        pids=None,
+        use_residents=False,
+        speed_scale=16,
+        prepare=None,
+        on_started=None,
+        on_error=None,
     ):
-        """Run ordered (frozen input, script payload) pairs on one headless Player."""
-        from arkrogue.player.lua_runner import read_lua_report
-        from arkrogue.player.scout import wait_for_record
+        from arkrogue.player.pool import run_lua_pool
 
-        if not jobs:
-            return
-        records_dir = self.state / "records"
-
-        def execute(start, status):
-            player_pid = status()["pid"]
-            for index, (frozen, script) in enumerate(jobs):
-                if prepare:
-                    script = prepare(index, frozen, script)
-                accepted = start(dict(kind="frozen", value=frozen, lua_script=script))
-                if on_started:
-                    on_started(script, player_pid, accepted["session"])
-                finished = wait_for_record(
-                    status,
-                    player_pid,
-                    accepted["session"],
-                    records_dir=records_dir,
-                    experiment_id=script.get("experiment_id"),
-                    expected_script_sha256=script["sha256"],
-                    expected_frozen=frozen,
-                    expected_params_sha256=script.get("params_sha256"),
-                )
-                report = read_lua_report(
-                    finished,
-                    frozen,
-                    script,
-                    experiment_id=script.get("experiment_id"),
-                    params_sha256=script.get("params_sha256"),
-                )
-                report["_archive_path"] = str(finished["record"])
-                report["_report_path"] = str(
-                    Path(finished["record"]).with_suffix(".lua.json")
-                )
-                collect(index, frozen, finished, report)
-
-        if pid is None:
-            self._run(
-                None,
-                resident=True,
-                headless=True,
-                speed_scale=speed_scale,
-                topic_id=jobs[0][0]["roguelike"]["topic_id"],
-                publish=None,
-                batch=execute,
-            )
-        else:
-            status = self.session(pid=pid)
-            if not status.get("headless") or status["speed_scale"] != speed_scale:
-                raise ValueError("扫参需要倍率一致的无头常驻 Player")
-            execute(
-                lambda request: self.session("start", pid=pid, **request),
-                lambda: self.session(pid=pid),
-            )
+        return run_lua_pool(
+            self,
+            jobs,
+            collect,
+            workers=workers,
+            pid=pid,
+            pids=pids,
+            use_residents=use_residents,
+            speed_scale=speed_scale,
+            prepare=prepare,
+            on_started=on_started,
+            on_error=on_error,
+        )
 
     def replay_axis(self, frozen, context, *, publish, timeout):
         self._run(
@@ -1164,9 +1169,6 @@ class ArkRogue:
         )
 
     def serve(self, spec=None, *, frozen=None, topic_id=None, publish=None, **flags):
-        from arkrogue.player.resident import ensure_no_resident_session
-
-        ensure_no_resident_session(self.state)
         request = (
             _battle_request(spec, frozen)
             if spec is not None or frozen is not None
@@ -1178,7 +1180,22 @@ class ArkRogue:
         snapshot = self._frozen(_battle_request(spec, frozen))
         return self.session("start", pid=pid, kind="frozen", value=snapshot)
 
-    def session(self, action="status", *, pid=None, **data):
+    def session(self, action="status", *, pid=None, all_sessions=False, **data):
+        if all_sessions:
+            from arkrogue.player.resident import list_resident_sessions
+
+            if action != "quit" or pid is not None:
+                raise ValueError("--all 仅用于 session quit，且不能与 --pid 同用")
+            results = []
+            for item in list_resident_sessions(self.state):
+                target = item["pid"]
+                try:
+                    results.append(
+                        dict(pid=target, result=self.session("quit", pid=target))
+                    )
+                except (OSError, RuntimeError, ValueError) as error:
+                    results.append(dict(pid=target, error=str(error)))
+            return {"sessions": results}
         if action not in {"status", "start", "end", "restart", "quit"}:
             raise ValueError("未知会话操作")
         pid = pid if pid is not None else discover_resident_pid(self.state)
@@ -1233,12 +1250,16 @@ class ArkRogue:
         from arkrogue.assets.conversion.store import close_conversion_session
         from arkrogue.assets.deploy.unity_runtime import resolve_unity_runtime
         from arkrogue.assets.planning.planner import close_planning_cache
-        from arkrogue.core.state_access import state_lease
+        from arkrogue.core.state_access import state_lease, acquire_runtime_slot
         from arkrogue.materials.verification import FileVerifier
         from arkrogue.player.resident import ResidentEndpoint
 
         publish = publish or (lambda value: None)
-        with state_lease(self.state):
+
+        with (
+            state_lease(self.state, shared=True),
+            acquire_runtime_slot(self.state) as slot,
+        ):
             version = self._version()
             if request is not None:
                 frozen = self._frozen(request)
@@ -1252,14 +1273,20 @@ class ArkRogue:
                 unity = resolve_unity_runtime(
                     self.state, allow_download=False, verifier=verifier
                 )
-            resources = self._resources(unity)
+            resources = self._resources(unity, slot_index=slot.index)
             caches = (
                 {"planning_cache": {}, "conversion_session": {}} if resident else {}
             )
             try:
-                with self._host(resources, version, topic_id=topic_id, **flags) as host:
+                with self._host(
+                    resources,
+                    version,
+                    topic_id=topic_id,
+                    runtime_directory=slot.directory,
+                    **flags,
+                ) as host:
                     if axis is not None:
-                        player = self.state / "runtime/player/ArkRoguePlayer.exe"
+                        player = slot.directory / "ArkRoguePlayer.exe"
                         with player.open("rb") as stream:
                             axis["identity"]["player_build_sha256"] = (
                                 hashlib.file_digest(stream, "sha256").hexdigest()

@@ -26,7 +26,7 @@ class FileVerifier:
             self.layout.materials_root,
             self.layout.catalog_root,
             self.layout.stores,
-            self.layout.runtime,
+            self.layout.runtime_root,
             self.layout.unity_runtime_root,
         )
         self.force = force
@@ -39,7 +39,9 @@ class FileVerifier:
     def __enter__(self):
         path = self.layout.verification
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, isolation_level=None)
+        self.connection = sqlite3.connect(path, timeout=30, isolation_level=None)
+        self.connection.execute("PRAGMA busy_timeout=30000")
+        self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute(
             "CREATE TABLE IF NOT EXISTS verified("
             "path TEXT, algorithm TEXT, digest TEXT, identity TEXT NOT NULL, "
