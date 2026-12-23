@@ -536,7 +536,7 @@ class UnitsPlanningMixin:
                 )
                 for master in selected["battle_masters"]:
                     definition = masters[master["id"]]
-                    self.add(definition["source"], "所选机械师战斗精通")
+                    self.add(definition["source"], "所选干员战斗精通")
                     candidate = next(
                         c
                         for c in definition["candidates"]

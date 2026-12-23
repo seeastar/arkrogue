@@ -27,6 +27,11 @@ from arkrogue.spec.diagnostics import (
 
 from .topics.registry import get_topic
 
+_TOPIC_BATTLE_MASTER_CHARS = {
+    "rogue_6": {"char_4230_mcnist"},
+    "rogue_5": {"char_4195_radian"},
+}
+
 SPEC_SCHEMA = "cli/battle-spec.schema.json"
 
 
@@ -87,7 +92,29 @@ def has_hunting_variant(catalog, selection):
     ) and bool(stage_choices(catalog, **{**selection, "is_hunting": True})["items"])
 
 
-def _operator(row, defaults, catalog, index):
+def _battle_masters(row, operator, catalog, topic_id, path):
+    selected = row.get("battle_masters", "max")
+    if selected is None or selected == []:
+        return []
+    if operator["id"] not in _TOPIC_BATTLE_MASTER_CHARS.get(topic_id, ()):
+        if "battle_masters" in row:
+            raise ConfigurationError(
+                "该干员在当前主题不能使用战斗精通", path=path + "/battle_masters"
+            )
+        return []
+    if selected != "max":
+        return selected
+    masters = [
+        {"id": key, "level": max(c["level"] for c in definition["candidates"])}
+        for key, definition in sorted(catalog.master_definitions().items())
+        if definition["charId"] == operator["id"]
+    ]
+    if not masters:
+        raise ConfigurationError("缺少战斗精通数据", path=path + "/battle_masters")
+    return masters
+
+
+def _operator(row, defaults, catalog, index, topic_id):
     path = f"/operators/{index}"
     key = resolve_name(
         row["id"], catalog_collection(catalog.data, "operators"), path + "/id"
@@ -160,6 +187,9 @@ def _operator(row, defaults, catalog, index):
         else:
             module = None
     operator["module"] = module or None
+    masters = _battle_masters(row, operator, catalog, topic_id, path)
+    if masters:
+        operator["battle_masters"] = masters
     return operator
 
 
@@ -194,7 +224,7 @@ def _operators(spec, catalog, diagnostics):
         if not diagnostics.usable(path):
             continue
         operator = diagnostics.check(
-            path, lambda: _operator(row, defaults, catalog, index)
+            path, lambda: _operator(row, defaults, catalog, index, spec.get("topic_id"))
         )
         if operator is None:
             continue
@@ -324,6 +354,8 @@ def inspect_spec(spec, catalog, *, overrides=None, stage_details=None):
     )
     summary = configuration_summary(config, catalog, compiled=compiled)
     for row, operator in zip(summary["operators"], config["operators"]):
+        if operator.get("battle_masters"):
+            row["battle_masters"] = operator["battle_masters"]
         row.update(
             {
                 field: operator[field]

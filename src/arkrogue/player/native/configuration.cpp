@@ -390,8 +390,11 @@ OperatorInput ReadOperator(JsonInput& json, Object* row) {
         std::set<std::string> seen;
         for (auto* master : json.Array(row, "battle_masters")) {
             BattleMasterInput value{json.Text(master, "id"), json.Integer(master, "level", 1)};
-            if (op.id != "char_4230_mcnist" || value.level > 3 ||
-                (value.id != "master_mcnist_2" && value.id != "master_mcnist_3") || !seen.insert(value.id).second) {
+            const bool supported_mcnist = op.id == "char_4230_mcnist" &&
+                (value.id == "master_mcnist_2" || value.id == "master_mcnist_3");
+            const bool supported_radian = op.id == "char_4195_radian" && value.id == "master_radian_6";
+            if ((!supported_mcnist && !supported_radian) || value.level < 1 || value.level > 3 ||
+                !seen.insert(value.id).second) {
                 throw std::runtime_error("Unsupported or repeated battle mastery");
             }
             op.battle_masters.push_back(std::move(value));

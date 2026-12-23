@@ -537,6 +537,7 @@ class StagesPlanningMixin:
     def audio(self, resource_context=None, *, include_duel=False):
         from arkrogue.materials.catalog.audio_data import (
             character_voice_roots,
+            is_optional_voice_asset,
             originally_absent_clip,
             plan_battle_audio,
         )
@@ -573,8 +574,12 @@ class StagesPlanningMixin:
             assets_many = getattr(self.index, "assets_many", None)
             if assets_many is not None:
                 assets_many(root["logical_name"] for root in self.audio_plan["roots"])
+            voice_roots = {}
             for root in self.audio_plan["roots"]:
-                if originally_absent_clip(root, self.index):
+                name = root["logical_name"]
+                if is_optional_voice_asset(name):
+                    voice_roots[name] = root
+                elif originally_absent_clip(root, self.index):
                     self.audio_plan.setdefault("unavailable_original_clips", []).append(
                         root
                     )
@@ -591,9 +596,12 @@ class StagesPlanningMixin:
                     }
                     for skin in self.voice_skins.values()
                 ]
-                voice_roots = character_voice_roots(voices, skins)
-                self.audio_plan["character_voice_roots"] = voice_roots
-                self.add_character_voice_roots(voice_roots)
+                for root in character_voice_roots(voices, skins):
+                    voice_roots[root["logical_name"]] = root
+            if voice_roots or self.voice_skins:
+                roots = list(voice_roots.values())
+                self.audio_plan["character_voice_roots"] = roots
+                self.add_character_voice_roots(roots)
             for issue in self.audio_plan["issues"]:
                 self.issue(issue["subject"], issue["reason"])
         except DomainError:

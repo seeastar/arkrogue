@@ -70,6 +70,13 @@ _VOICE_GROUP_PATHS = {
 
 
 BOOTSTRAP_AUDIO_SCRIPT_ID = 17532
+_OPTIONAL_VOICE_PREFIXES = tuple(
+    f"audio/sound_beta_2/{group}/" for group in _VOICE_GROUP_PATHS.values()
+)
+
+
+def is_optional_voice_asset(logical_name: str) -> bool:
+    return logical_name.startswith(_OPTIONAL_VOICE_PREFIXES)
 
 
 def character_voice_roots(table, skins):

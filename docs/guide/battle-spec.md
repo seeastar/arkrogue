@@ -73,6 +73,7 @@
 | `level` | `defaults` / `operators[]` | 否 | 整数 `1`–`100` 或 `"max"` | `"max"`（当前精英化阶段满级） | 干员等级；不得超过所选精英化阶段上限 |
 | `skill_level` | `defaults` / `operators[]` | 否 | 整数 `1`–`7` | `7`（自动夹紧到上限） | 通用技能等级 |
 | `mastery` | `defaults` / `operators[]` | 否 | 整数 `0`–`3` | `0`（自动夹紧到上限） | 技能专精等级 |
+| `battle_masters` | `operators[]` | 否 | `"max"`、`null` 或对象数组 | 黑流树海（`rogue_6`）的机械师和界园（`rogue_5`）的电弧默认启用全部最高等级战斗精通 | `"max"` 启用全部最高等级，`[]` 或 `null` 关闭。非空数组只启用列出的精通，如 `[{"id":"master_radian_6","level":2}]`。等级为 1–3，编号不能重复。其他干员或主题组合不能启用 |
 | `module` | `defaults` / `operators[]` | 否 | `0`、`null`、`"max"` 或 `{"id": "<模组ID>", "level": 1..3}` | `null`（不装备模组） | 模组配置（见下方规则） |
 | `trust` | `defaults` / `operators[]` | 否 | 整数 `0`–`200` | `200` | 信赖百分比 |
 | `potential` | `defaults` / `operators[]` | 否 | 整数 `1`–`6` | `1` | 潜能等级 |

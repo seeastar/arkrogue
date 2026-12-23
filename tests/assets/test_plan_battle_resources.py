@@ -3055,7 +3055,7 @@ class ResourcePlanningTests(unittest.TestCase):
         self.assertIn("missing", planner.issues[0]["reason"])
 
     def plan_character_voice(
-        self, *, missing=(), invalid=(), required=False, theme=None
+        self, *, missing=(), invalid=(), required=False, theme=None, audio_db=False
     ):
         index = ResourceIndex.__new__(ResourceIndex)
         index._asset_cache = {}
@@ -3076,6 +3076,12 @@ class ResourcePlanningTests(unittest.TestCase):
             INSERT INTO assets VALUES ('battle/required', 2, 'required.prefab');
         """)
 
+        voice = "audio/sound_beta_2/voice_en/char_1012_skadi2/skill"
+        if audio_db:
+            index.connection.execute(
+                "INSERT INTO assets VALUES (?, 1, 'skill.wav')", (voice,)
+            )
+
         def bundle(name):
             if name in missing:
                 raise FileNotFoundError(name)
@@ -3091,7 +3097,7 @@ class ResourcePlanningTests(unittest.TestCase):
             {"catalog_sha256": "catalog"}, {}, index, materials, None, None, None
         )
         planner.level_data = {}
-        planner.voice_skins = {"character": {}}
+        planner.voice_skins = {} if audio_db else {"character": {}}
         roots = [
             {"logical_name": f"audio/voice/{cue}", "reason": cue}
             for cue in ("deploy", "skill", "unindexed")
@@ -3106,7 +3112,12 @@ class ResourcePlanningTests(unittest.TestCase):
             ),
             patch(
                 "arkrogue.materials.catalog.audio_data.plan_battle_audio",
-                return_value={"roots": [], "issues": []},
+                return_value={
+                    "roots": [{"logical_name": voice, "reason": "AudioDB"}]
+                    if audio_db
+                    else [],
+                    "issues": [],
+                },
             ),
         ):
             if required:
@@ -3115,6 +3126,22 @@ class ResourcePlanningTests(unittest.TestCase):
             lookups = materials._bundle.call_args_list.copy()
             result = planner.result()
         return result, lookups
+
+    def test_audio_db_optional_voice(self):
+        missing, _ = self.plan_character_voice(audio_db=True, missing={"voice.ab"})
+        self.assertFalse(missing["issues"])
+        self.assertEqual(
+            missing["audio"]["unavailable_character_voice_packages"], ["voice.ab"]
+        )
+        self.assertFalse(missing["audio"]["character_voice_roots"][0]["available"])
+        available, _ = self.plan_character_voice(audio_db=True)
+        self.assertFalse(available["issues"])
+        self.assertTrue(available["audio"]["character_voice_roots"][0]["available"])
+        self.assertEqual(len(available["roots"]), 1)
+        corrupt, _ = self.plan_character_voice(audio_db=True, invalid={"voice.ab"})
+        self.assertEqual(
+            [issue["subject"] for issue in corrupt["issues"]], ["voice.ab"]
+        )
 
     def test_missing_indexed_voice_dependency_is_optional(self):
         result, lookups = self.plan_character_voice(missing={"voice_dependency.ab"})

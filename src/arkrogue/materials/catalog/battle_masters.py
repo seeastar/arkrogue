@@ -8,7 +8,7 @@ from arkrogue.materials.catalog.store import TableReader
 
 
 @lru_cache(maxsize=4)
-def master_catalog(catalog_sha256, *, state=STATE):
+def _master_tables(catalog_sha256, *, state=STATE):
     from arkrogue.materials.catalog.store import catalog_reference
     from arkrogue.materials.formats.signed_assets import verify_signature
 
@@ -30,17 +30,21 @@ def master_catalog(catalog_sha256, *, state=STATE):
             )
         finally:
             parser.close()
-        return {
+        return meta["charMasterDataMap"], {
             key: {
                 **basic,
                 "candidates": values[key]["candidates"],
                 "source": asset["logical_name"],
             }
             for key, basic in meta["charMasterDataMap"].items()
-            if basic["charId"] == "char_4230_mcnist" and basic["masterType"] == 2
+            if basic["masterType"] == 2 and key in values
         }
     finally:
         reader.close()
+
+
+def master_catalog(catalog_sha256, *, state=STATE):
+    return _master_tables(catalog_sha256, state=state)[1]
 
 
 def imported_masters(character, catalog):
@@ -49,11 +53,10 @@ def imported_masters(character, catalog):
         raise ValueError("额外天赋记录必须为原版字典")
     if not raw:
         return []
-    masters = master_catalog(catalog.sha256, state=catalog.state)
-    # 只有本主题机械师战斗精通已接入；其他角色的非空记录继续报告。
-    if character.get("charId") != "char_4230_mcnist":
-        raise ValueError("当前干员的额外天赋尚未适配")
-    known = {f"master_mcnist_{i}" for i in range(1, 7)}
-    if set(raw) - known:
-        raise ValueError("机械师包含未知额外天赋编号")
+    metadata, masters = _master_tables(catalog.sha256, state=catalog.state)
+    for key in raw:
+        if key not in metadata or metadata[key]["charId"] != character.get("charId"):
+            raise ValueError("额外天赋编号未知或不属于该干员")
+        if metadata[key]["masterType"] == 2 and key not in masters:
+            raise ValueError(f"缺少战斗精通数据：{key}")
     return [{"id": key, "level": level} for key, level in raw.items() if key in masters]
