@@ -285,13 +285,18 @@ arkrogue lua verify .local/report.json --spec .local/spec.json --standard-render
 
 ```powershell
 arkrogue research init .local/research --spec battle.json --goal zero_loss --json
+arkrogue research note .local/research --kind round --verdict solved --problem "先下维什戴尔导致占位冲突" --solution "调整到最后部署" --result "全员落地，整局仍败于后段" --cause "占位已解，后段爆发窗口偏晚" --takeaway "保留后置顺序继续调爆发" --run <run_id>
+arkrogue research note .local/research --kind lesson --condition "五人编队含维什戴尔" --summary "维什戴尔须后于其余四人部署防占位" --run <run_id>
+arkrogue research note .local/research --kind fact --summary "精英免疫眩晕" --evidence brief
+arkrogue research note .local/research --kind rejected --condition "单先锋前压左列" --summary "第18秒费用断档" --run <run_id>
 arkrogue research status .local/research --json
-arkrogue research resume .local/research
+arkrogue research resume .local/research --recent-rounds 5
 arkrogue research select .local/research --run <run_id> --reason "完整零损失通关基准"
 ```
 
-- `init`：创建 `<研究目录>/task.json` 与 `sources/`，以相对路径保存规格或冻结输入副本（`sources/spec.json` / `sources/frozen.json`）以及工具、适配身份、材料与目录摘要（`sources/environment.json`）。支持 `--goal`、`--allow-temp-loss`、`--hypothesis`、可重复 `--allow-var` 与 `--overwrite`。
-- `status` / `resume`：离线汇总进度、当前基准（`selection.json`）、待恢复 `pending` / `submitted` 场次、待核实假设与下一步建议。若当前 `--state` 存在可用材料，自动对比工具/材料/目录摘要并将已变更的历史缓存标为 `stale`；缺少核对所需的摘要时返回 `unknown`，并在 `unchecked_fields` 中列出缺失项。整个目录复制到新路径后无需旧绝对路径，历史账本中的旧绝对路径会按 `run_id` 或 `(snapshot_sha256, script_sha256)` 映射到目录内副本，动态复跑需要匹配的脚本、原参数和冻结输入。任一项缺失或摘要不匹配时，`capability_note` 会说明原因，`replay_capabilities` 不再列出 `script`。
+- `init`：创建 `<研究目录>/task.json`、`sources/` 与初始 `journal.md` 骨架，以相对路径保存规格或冻结输入副本（`sources/spec.json` / `sources/frozen.json`）以及工具、适配身份、材料与目录摘要（`sources/environment.json`）。支持 `--goal`、`--allow-temp-loss`、`--hypothesis`、可重复 `--allow-var` 与 `--overwrite`。
+- `note`：向 `<研究目录>/journal.jsonl`（追加式单一真相源）写入结构化研究记录，并自动原子重渲染可读视图 `<研究目录>/journal.md`。支持 `--kind round|fact|lesson|rejected`、`--summary`、`--condition`（前提/约束条件）、`--problem` / `--solution` / `--result` / `--verdict solved|partial|unsolved|invalid` / `--cause` / `--takeaway` / `--round`（轮次复盘，显式区分本轮目标是否解决与整局胜负）、可重复 `--run <run_id>`（校验存在性并自动关联结果与完整性状态，展示时缩略为 8 位短 ID 并在超过 3 场时自动折叠）、可重复 `--evidence <来源>`（如 `brief`/`scout`/`calc`/`range`）以及可重复 `--supersede <note_id>`（凭新前提推翻或重开旧条目，不删除历史）。每条记录自动快照当前规格哈希与环境指纹。
+- `status` / `resume`：离线汇总进度、当前基准（`selection.json`）、待恢复 `pending` / `submitted` 场次、待核实假设、研究日志分层摘要（全部当前有效的 `fact`、`lesson` 与 `rejected` + 最近 `--recent-rounds` 轮复盘，默认 5 轮，规格或环境变更时自动标出可能过时条目）与下一步建议。若当前 `--state` 存在可用材料，自动对比工具/材料/目录摘要并将已变更的历史缓存标为 `stale`；缺少核对所需的摘要时返回 `unknown`，并在 `unchecked_fields` 中列出缺失项。整个目录复制到新路径后无需旧绝对路径，历史账本中的旧绝对路径会按 `run_id` 或 `(snapshot_sha256, script_sha256)` 映射到目录内副本，动态复跑需要匹配的脚本、原参数和冻结输入。任一项缺失或摘要不匹配时，`capability_note` 会说明原因，`replay_capabilities` 不再列出 `script`。
 - `select`：将指定运行固化为 `selection.json` 基准（默认拒绝 `integrity.status != "complete"` 的不完整场次，排查时可显式加 `--allow-incomplete`）。
 
 ### 11. `ui` — 本地 Web 界面

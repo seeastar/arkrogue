@@ -29,11 +29,12 @@ description: 使用 ArkRogue 查询主题目录、起草和校验集成战略单
 2. **战报完整性与零损失核实**：读战报先查 `integrity.status` 与 `goal_losses`；当 `integrity.status != "complete"` 时不得做终局/APM 排序，也不得宣称零损失（默认零损失要求永久与临时/护盾总损失均为 `0`）。
 3. **断线先恢复、勿覆盖脚本**：遇通信错误、超时或 `player.invalid_state` 时，优先执行 `arkrogue lua recover` 核对原场次归档，禁止盲目重开第二场或覆盖同名脚本（建议先用 `arkrogue research init <目录> --spec <spec.json> --goal zero_loss` 建目录，再配合 `--research-dir <目录>` 记录预登记与脚本副本，跨会话用 `arkrogue research resume <目录>` 续研）。
 4. **仅用当前已实现命令**：仅调用当前 CLI 实际存在的子命令与选项（如 `lua inspect --include-normal`、`lua recover`、`session --pid <PID> quit`）。
+5. **每轮提炼经验、行动前回读防死循环**：每完成关键离线核实或一轮 `lua sweep` / `lua run` 归因，立即用 `arkrogue research note <目录> --kind round|fact|lesson|rejected` 写入结论（自动同步至 `journal.md`）。评估一轮实验是否有效，**看是否解决了本轮要解决的具体问题**（用 `--verdict solved|partial|unsolved|invalid` 标注，独立于整局胜负），禁止只记“失败，扣 X 点”式流水账，须结合 `lua inspect` 写明 `--cause`（阵亡/漏怪/空转/费用根因）与 `--takeaway`；整局仍败但已解决局部问题的有效改动须保留，并同步用 `--kind lesson` 置顶。禁止把不同思路大杂烩打包成一条笼统的 `rejected` 或堆砌空泛免责套话，每条 `rejected` 只写具体前提（`--condition`）与失败机制。提出新方案、修改脚本、切换方向或上下文压缩后，先运行 `arkrogue research resume <目录>` 回读有效 `fact`、`lesson`、`rejected` 与近 5 轮复盘，禁止无新前提重复验证；前提变化时用 `--supersede <note_id>` 显式推翻或重开。
 
 ## 指定编队的试跑与终验
 
-1. **并行试跑**。用 `catalog operators --spec .local/spec.json --include skills,talents,modules --compact --json` 核对编队，实际装备以校验摘要为准。用 `scout` 和 `range find --scout` 校对接敌时间。每条思路独立写脚本，从 `PARAMS` 取值，用 `api.can_deploy`、`api.can_skill` 预检，关键前提失效时调用 `api.abort`。每路每轮选 2～4 个粗变体，合入同一网格的 `cases`，用 `lua sweep --workers 3 --use-residents` 探索 2～3 轮。
-2. **选定主方向**。只比较完整且配置相符的场次，零损胜局可直接打磨。败局先看计入关卡总数的消灭数和漏怪剩余血量，再看跨轮增益。用 `lua inspect --focus life` 和 `lua diff` 核对技能空转与阵亡引起的连锁失守，比较保活和死前撤退回费再部署。自主淘汰无潜力的方向，记录《思路对比与收束结论》。集中改进主方向，连续 2～3 轮无进展就转向保留的备选。可行方向都受阻或需放宽锁定条件时再请用户决定。
+1. **并行试跑**。用 `catalog operators --spec .local/spec.json --include skills,talents,modules --compact --json` 核对编队，实际装备以校验摘要为准。用 `scout` 和 `range find --scout` 校对接敌时间。每条思路独立写脚本，从 `PARAMS` 取值，用 `api.can_deploy`、`api.can_skill` 预检，关键前提失效时调用 `api.abort`。每路每轮选 2～4 个粗变体，合入同一网格的 `cases`，用 `lua sweep --workers 3 --use-residents` 探索 2～3 轮；每轮归因后立即用 `research note` 记入本轮问题、方案与实测结论。
+2. **选定主方向**。只比较完整且配置相符的场次，零损胜局可直接打磨。败局先看计入关卡总数的消灭数和漏怪剩余血量，再看跨轮增益。用 `lua inspect --focus life` 和 `lua diff` 核对技能空转与阵亡引起的连锁失守，比较保活和死前撤退回费再部署。自主淘汰无潜力的方向，用 `research note` 记录《思路对比与收束结论》与带前提的 `rejected` 条目。集中改进主方向，改脚本或切方向前先跑 `research resume` 核对已有结论，连续 2～3 轮无进展就转向保留的备选。可行方向都受阻或需放宽锁定条件时再请用户决定。
 3. **稳健终验**。通关后降低操作密度，跨种子比较。用 `lua verify --standard-render` 单独检查标准渲染，无头微扰加 `--workers 3 --use-residents`，每种适用模式各跑 5 次。动态脚本用 `--mode script` 延迟 0～3 帧，定帧作业用 `--mode replay` 前后扰动最多 3 帧。交付可见信号、容错范围和失败样本。
 
 ## 按需参考手册

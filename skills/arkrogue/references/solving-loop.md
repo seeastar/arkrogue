@@ -51,7 +51,7 @@ arkrogue --state <目录> serve --topic <主题> --headless --speed-scale 16 --d
 arkrogue --state <目录> research init .local/research --spec .local/spec.json --goal zero_loss
 ~~~
 
-同一课题只初始化一次（允许临时生命损失或限定可变项时可加 `--allow-temp-loss`、`--allow-var`）。跨会话先用 `research resume .local/research` 核对缓存、待恢复场次与假设。通信中断、超时或出现 `player.invalid_state` 时，先运行 `arkrogue --state <目录> lua recover --research-dir .local/research --records-dir <state>/records`（迁移无账目历史归档时可加 `--import-history`），核对归档后再决定是否补跑，禁止覆盖原脚本。
+同一课题只初始化一次（允许临时生命损失或限定可变项时可加 `--allow-temp-loss`、`--allow-var`），初始化会同步在研究目录内生成 `journal.md` 骨架。跨会话、上下文压缩后，以及每轮修改脚本或切换方向前，先用 `arkrogue research resume .local/research` 回读缓存、待恢复场次、当前有效事实、已否决假设与最近 5 轮复盘（全量历史按需翻查 `journal.md`）。通信中断、超时或出现 `player.invalid_state` 时，先运行 `arkrogue --state <目录> lua recover --research-dir .local/research --records-dir <state>/records`（迁移无账目历史归档时可加 `--import-history`），核对归档后再决定是否补跑，禁止覆盖原脚本。
 
 ### 并行探索 2～3 轮
 
@@ -85,9 +85,22 @@ arkrogue --state <目录> lua sweep --spec .local/spec.json --grid .local/plans/
 3. **败局比较实际进度**。同一出怪分支下，若总数和剩余数口径一致，且计数减少只来自消灭和扣点离场，可估算计入关卡总数的消灭数为关卡总数减 `terminal_summary.remaining_enemies` 再减 `loss_exit_count`。扣点敌人数与扣掉的耐久点数要分开。遇到召唤、转阶段、无扣点离场或归因不明时逐个核对，无法确认就标未知。单列精英和首领是否击杀。结合漏怪数量、`leaked_total_hp` 和同类漏怪各自的剩余生命占比判断还差多少伤害。缺血量记录时不当作残血。排名中的 `first_loss_frame` 只辅助定位，单纯延后扣点而清怪和有效输出都很低的方向可提前淘汰。
 4. **看每轮增益**。同一路在相同种子和条件下比较相邻两轮最佳完整场次，记录消灭数增加量、漏怪剩余血量降幅（上轮减本轮）和实战总输出增加量。核对新增伤害是否落在关键目标上。优先继续有明确改善或仍有技能可用的方向。
 
-### 结构化归因与定向局部修正
+### 结构化归因、落盘记账与定向局部修正
 
-用研究记录回顾假设，另有账本时可用 `lua history --ledger .local/experiments.jsonl`。用 `lua inspect <战报> --focus death` 或 `--focus leak` 看事发前后，再用 `lua diff <基线> <候选>` 对比。
+用 `arkrogue research resume .local/research` 回顾已有有效结论与近轮复盘，另有账本时可用 `lua history --ledger .local/experiments.jsonl`。用 `lua inspect <战报> --focus death` 或 `--focus leak` 看事发前后，再用 `lua diff <基线> <候选>` 对比。
+
+每轮归因完成后，**必须立即**通过 `research note` 将根因与可复用经验写入 `journal.jsonl`（自动刷新 `journal.md`），禁止只记“失败，损失 X 点，首次扣血第 Y 帧”式流水账：
+
+~~~powershell
+arkrogue research note .local/research --kind round --verdict solved --problem "维什戴尔先下导致召唤物占位阻挡后续部署" --solution "将维什戴尔调整到其余四人之后部署" --result "五人均成功部署，首次扣血推迟至3008帧（整局仍败）" --cause "占位冲突已解除，后续失守因冲锋波爆发偏晚" --takeaway "保留后置部署顺序，下轮集中调爆发窗口" --run <run_id>
+arkrogue research note .local/research --kind lesson --condition "五人编队含维什戴尔" --summary "维什戴尔必须后于其余四人部署，避免召唤物占位打乱开局" --run <run_id>
+arkrogue research note .local/research --kind fact --summary "右路精英高防低抗，物理平A收益极低" --evidence brief --evidence calc
+arkrogue research note .local/research --kind rejected --condition "前压左列且仅单先锋回费" --summary "第18秒费用缺6点导致防线断档" --run <run_id>
+~~~
+
+- **目标导向评估（不以整局胜负论单轮成败）**：判断一轮实验是否有效，看的是**是否解决了本轮要解决的问题**（`--verdict solved|partial|unsolved|invalid`）。即使整局仍败，只要局部问题已解决（如解除占位冲突、让关键干员顺利入场、保住前段防线），就须保留改动并立即用 `--kind lesson` 置顶沉淀，禁止因整局 `lose` 而把有效改动一并丢弃或归入 `rejected`。
+- **反流水账与反大杂烩**：`round` 必须结合 `lua inspect` 写明 `--cause`（谁先倒、漏了什么怪、技能空转还是费用/伤害不足）与 `--takeaway`；禁止把多种不同思路合并成一条笼统的 `rejected`，也不要堆砌“其他站位/技能需另行判断”等空泛免责套话。
+- **禁止无新前提重复验证，允许凭新前提重开**：提出新变体或换方向前先核对 `research resume` 中的有效 `fact`、`lesson` 与 `rejected`，条件未变时不得重测；若发现新变量改变了原 `--condition`，用 `--supersede <note_id>` 显式推翻旧条目并记录新前提。
 
 不要盲目重写整份脚本，按以下优先级读取候选对应的战报（字段详解见 [简报与战报字段参考](briefing-and-report.md)）：
 
@@ -109,7 +122,7 @@ arkrogue --state <目录> lua sweep --spec .local/spec.json --grid .local/plans/
 
 ### 选定主方向与回溯
 
-首轮即可淘汰机制免疫、费用或部署位无法满足等已证实无解的方向。至少两路仍有潜力时继续比较，最多 3 轮。收束时自主记录《思路对比与收束结论》，逐路写下最佳场次编号、胜负和损失、消灭数与漏怪残血、跨轮变化、保留或淘汰理由。选 1 条主方向，保存 1 条次优可行方向的脚本、参数和冻结输入供回溯。只有一路可行时说明原因。
+首轮即可淘汰机制免疫、费用或部署位无法满足等已证实无解的方向，并用 `arkrogue research note .local/research --kind rejected --condition "<前提>" --summary "<原因>"` 落盘。至少两路仍有潜力时继续比较，最多 3 轮。收束时用 `research note` 记录《思路对比与收束结论》，逐路写下最佳场次编号、胜负和损失、消灭数与漏怪残血、跨轮变化、保留或淘汰理由。选 1 条主方向，保存 1 条次优可行方向的脚本、参数和冻结输入供回溯。只有一路可行时说明原因。
 
 集中解决主方向的漏怪和非计划阵亡。单场调试时可指定本轮空闲实例，用候选的冻结输入、脚本和参数导出作业。每次另存战报和作业，核对与选定场次一致后再交付。
 

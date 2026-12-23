@@ -19,6 +19,18 @@ from arkrogue.player.report_analysis import analyze_lua_report
 
 _STABLE_TMP_SUFFIX = ".tmp"
 _ACTIVE_STATES = frozenset({"pending", "submitted"})
+_JOURNAL_JSONL = "journal.jsonl"
+_JOURNAL_MD = "journal.md"
+_NOTE_KINDS = ("round", "fact", "lesson", "rejected")
+_NOTE_PREFIX = {"fact": "F", "lesson": "L", "rejected": "X", "round": "R"}
+_ROUND_VERDICTS = ("solved", "partial", "unsolved", "invalid")
+_ROUND_VERDICT_LABELS = {
+    "solved": "本轮已解决",
+    "partial": "本轮部分改善",
+    "unsolved": "本轮未解决",
+    "invalid": "实验无效/前提未成立",
+}
+_DEFAULT_RECENT_ROUNDS = 5
 _FINGERPRINT_FIELDS = (
     "tool_version",
     "adapter_profile",
@@ -1356,7 +1368,536 @@ def init_research(
         "environment": environment,
     }
     atomic_json(task_path, task)
-    return {"research_dir": str(root), "task": task}
+    render_research_journal(root, current_environment=environment)
+    return {"research_dir": str(root), "task": task, "journal_ref": _JOURNAL_MD}
+
+
+def _load_journal_notes(root: Path) -> list[dict]:
+    path = root / _JOURNAL_JSONL
+    if not path.is_file():
+        return []
+    notes = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("note_id"):
+            notes.append(item)
+    return notes
+
+
+def _next_note_id(notes: list[dict], kind: str) -> str:
+    prefix = _NOTE_PREFIX[kind]
+    max_seq = 0
+    for item in notes:
+        nid = str(item.get("note_id") or "")
+        if nid.startswith(prefix) and nid[len(prefix) :].isdigit():
+            max_seq = max(max_seq, int(nid[len(prefix) :]))
+    return f"{prefix}{max_seq + 1}"
+
+
+def _next_round_number(notes: list[dict]) -> int:
+    max_round = 0
+    for item in notes:
+        if item.get("kind") != "round":
+            continue
+        val = item.get("round_number")
+        if isinstance(val, int) and val > max_round:
+            max_round = val
+    return max_round + 1
+
+
+def _evaluate_note_staleness(
+    note: dict,
+    *,
+    task: dict | None,
+    current_environment: dict | None,
+) -> tuple[bool, list[str]]:
+    reasons: list[str] = []
+    if isinstance(task, dict):
+        cur_spec = task.get("spec_sha256")
+        rec_spec = note.get("spec_sha256")
+        if cur_spec and rec_spec and cur_spec != rec_spec:
+            reasons.append("规格已变更")
+        cur_frozen = task.get("frozen_sha256")
+        rec_frozen = note.get("frozen_sha256")
+        if cur_frozen and rec_frozen and cur_frozen != rec_frozen:
+            reasons.append("冻结输入已变更")
+    rec_env = note.get("environment")
+    env_check = _evaluate_cache_validity(rec_env, current_environment)
+    if env_check["status"] == "stale":
+        reasons.append(env_check["reason"])
+    return bool(reasons), reasons
+
+
+def _short_run_id(run_id: str) -> str:
+    return run_id[:8] if len(run_id) > 8 else run_id
+
+
+def _format_evidence_badges(note: dict, *, max_runs: int = 3) -> str:
+    parts: list[str] = []
+    run_ev = list(note.get("run_evidence") or ())
+    if run_ev:
+        shown = run_ev[:max_runs]
+        run_tags = []
+        for item in shown:
+            rid = _short_run_id(str(item.get("run_id") or "?"))
+            outcome = item.get("outcome") or "?"
+            integrity = item.get("integrity_status") or "unknown"
+            tag = f"run:{rid}({outcome}"
+            if integrity != "complete":
+                tag += f",不完整:{integrity}"
+            elif item.get("zero_loss_satisfied") is True:
+                tag += ",零损"
+            tag += ")"
+            run_tags.append(tag)
+        if len(run_ev) > max_runs:
+            run_text = f"{', '.join(run_tags)} 等 {len(run_ev)} 场"
+        else:
+            run_text = ", ".join(run_tags)
+        parts.append(run_text)
+    for ev in note.get("evidence") or ():
+        parts.append(str(ev))
+    return ", ".join(parts)
+
+
+def _format_verdict_badge(note: dict) -> str:
+    verdict = str(note.get("verdict") or "").strip()
+    label = _ROUND_VERDICT_LABELS.get(verdict)
+    return f"[{label}]" if label else ""
+
+
+def _format_note_flags(note: dict) -> str:
+    flags: list[str] = []
+    if note.get("stale"):
+        reasons = "；".join(note.get("stale_reasons") or ())
+        flags.append(f"[可能过时: {reasons}]" if reasons else "[可能过时]")
+    if note.get("has_incomplete_run"):
+        flags.append("[含不完整战报]")
+    return (" " + " ".join(flags)) if flags else ""
+
+
+def _analyze_journal(
+    root: Path,
+    *,
+    task: dict | None,
+    current_environment: dict | None = None,
+    recent_rounds: int = _DEFAULT_RECENT_ROUNDS,
+) -> dict:
+    if recent_rounds < 1:
+        raise ValueError("--recent-rounds 必须为正整数")
+    raw_notes = _load_journal_notes(root)
+    superseded_by: dict[str, list[str]] = {}
+    for item in raw_notes:
+        nid = str(item.get("note_id") or "")
+        for target_id in item.get("supersedes") or ():
+            superseded_by.setdefault(str(target_id), []).append(nid)
+
+    enriched: list[dict] = []
+    for item in raw_notes:
+        nid = str(item.get("note_id") or "")
+        stale, stale_reasons = _evaluate_note_staleness(
+            item, task=task, current_environment=current_environment
+        )
+        run_evidence = item.get("run_evidence") or []
+        has_incomplete = any(
+            (ev.get("integrity_status") or "unknown") != "complete"
+            for ev in run_evidence
+        )
+        by_ids = superseded_by.get(nid, [])
+        status = "superseded" if by_ids else "active"
+        enriched.append(
+            {
+                **item,
+                "status": status,
+                "superseded_by": by_ids,
+                "stale": stale,
+                "stale_reasons": stale_reasons,
+                "has_incomplete_run": has_incomplete,
+            }
+        )
+
+    active_facts = [
+        n for n in enriched if n.get("kind") == "fact" and n["status"] == "active"
+    ]
+    active_lessons = [
+        n for n in enriched if n.get("kind") == "lesson" and n["status"] == "active"
+    ]
+    active_rejected = [
+        n for n in enriched if n.get("kind") == "rejected" and n["status"] == "active"
+    ]
+    all_rounds = [n for n in enriched if n.get("kind") == "round"]
+    superseded_notes = [n for n in enriched if n["status"] == "superseded"]
+
+    return {
+        "journal_ref": _JOURNAL_MD,
+        "journal_exists": (root / _JOURNAL_MD).is_file(),
+        "counts": {
+            "total": len(enriched),
+            "active_facts": len(active_facts),
+            "active_lessons": len(active_lessons),
+            "active_rejected": len(active_rejected),
+            "rounds": len(all_rounds),
+            "superseded": len(superseded_notes),
+            "stale": sum(1 for n in enriched if n["stale"] and n["status"] == "active"),
+            "incomplete_evidence": sum(
+                1
+                for n in enriched
+                if n["has_incomplete_run"] and n["status"] == "active"
+            ),
+        },
+        "active_facts": active_facts,
+        "active_lessons": active_lessons,
+        "active_rejected": active_rejected,
+        "recent_rounds": all_rounds[-recent_rounds:],
+        "all_rounds": all_rounds,
+        "superseded_notes": superseded_notes,
+    }
+
+
+def render_research_journal(
+    research_dir: Path, *, current_environment: dict | None = None
+) -> Path:
+    """Atomically render research_dir/journal.md from journal.jsonl."""
+    root = Path(research_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    task = _load_optional_json(root / "task.json")
+    sources_env = _load_optional_json(root / "sources" / "environment.json")
+    env = current_environment or sources_env or (task or {}).get("environment")
+    analysis = _analyze_journal(root, task=task, current_environment=env)
+
+    lines = [
+        "<!-- 此文件由 arkrogue research note 自动生成，请勿手改以免被覆盖；写入请使用 arkrogue research note -->",
+        "# 研究日志（战术经验库与防死循环速查）",
+        "",
+        f"- 目标：{(task or {}).get('goal') or '未初始化'}",
+        f"- 统计：有效事实 {analysis['counts']['active_facts']} 条 · "
+        f"有效经验 {analysis['counts']['active_lessons']} 条 · "
+        f"有效已否决假设 {analysis['counts']['active_rejected']} 条 · "
+        f"轮次复盘 {analysis['counts']['rounds']} 轮 · "
+        f"已推翻归档 {analysis['counts']['superseded']} 条",
+        "",
+        "## 一、已核实事实（当前有效）",
+        "",
+    ]
+    if analysis["active_facts"]:
+        for item in analysis["active_facts"]:
+            cond = f"（前提：{item['condition']}）" if item.get("condition") else ""
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：`{ev}`" if ev else ""
+            sup_text = (
+                f"｜推翻：{', '.join(item['supersedes'])}"
+                if item.get("supersedes")
+                else ""
+            )
+            lines.append(
+                f"- **`{item['note_id']}`** {item['summary']}{cond}{ev_text}{sup_text}"
+                f"{_format_note_flags(item)}"
+            )
+    else:
+        lines.append("（暂无记录）")
+
+    lines.extend(
+        [
+            "",
+            "## 二、已验证有效经验与打法规律（当前有效）",
+            "",
+            "> 即使整局未通关，只要某轮解决了本轮要解决的局部问题，有效改动也应沉淀于此并保留。",
+            "",
+        ]
+    )
+    if analysis["active_lessons"]:
+        for item in analysis["active_lessons"]:
+            cond = f"（适用：{item['condition']}）" if item.get("condition") else ""
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：`{ev}`" if ev else ""
+            sup_text = (
+                f"｜推翻：{', '.join(item['supersedes'])}"
+                if item.get("supersedes")
+                else ""
+            )
+            lines.append(
+                f"- **`{item['note_id']}`** {item['summary']}{cond}{ev_text}{sup_text}"
+                f"{_format_note_flags(item)}"
+            )
+    else:
+        lines.append("（暂无记录）")
+
+    lines.extend(
+        [
+            "",
+            "## 三、特定前提下已否决假设（当前有效）",
+            "",
+            "> 仅禁止在**相同前提**下重复验证；若发现新变量或新前提，请用 `--supersede <id>` 显式重开。",
+            "",
+        ]
+    )
+    if analysis["active_rejected"]:
+        for item in analysis["active_rejected"]:
+            cond = item.get("condition") or "未注明前提"
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：`{ev}`" if ev else ""
+            sup_text = (
+                f"｜推翻：{', '.join(item['supersedes'])}"
+                if item.get("supersedes")
+                else ""
+            )
+            lines.append(
+                f"- **`{item['note_id']}`** [前提：{cond}] {item['summary']}"
+                f"{ev_text}{sup_text}{_format_note_flags(item)}"
+            )
+    else:
+        lines.append("（暂无记录）")
+
+    lines.extend(["", "## 四、轮次复盘时间线", ""])
+    if analysis["all_rounds"]:
+        for item in analysis["all_rounds"]:
+            rnum = item.get("round_number")
+            title_suffix = f"（第 {rnum} 轮）" if rnum is not None else ""
+            verdict_badge = _format_verdict_badge(item)
+            verdict_text = f" {verdict_badge}" if verdict_badge else ""
+            status_tag = (
+                f" [已被 {', '.join(item['superseded_by'])} 推翻]"
+                if item["status"] == "superseded"
+                else ""
+            )
+            lines.append(
+                f"### `{item['note_id']}`{title_suffix}{verdict_text} {item['created_utc']}"
+                f"{status_tag}{_format_note_flags(item)}"
+            )
+            if item.get("condition"):
+                lines.append(f"- **前提/变更**：{item['condition']}")
+            if item.get("problem"):
+                lines.append(f"- **本轮问题**：{item['problem']}")
+            if item.get("solution"):
+                lines.append(f"- **采取方案**：{item['solution']}")
+            if item.get("result"):
+                lines.append(f"- **实测结果**：{item['result']}")
+            elif item.get("summary"):
+                lines.append(f"- **摘要**：{item['summary']}")
+            if item.get("cause"):
+                lines.append(f"- **实测根因**：{item['cause']}")
+            if item.get("takeaway"):
+                lines.append(f"- **本轮经验**：{item['takeaway']}")
+            if item.get("supersedes"):
+                lines.append(f"- **推翻/重开**：{', '.join(item['supersedes'])}")
+            ev = _format_evidence_badges(item)
+            if ev:
+                lines.append(f"- **关联证据**：`{ev}`")
+            lines.append("")
+    else:
+        lines.append("（暂无轮次复盘记录）")
+
+    if analysis["superseded_notes"]:
+        lines.extend(["", "## 五、已推翻/历史记录归档", ""])
+        for item in analysis["superseded_notes"]:
+            cond = f"（原前提：{item['condition']}）" if item.get("condition") else ""
+            text = (
+                item.get("summary") or item.get("result") or item.get("problem") or ""
+            )
+            lines.append(
+                f"- ~~`{item['note_id']}`~~ ({item['kind']}) {text}{cond} "
+                f"→ 已被 `{', '.join(item['superseded_by'])}` 推翻/重开"
+            )
+
+    content = "\n".join(lines).rstrip() + "\n"
+    target = root / _JOURNAL_MD
+    _atomic_bytes(target, content.encode("utf-8"))
+    return target
+
+
+def append_research_note(
+    research_dir: Path,
+    *,
+    kind: str,
+    summary: str = "",
+    condition: str = "",
+    problem: str = "",
+    solution: str = "",
+    result: str = "",
+    verdict: str = "",
+    cause: str = "",
+    takeaway: str = "",
+    round_number: int | None = None,
+    run_ids: list[str] | None = None,
+    evidence: list[str] | None = None,
+    supersedes: list[str] | None = None,
+    current_environment: dict | None = None,
+) -> dict:
+    """Append a structured research note to journal.jsonl and re-render journal.md."""
+    if kind not in _NOTE_KINDS:
+        raise ValueError(
+            f"不支持的记录类型：{kind!r}（可选：{', '.join(_NOTE_KINDS)}）"
+        )
+    root = Path(research_dir).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"找不到研究目录：{root}")
+
+    summary = (summary or "").strip()
+    condition = (condition or "").strip()
+    problem = (problem or "").strip()
+    solution = (solution or "").strip()
+    result = (result or "").strip()
+    verdict = (verdict or "").strip()
+    cause = (cause or "").strip()
+    takeaway = (takeaway or "").strip()
+
+    if verdict:
+        if kind != "round":
+            raise ValueError("--verdict 仅适用于 --kind round")
+        if verdict not in _ROUND_VERDICTS:
+            raise ValueError(
+                f"不支持的 --verdict：{verdict!r}（可选：{', '.join(_ROUND_VERDICTS)}）"
+            )
+
+    if kind == "round":
+        filled = sum(bool(v) for v in (problem, solution, result))
+        if filled < 2 and not (summary and filled >= 1):
+            raise ValueError(
+                "记录 round 至少需填写 --problem、--solution、--result 中的两项"
+            )
+        if round_number is not None and round_number < 1:
+            raise ValueError("--round 必须为正整数")
+        if not summary:
+            summary = takeaway or result or problem or solution
+    else:
+        if not summary:
+            raise ValueError(f"记录 {kind} 必须填写 --summary")
+
+    clean_runs = list(
+        dict.fromkeys(r.strip() for r in (run_ids or ()) if r and r.strip())
+    )
+    clean_evidence = list(
+        dict.fromkeys(e.strip() for e in (evidence or ()) if e and e.strip())
+    )
+    clean_supersedes = list(
+        dict.fromkeys(s.strip() for s in (supersedes or ()) if s and s.strip())
+    )
+
+    warnings: list[str] = []
+    if kind == "rejected" and not condition:
+        warnings.append(
+            "rejected 未填写 --condition（失败前提），建议补充以避免后续误判或过早剪枝"
+        )
+    if kind == "round":
+        if not verdict:
+            warnings.append(
+                "round 未填写 --verdict（solved/partial/unsolved/invalid），建议区分本轮目标是否解决与整局胜负"
+            )
+        if not cause:
+            warnings.append(
+                "round 未填写 --cause（实测根因），建议结合 lua inspect 写明阵亡/漏怪/回转根因，避免纯记账"
+            )
+
+    lock_path = root / ".journal.lock"
+    with _exclusive_lock(lock_path):
+        existing_notes = _load_journal_notes(root)
+        existing_ids = {str(n.get("note_id")) for n in existing_notes}
+        for target_id in clean_supersedes:
+            if target_id not in existing_ids:
+                raise ValueError(f"找不到要推翻的记录编号：{target_id}")
+
+        run_evidence: list[dict] = []
+        if clean_runs:
+            index = _index_local_runs(root)
+            ledger_by_run = {
+                str(row.get("run_id") or row.get("experiment_id") or ""): row
+                for row in _existing_entries(root / "experiments.jsonl")
+            }
+            for rid in clean_runs:
+                local = index["by_run_id"].get(rid)
+                ledger_row = ledger_by_run.get(rid)
+                if local is None and ledger_row is None:
+                    raise ValueError(f"研究目录中找不到关联的运行记录：{rid}")
+                summary_doc = (local or {}).get("summary") or {}
+                integrity = (
+                    summary_doc.get("integrity")
+                    or (ledger_row or {}).get("integrity")
+                    or {}
+                )
+                integrity_status = integrity.get("status") or "unknown"
+                progress = (
+                    summary_doc.get("progress")
+                    or (ledger_row or {}).get("progress")
+                    or {}
+                )
+                goal_losses = (
+                    summary_doc.get("goal_losses")
+                    or (ledger_row or {}).get("goal_losses")
+                    or {}
+                )
+                run_evidence.append(
+                    {
+                        "run_id": rid,
+                        "outcome": progress.get("outcome"),
+                        "integrity_status": integrity_status,
+                        "zero_loss_satisfied": goal_losses.get("zero_loss_satisfied"),
+                    }
+                )
+                if integrity_status != "complete":
+                    warnings.append(
+                        f"关联运行 {rid} 的数据完整性为 {integrity_status}，结论仅供参考，不得作为终局或零损失依据"
+                    )
+
+        task = _load_optional_json(root / "task.json") or {}
+        sources_env = _load_optional_json(root / "sources" / "environment.json")
+        note_env = _clean_fingerprint(
+            current_environment or sources_env or task.get("environment")
+        )
+        note_id = _next_note_id(existing_notes, kind)
+        resolved_round = (
+            (
+                round_number
+                if round_number is not None
+                else _next_round_number(existing_notes)
+            )
+            if kind == "round"
+            else None
+        )
+        entry = {
+            "schema": "arkrogue-research-note-v1",
+            "note_id": note_id,
+            "kind": kind,
+            "created_utc": _utc_now(),
+            "summary": summary,
+            "condition": condition,
+            "problem": problem if kind == "round" else "",
+            "solution": solution if kind == "round" else "",
+            "result": result if kind == "round" else "",
+            "verdict": verdict if kind == "round" else "",
+            "cause": cause if kind == "round" else "",
+            "takeaway": takeaway if kind == "round" else "",
+            "round_number": resolved_round,
+            "supersedes": clean_supersedes,
+            "run_ids": clean_runs,
+            "run_evidence": run_evidence,
+            "evidence": clean_evidence,
+            "warnings": warnings,
+            "spec_sha256": task.get("spec_sha256"),
+            "frozen_sha256": task.get("frozen_sha256"),
+            "environment": note_env,
+        }
+        journal_path = root / _JOURNAL_JSONL
+        with journal_path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(
+                json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
+        rendered_path = render_research_journal(
+            root, current_environment=current_environment
+        )
+
+    return {
+        "schema": "arkrogue-research-note-result-v1",
+        "research_dir": str(root),
+        "entry": entry,
+        "warnings": warnings,
+        "journal_ref": _JOURNAL_MD,
+        "journal_path": str(rendered_path),
+    }
 
 
 def select_baseline(
@@ -1477,9 +2018,12 @@ def select_baseline(
 
 
 def summarize_research(
-    research_dir: Path, *, current_environment: dict | None = None
+    research_dir: Path,
+    *,
+    current_environment: dict | None = None,
+    recent_rounds: int = _DEFAULT_RECENT_ROUNDS,
 ) -> dict:
-    """Summarize progress, selection, cache validity, pending runs and hypotheses offline."""
+    """Summarize progress, selection, cache validity, pending runs, hypotheses and journal offline."""
     root = Path(research_dir).resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"找不到研究目录：{root}")
@@ -1487,6 +2031,12 @@ def summarize_research(
     sources_env = _load_optional_json(root / "sources" / "environment.json")
     recorded_env = sources_env or (task or {}).get("environment")
     selection_raw = _load_optional_json(root / "selection.json")
+    journal = _analyze_journal(
+        root,
+        task=task,
+        current_environment=current_environment,
+        recent_rounds=recent_rounds,
+    )
     index = _index_local_runs(root)
     entries = _existing_entries(root / "experiments.jsonl")
 
@@ -1714,6 +2264,16 @@ def summarize_research(
         "pending_runs": pending_runs,
         "unverified_hypotheses": unverified_hypotheses,
         "migrated_refs": migrated_refs,
+        "journal": {
+            "journal_ref": journal["journal_ref"],
+            "journal_exists": journal["journal_exists"],
+            "recent_rounds_limit": recent_rounds,
+            "counts": journal["counts"],
+            "active_facts": journal["active_facts"],
+            "active_lessons": journal["active_lessons"],
+            "active_rejected": journal["active_rejected"],
+            "recent_rounds": journal["recent_rounds"],
+        },
         "next_actions": next_actions,
     }
 
@@ -1723,6 +2283,8 @@ def format_research_summary(result: dict, *, resume: bool = False) -> str:
     task = result.get("task") or {}
     cache = result["cache_validity"]
     counts = result["counts"]
+    journal = result.get("journal") or {}
+    jcounts = journal.get("counts") or {}
     lines = [
         f"## {title}",
         f"- 研究目录：{result['research_dir']}",
@@ -1739,6 +2301,15 @@ def format_research_summary(result: dict, *, resume: bool = False) -> str:
                 if counts["script_missing_runs"]
                 else ""
             )
+        ),
+        (
+            f"- 研究日志：有效事实 {jcounts.get('active_facts', 0)}，"
+            f"有效经验 {jcounts.get('active_lessons', 0)}，"
+            f"已否决假设 {jcounts.get('active_rejected', 0)}，"
+            f"轮次复盘 {jcounts.get('rounds', 0)}，"
+            f"已推翻 {jcounts.get('superseded', 0)}"
+            + (f"，可能过时 {jcounts['stale']}" if jcounts.get("stale") else "")
+            + f"（详见 `{journal.get('journal_ref', _JOURNAL_MD)}`）"
         ),
     ]
     if task.get("spec_ref"):
@@ -1775,6 +2346,69 @@ def format_research_summary(result: dict, *, resume: bool = False) -> str:
             lines.append(
                 f"- `{row['run_id']}` {row['kind']}: `{row['mapped_ref']}`（依据 `{row['basis']}`）"
             )
+    active_facts = journal.get("active_facts") or ()
+    active_lessons = journal.get("active_lessons") or ()
+    active_rejected = journal.get("active_rejected") or ()
+    recent_rounds = journal.get("recent_rounds") or ()
+    if active_facts:
+        lines.append(f"\n### 已核实事实（当前有效 {len(active_facts)} 条）")
+        for item in active_facts:
+            cond = f"（前提：{item['condition']}）" if item.get("condition") else ""
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：{ev}" if ev else ""
+            lines.append(
+                f"- `{item['note_id']}` {item['summary']}{cond}{ev_text}"
+                f"{_format_note_flags(item)}"
+            )
+    if active_lessons:
+        lines.append(f"\n### 已验证有效经验（当前有效 {len(active_lessons)} 条）")
+        for item in active_lessons:
+            cond = f"（适用：{item['condition']}）" if item.get("condition") else ""
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：{ev}" if ev else ""
+            lines.append(
+                f"- `{item['note_id']}` {item['summary']}{cond}{ev_text}"
+                f"{_format_note_flags(item)}"
+            )
+    if active_rejected:
+        lines.append(
+            f"\n### 已否决假设（当前有效 {len(active_rejected)} 条，改变前提可用 --supersede 重开）"
+        )
+        for item in active_rejected:
+            cond = item.get("condition") or "未注明前提"
+            ev = _format_evidence_badges(item)
+            ev_text = f"｜证据：{ev}" if ev else ""
+            lines.append(
+                f"- `{item['note_id']}` [前提：{cond}] {item['summary']}{ev_text}"
+                f"{_format_note_flags(item)}"
+            )
+    if recent_rounds:
+        total_rounds = jcounts.get("rounds", len(recent_rounds))
+        limit = journal.get("recent_rounds_limit", _DEFAULT_RECENT_ROUNDS)
+        lines.append(
+            f"\n### 最近轮次复盘（展示最近 {len(recent_rounds)} / 共 {total_rounds} 轮，上限 {limit}，全量见 `{journal.get('journal_ref', _JOURNAL_MD)}`）"
+        )
+        for item in recent_rounds:
+            rnum = item.get("round_number")
+            verdict_badge = _format_verdict_badge(item)
+            head = (
+                f"`{item['note_id']}`"
+                + (f" 第{rnum}轮" if rnum is not None else "")
+                + (f" {verdict_badge}" if verdict_badge else "")
+            )
+            parts = []
+            if item.get("problem"):
+                parts.append(f"问题：{item['problem']}")
+            if item.get("solution"):
+                parts.append(f"方案：{item['solution']}")
+            if item.get("result"):
+                parts.append(f"结果：{item['result']}")
+            if item.get("cause"):
+                parts.append(f"根因：{item['cause']}")
+            if item.get("takeaway"):
+                parts.append(f"经验：{item['takeaway']}")
+            body = "；".join(parts) if parts else item.get("summary", "")
+            lines.append(f"- {head}：{body}{_format_note_flags(item)}")
     lines.append("\n### 下一步建议")
     for step in result["next_actions"]:
         lines.append(f"- {step}")
