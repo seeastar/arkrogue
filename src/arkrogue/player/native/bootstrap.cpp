@@ -77,6 +77,21 @@ void CheckHook(MH_STATUS status, const char* operation) {
     }
 }
 
+bool ExtraSpineSkipDisabledByEnv() noexcept {
+    char value[8]{};
+    const auto length = GetEnvironmentVariableA("ARKROGUE_DISABLE_EXTRA_SPINE_SKIP", value, sizeof(value));
+    return length == 1 && value[0] == '1';
+}
+
+thread_local int g_tls_ontick_depth = 0;
+
+struct OnTickDepthGuard final {
+    OnTickDepthGuard() noexcept { ++g_tls_ontick_depth; }
+    ~OnTickDepthGuard() { --g_tls_ontick_depth; }
+    OnTickDepthGuard(const OnTickDepthGuard&) = delete;
+    OnTickDepthGuard& operator=(const OnTickDepthGuard&) = delete;
+};
+
 }  // namespace
 
 void PlayerLog(HANDLE log, std::string_view message) {
@@ -187,6 +202,9 @@ struct PlayerSession::Impl {
     SpineMeshUpdate original_skeleton_graphic_update_mesh = nullptr;
     SpineApplyRotate original_spine_apply_rotate = nullptr;
     SpineApplyAttachment original_spine_apply_attachment = nullptr;
+    UpdateCallback original_spine_skeleton_update_world_transform = nullptr;
+    UpdateCallback original_spine_animator_apply_bone_followers = nullptr;
+    QuitCallback original_spine_batch_updater_flush_mesh = nullptr;
     std::array<SpineTimelineApply, kVisualTimelineHooks.size()> original_visual_timelines{};
     AudioUpdate original_audio_middleware_update = nullptr;
     ULONGLONG last_inspection = 0;
@@ -212,7 +230,18 @@ struct PlayerSession::Impl {
     WriteUserInt original_write_user_int = nullptr;
     BeginDrag original_begin_drag = nullptr;
     ExitDrag original_exit_drag = nullptr;
+    using ManualFrameTickFn = void (*)(Object*, Object*, bool, const Method*);
+    using GetIsPausedFn = bool (*)(Object*, const Method*);
+    using GetFixedFrameCntFn = std::uint32_t (*)(const Method*);
     UpdateCallback original_fixed_update = nullptr;
+    UpdateCallback original_battle_tick = nullptr;
+    const Method* manual_frame_tick_method = nullptr;
+    ManualFrameTickFn manual_frame_tick_fn = nullptr;
+    const Method* get_is_paused_method = nullptr;
+    GetIsPausedFn get_is_paused_fn = nullptr;
+    const Method* get_fixed_frame_cnt_method = nullptr;
+    GetFixedFrameCntFn get_fixed_frame_cnt_fn = nullptr;
+    il2cpp::Field* battle_state_field = nullptr;
     SpawnInternal original_spawn_internal = nullptr;
     SpawnFromSignature original_spawn_from_signature = nullptr;
     BattleStartup::DuelConfirmCallback original_duel_confirmation = nullptr;
@@ -550,6 +579,69 @@ struct PlayerSession::Impl {
         if (self->battle.State() == BattleStartupState::Running) ++self->battle.Perf().render_frames;
         // 清理与空闲期间仍由原版推进 Lua、时间和协程。
         if (self->battle.EnvironmentReady()) self->original_global_update(object, method);
+        if (self->battle.ManualTickActive()) {
+            self->RunManualTickSlice();
+        }
+    }
+
+    static void OnBattleTick(Object* controller, const Method* method) {
+        auto* self = active;
+        OnTickDepthGuard guard;
+        self->original_battle_tick(controller, method);
+    }
+
+    void RunManualTickSlice() {
+        if (g_tls_ontick_depth > 0) {
+            PlayerLog(log, "manual_tick_reentry_blocked depth=" + std::to_string(g_tls_ontick_depth));
+            return;
+        }
+        const unsigned budget = battle.ComputeManualTickBudget();
+        if (budget == 0u) return;
+        if (manual_frame_tick_fn == nullptr) {
+            manual_frame_tick_method = runtime.FindBoundMethod(native::MethodId::ManualFrameTick);
+            manual_frame_tick_fn = std::bit_cast<ManualFrameTickFn>(
+                runtime.BoundMethodAddress(native::MethodId::ManualFrameTick));
+            get_is_paused_method = runtime.FindBoundMethod(native::MethodId::GetIsPaused);
+            get_is_paused_fn = std::bit_cast<GetIsPausedFn>(
+                runtime.BoundMethodAddress(native::MethodId::GetIsPaused));
+            get_fixed_frame_cnt_method = runtime.FindBoundMethod(native::MethodId::GetFixedFrameCnt);
+            get_fixed_frame_cnt_fn = std::bit_cast<GetFixedFrameCntFn>(
+                runtime.BoundMethodAddress(native::MethodId::GetFixedFrameCnt));
+            auto* controller_class = runtime.FindClass("Torappu.Battle", "BattleController");
+            battle_state_field = runtime.ResolveField(controller_class, "m_state", false, sizeof(std::int32_t));
+        }
+        constexpr double kMaxSliceMs = 250.0;
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        const auto slice_start = BattlePerfCounters::Now();
+        for (unsigned step_index = 0; step_index < budget; ++step_index) {
+            if (failed || quitting || !battle.ManualTickActive()) break;
+            auto* controller = battle.ObservedController();
+            if (controller == nullptr) break;
+            if (runtime.GetFieldDirect<std::int32_t>(controller, battle_state_field) != 2) break;
+            if (get_is_paused_fn(controller, get_is_paused_method)) break;
+            const auto before_frame = get_fixed_frame_cnt_fn(get_fixed_frame_cnt_method);
+            const bool continued = RunBattleLogicFrame(controller, true, [&] {
+                manual_frame_tick_fn(controller, nullptr, false, manual_frame_tick_method);
+            });
+            if (!continued || failed || quitting || battle.State() != BattleStartupState::Running) break;
+            if (runtime.GetFieldDirect<std::int32_t>(controller, battle_state_field) == 2) {
+                const auto after_frame = get_fixed_frame_cnt_fn(get_fixed_frame_cnt_method);
+                if (after_frame != before_frame + 1) {
+                    const std::string msg = "ManualFrameTick frame boundary mismatch: before=" +
+                        std::to_string(before_frame) + " after=" + std::to_string(after_frame);
+                    PlayerLog(log, "manual_tick_error=" + msg);
+                    battle.FailManualTick(msg);
+                    break;
+                }
+            } else {
+                break;
+            }
+            const double elapsed_ms =
+                static_cast<double>(BattlePerfCounters::Now() - slice_start) * 1000.0 /
+                static_cast<double>(frequency.QuadPart);
+            if (elapsed_ms >= kMaxSliceMs) break;
+        }
     }
 
     bool InspectionActive() const noexcept {
@@ -1258,55 +1350,68 @@ struct PlayerSession::Impl {
         return spawned;
     }
 
+    template <typename InvokeTick>
+    bool RunBattleLogicFrame(Object* controller, bool manual_mode, InvokeTick&& invoke_tick) {
+        if (!battle.ObserveAxisTick(controller, true)) return false;
+        auto& perf = battle.Perf();
+        const bool running = battle.State() == BattleStartupState::Running;
+        if (InspectionActive() && controller == battle.ObservedController() &&
+                battle.LuaRuntime().Active()) {
+            const auto start = perf.Now();
+            battle.LuaRuntime().BeforeTick(
+                runtime, controller, inspection, battle.Recorder());
+            if (running) perf.lua += perf.Now() - start;
+            if (battle.LuaRuntime().Aborted()) {
+                PlayerLog(log, "elapsed_ms=" + std::to_string(GetTickCount64() - startup_clock_ms) + " lua_aborted");
+                battle.End();
+                return false;
+            }
+            if (battle.LuaRuntime().HasError()) {
+                PlayerLog(log, "lua_script_error=" + battle.LuaRuntime().ErrorMessage());
+                battle.End();
+                return false;
+            }
+        }
+        const auto issue = battle.ReplayDuelSelection(controller);
+        if (!issue.empty()) PlayerLog(log, "duel_replay_error=" + std::string(issue));
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+        const auto before = ReadAxisTiming(controller);
+#endif
+        battle.Recorder().BeginTickFrame();
+        const auto fixed_start = perf.Now();
+        invoke_tick();
+        battle.Recorder().EndTickFrame();
+        if (running) {
+            if (manual_mode) ++perf.manual_ticks;
+            else ++perf.fixed_ticks;
+            perf.fixed += perf.Now() - fixed_start;
+        }
+#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
+        LogAxisTiming("fixed_update", before, ReadAxisTiming(controller));
+#endif
+        if (InspectionActive() && controller == battle.ObservedController()) {
+            const auto start = perf.Now();
+            battle.Recorder().AfterTick(runtime, controller, inspection);
+            if (running) perf.recorder += perf.Now() - start;
+        }
+        if (!battle.ObserveAxisTick(controller, false)) return false;
+        if (dev_channel.Enabled()) {
+            dev_channel.OnBattleFixedUpdate(runtime, controller);
+        }
+        return true;
+    }
+
     static void OnFixedUpdate(Object* controller, const Method* method) {
         auto* self = active;
         // 原版照常处理界面和部署。临时解除界面暂停期间只拦截战斗逻辑推进。
         if (self->PausedDragActive()) return;
-        if (!self->battle.ObserveAxisTick(controller, true)) return;
-        auto& perf = self->battle.Perf();
-        const bool running = self->battle.State() == BattleStartupState::Running;
-        if (self->InspectionActive() && controller == self->battle.ObservedController() &&
-                self->battle.LuaRuntime().Active()) {
-            const auto start = perf.Now();
-            self->battle.LuaRuntime().BeforeTick(
-                self->runtime, controller, self->inspection, self->battle.Recorder());
-            if (running) perf.lua += perf.Now() - start;
-            if (self->battle.LuaRuntime().Aborted()) {
-                PlayerLog(self->log, "elapsed_ms=" + std::to_string(GetTickCount64() - startup_clock_ms) + " lua_aborted");
-                self->battle.End();
-                return;
-            }
-            if (self->battle.LuaRuntime().HasError()) {
-                PlayerLog(self->log, "lua_script_error=" + self->battle.LuaRuntime().ErrorMessage());
-                self->battle.End();
-                return;
-            }
+        if (self->battle.ManualTickEnabled()) {
+            self->original_fixed_update(controller, method);
+            return;
         }
-        const auto issue = self->battle.ReplayDuelSelection(controller);
-        if (!issue.empty()) PlayerLog(self->log, "duel_replay_error=" + std::string(issue));
-#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
-        const auto before = self->ReadAxisTiming(controller);
-#endif
-        self->battle.Recorder().BeginTickFrame();
-        const auto fixed_start = perf.Now();
-        self->original_fixed_update(controller, method);
-        self->battle.Recorder().EndTickFrame();
-        if (running) {
-            ++perf.fixed_ticks;
-            perf.fixed += perf.Now() - fixed_start;
-        }
-#if defined(ARKROGUE_PLAYER_VERIFY_AXIS_TIMING)
-        self->LogAxisTiming("fixed_update", before, self->ReadAxisTiming(controller));
-#endif
-        if (self->InspectionActive() && controller == self->battle.ObservedController()) {
-            const auto start = perf.Now();
-            self->battle.Recorder().AfterTick(self->runtime, controller, self->inspection);
-            if (running) perf.recorder += perf.Now() - start;
-        }
-        if (!self->battle.ObserveAxisTick(controller, false)) return;
-        if (self->dev_channel.Enabled()) {
-            self->dev_channel.OnBattleFixedUpdate(self->runtime, controller);
-        }
+        self->RunBattleLogicFrame(controller, false, [&] {
+            self->original_fixed_update(controller, method);
+        });
     }
 
     static void OnDuelSelectionConfirmed(Object* mode, const Method* method) {
@@ -1357,6 +1462,24 @@ struct PlayerSession::Impl {
         self->original_spine_apply_attachment(state, timeline, skeleton, time, blend, first_frame, method);
     }
 
+    static void OnSpineSkeletonUpdateWorldTransform(Object* skeleton, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_spine_skeleton_update_world_transform(skeleton, method);
+    }
+
+    static void OnSpineAnimatorApplyBoneFollowers(Object* animator, const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_spine_animator_apply_bone_followers(animator, method);
+    }
+
+    static void OnSpineBatchUpdaterFlushMesh(const Method* method) {
+        auto* self = active;
+        if (self->battle.FastPresentationSkipActive()) return;
+        self->original_spine_batch_updater_flush_mesh(method);
+    }
+
     static void OnAudioMiddlewareUpdate(Object* middleware, float delta_time, const Method* method) {
         auto* self = active;
         if (self->battle.FastPresentationSkipActive()) return;
@@ -1394,6 +1517,7 @@ struct PlayerSession::Impl {
         QueueHook(HookId::SelectDirection, &OnDirectionSelected, original_direction_selected, "UIDragAndPutDownState._OnDirectionSelected");
         QueueHook(HookId::ExitDrag, &OnExitDrag, original_exit_drag, "UIDragAndPutDownState.OnExit");
         QueueHook(HookId::BattleFixedUpdate, &OnFixedUpdate, original_fixed_update, "BattleController.FixedUpdate");
+        QueueHook(HookId::BattleTick, &OnBattleTick, original_battle_tick, "BattleController.OnTick");
         QueueHook(HookId::SpawnInternal, &OnSpawnInternal, original_spawn_internal, "BattleController._SpawnInternal");
         QueueHook(HookId::SpawnFromSignature, &OnSpawnFromSignature, original_spawn_from_signature,
                   "BattleController._SpawnInternal(Signiture)");
@@ -1434,6 +1558,14 @@ struct PlayerSession::Impl {
                       original_spine_apply_rotate, "AnimationState.ApplyRotateTimeline");
             QueueHook(HookId::SpineAnimStateApplyAttachment, &OnSpineApplyAttachment,
                       original_spine_apply_attachment, "AnimationState.ApplyAttachmentTimeline");
+            if (!ExtraSpineSkipDisabledByEnv()) {
+                QueueHook(HookId::SpineSkeletonUpdateWorldTransform, &OnSpineSkeletonUpdateWorldTransform,
+                          original_spine_skeleton_update_world_transform, "Spine.Skeleton.UpdateWorldTransform");
+                QueueHook(HookId::SpineAnimatorApplyBoneFollowers, &OnSpineAnimatorApplyBoneFollowers,
+                          original_spine_animator_apply_bone_followers, "SpineAnimator.ApplyBoneFollowers");
+                QueueHook(HookId::SpineBatchUpdaterFlushMesh, &OnSpineBatchUpdaterFlushMesh,
+                          original_spine_batch_updater_flush_mesh, "SpineAnimatorBatchUpdater.FlushMesh");
+            }
             QueueVisualTimelineHooks(std::make_index_sequence<kVisualTimelineHooks.size()>{});
             if (!player_options.enable_diagnostics) {
                 QueueHook(HookId::TorappuAudioMiddlewareUpdate, &OnAudioMiddlewareUpdate,

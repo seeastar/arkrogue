@@ -141,6 +141,11 @@ def environment(directory, extra=None):
         "COMSPEC",
         "SESSIONNAME",
         "PUBLIC",
+        "ARKROGUE_MANUAL_TICK",
+        "ARKROGUE_MANUAL_TICK_BUDGET",
+        "ARKROGUE_DISABLE_EXTRA_SPINE_SKIP",
+        "ARKROGUE_DISABLE_FAST_GC",
+        "ARKROGUE_CAPTURE_STEP_FRAMES",
     )
     values = {key: os.environ[key] for key in inherited if key in os.environ}
     profile = directory / "profile"
@@ -197,8 +202,8 @@ class PlayerProcess:
         self.enable_battle_commands = bool(enable_battle_commands)
         self.enable_diagnostics = bool(enable_diagnostics)
         self.authenticate_host = bool(authenticate_host)
-        if not 1 <= speed_scale <= 32:
-            raise ValueError("倍率须在 1 到 32 之间")
+        if not 1 <= speed_scale <= 100:
+            raise ValueError("倍率须在 1 到 100 之间")
         self.headless = headless
         self.speed_scale = float(speed_scale)
         self.no_graphics = no_graphics

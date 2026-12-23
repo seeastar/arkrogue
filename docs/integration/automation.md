@@ -137,7 +137,7 @@ when("费用充足", function() return api.cost() >= 20 end,
 - `when` 和 `api.wait_until(label, pred, opts)` 都接受 `poll_interval`。间隔向下取整，最小为 1 帧。等待开始时立即检查一次，之后按间隔检查。`timeout_seconds` 仍逐帧判断。只持续一帧的条件可能被跳过。
 - 单位表按需读取字段，`pairs(unit)` 会补全字段。已读字段保留首次读取的值。动作后或跨帧需要最新状态时，重新调用 `api.unit(uid)` 或 `api.find_enemy(uid)`。旧表尚未读取的字段按实例编号重新查找，单位已离场时返回 `nil`。
 
-独立 Player 使用 `--headless` 且 `--speed-scale` 大于 1 时，会在战斗运行期间关闭活跃相机。实验性批处理默认关闭。在启动 Player 前设置环境变量 `ARKROGUE_CAPTURE_STEP_FRAMES=8`，可让 Unity 使用固定的渲染时间步长（8/30 秒，上限 1 秒）。实际每次更新推进的逻辑帧数还受时间倍率和引擎调度影响。暂停和结算会恢复正常计时。删除变量或设为 0 即关闭实验。复用常驻进程时需要在启动 `serve` 前设置。
+独立 Player 使用 `--headless` 且 `--speed-scale` 大于 1（范围 1 到 100）时，会在战斗运行期间关闭活跃相机、跳过 Spine 纯视觉渲染与骨骼世界矩阵更新，并默认启用原生手动分片推帧（`allowManualTick` + 每次 `Update` 最多推 64 帧，配合重入保护与逐帧边界校验）。可通过环境变量微调或回退：`ARKROGUE_MANUAL_TICK=0` 回退至 `Time.timeScale` 路线；`ARKROGUE_MANUAL_TICK_BUDGET=<1..256>` 调整单次 `Update` 推帧上限；`ARKROGUE_DISABLE_EXTRA_SPINE_SKIP=1` 关闭骨骼世界矩阵/跟随器/网格提交裁剪。仅在回退到 `Time.timeScale` 路线时，可设置 `ARKROGUE_CAPTURE_STEP_FRAMES=8` 启用固定渲染步长实验。复用常驻进程时需要在启动 `serve` 前设置环境变量。
 
 每场战斗结束后，`arkrogue-startup.log` 中的 `battle_perf` 行汇总准备时间、战斗用时和各回调耗时。有效倍速按每秒 30 个逻辑帧计算。`fixed_ticks` 统计运行期间的物理更新次数，可能多于结算帧号。`modifier_ms` 单独展示伤害统计耗时，与调用它的回调耗时存在重叠，计算 `other_ms` 时不重复扣除。
 

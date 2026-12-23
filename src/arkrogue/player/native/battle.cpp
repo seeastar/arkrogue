@@ -50,6 +50,22 @@ bool FastGcDisabledByEnv() noexcept {
     return length == 1 && value[0] == '1';
 }
 
+bool ManualTickDisabledByEnv() noexcept {
+    char value[8]{};
+    const auto length = GetEnvironmentVariableA("ARKROGUE_MANUAL_TICK", value, sizeof(value));
+    return length == 1 && value[0] == '0';
+}
+
+unsigned ManualTickBudgetFromEnv() noexcept {
+    char value[16]{};
+    const auto length = GetEnvironmentVariableA("ARKROGUE_MANUAL_TICK_BUDGET", value, sizeof(value));
+    if (!length || length >= sizeof(value)) return 64u;
+    unsigned parsed = 0;
+    const auto result = std::from_chars(value, value + length, parsed);
+    if (result.ec != std::errc{} || result.ptr != value + length || parsed == 0) return 64u;
+    return std::clamp(parsed, 1u, 256u);
+}
+
 std::string Utf8(const std::filesystem::path& path) {
     const auto bytes = path.generic_u8string();
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -109,16 +125,18 @@ struct BattleStartup::Impl {
             if (perf.running_start) frames = BattleInspection::FrameNumber(*runtime);
         } catch (...) {}
         char line[512]{};
+        const auto total_ticks = manual_tick_enabled ? perf.manual_ticks : perf.fixed_ticks;
         std::snprintf(line, sizeof(line),
-            "battle_perf prep_ms=%.2f battle_wall_ms=%.2f battle_effective_speed=%.3f ms_per_frame=%.4f "
+            "battle_perf mode=%s prep_ms=%.2f battle_wall_ms=%.2f battle_effective_speed=%.3f ms_per_frame=%.4f "
             "lua_ms=%.2f fixed_ms=%.2f modifier_ms=%.2f recorder_ms=%.2f other_ms=%.2f "
-            "fixed_ticks=%u render_frames=%u ticks_per_render=%.2f frames=%u "
+            "fixed_ticks=%u manual_ticks=%u render_frames=%u ticks_per_render=%.2f frames=%u "
             "gc_peak_delta_mb=%.1f gc_watermarks=%u",
+            manual_tick_enabled ? "manual" : "timescale",
             (start - perf.session_start) * ms, wall, wall ? frames * 1000.0 / (30 * wall) : 0,
             frames ? wall / frames : 0, perf.lua * ms, perf.fixed * ms, perf.modifier * ms,
             perf.recorder * ms, wall - (perf.lua + perf.fixed + perf.recorder) * ms,
-            perf.fixed_ticks, perf.render_frames,
-            perf.render_frames ? double(perf.fixed_ticks) / perf.render_frames : 0, frames,
+            perf.fixed_ticks, perf.manual_ticks, perf.render_frames,
+            perf.render_frames ? double(total_ticks) / perf.render_frames : 0, frames,
             static_cast<double>(gc_peak_delta_bytes) / (1024.0 * 1024.0), gc_watermark_collects);
         PlayerLog(log, line);
     }
@@ -128,7 +146,12 @@ struct BattleStartup::Impl {
     bool hide_camera = false;
     bool fast_gc_enabled = false;
     bool gc_suppressed = false;
-    bool* fast_presentation_skip_flag = nullptr;
+    bool manual_tick_enabled = false;
+    bool manual_tick_faulted = false;
+    unsigned manual_tick_budget_cap = 64u;
+    double manual_tick_accumulator = 0.0;
+    std::int64_t last_manual_update_qpc = 0;
+    std::atomic<bool>* fast_presentation_skip_flag = nullptr;
     bool* fast_inspection_active_flag = nullptr;
     std::int64_t gc_baseline_bytes = 0;
     std::int64_t gc_peak_delta_bytes = 0;
@@ -136,7 +159,9 @@ struct BattleStartup::Impl {
 
     void SyncFastStateFlags() noexcept {
         if (fast_presentation_skip_flag) {
-            *fast_presentation_skip_flag = headless && speed_scale > 1.0f && state == BattleStartupState::Running;
+            fast_presentation_skip_flag->store(
+                headless && speed_scale > 1.0f && state == BattleStartupState::Running,
+                std::memory_order_relaxed);
         }
         if (fast_inspection_active_flag) {
             *fast_inspection_active_flag =
@@ -1639,7 +1664,7 @@ end)
                 Type("Torappu.Battle", "GameModeMeta+GameModeType"),
                 configuration.node_type == 262144 ? "ROGUELIKE_DUEL" : "ROGUELIKE"));
         runtime->SetField(mode, "isDeterministic", true);
-        runtime->SetField(mode, "allowManualTick", false);
+        runtime->SetField(mode, "allowManualTick", manual_tick_enabled);
         runtime->SetField(mode, "playerSide", side);
         SetReference(mode, "extraData", roguelike);
         const auto optional_mode = runtime->ConstructNullableValue(
@@ -1910,7 +1935,9 @@ end)
     }
 
     void RestoreRendering() noexcept {
-        if (fast_presentation_skip_flag) *fast_presentation_skip_flag = false;
+        if (fast_presentation_skip_flag) {
+            fast_presentation_skip_flag->store(false, std::memory_order_relaxed);
+        }
         SetBattleGcSuppressed(false, true);
         SetCapture(false);
         bool enabled = true;
@@ -1942,6 +1969,14 @@ end)
     void SetPlaybackSpeed(bool playing) {
         if (speed_scale == 1) return;
         auto* time = Type("UnityEngine", "Time", "UnityEngine.CoreModule");
+        if (manual_tick_enabled) {
+            float scale = 1.0f;
+            SetCapture(false);
+            if (ReadBox<float>(*runtime, Static(time, "get_timeScale")) != scale) {
+                Static(time, "set_timeScale", {&scale});
+            }
+            return;
+        }
         float scale = playing && !ReadBox<bool>(*runtime, Call(controller, "get_isPaused")) ? speed_scale : 1.0f;
         SetCapture(playing && scale > 1 && state == BattleStartupState::Running);
         if (ReadBox<float>(*runtime, Static(time, "get_timeScale")) != scale) {
@@ -1962,6 +1997,9 @@ end)
     void StartSession() {
         perf = {};
         perf.session_start = perf.Now();
+        manual_tick_accumulator = 0.0;
+        last_manual_update_qpc = 0;
+        manual_tick_faulted = false;
         gc_baseline_bytes = 0;
         gc_peak_delta_bytes = 0;
         gc_watermark_collects = 0;
@@ -2451,6 +2489,8 @@ BattleStartup::BattleStartup(void* log, const PlayerOptions& options) : impl_(st
     impl_->hide_camera = options.headless && !options.no_graphics;
     impl_->speed_scale = options.speed_scale;
     impl_->fast_gc_enabled = options.headless && options.speed_scale > 1.0f && !FastGcDisabledByEnv();
+    impl_->manual_tick_enabled = options.headless && options.speed_scale > 1.0f && !ManualTickDisabledByEnv();
+    impl_->manual_tick_budget_cap = ManualTickBudgetFromEnv();
     impl_->fast_presentation_skip_flag = &fast_presentation_skip_active_;
     impl_->fast_inspection_active_flag = &fast_inspection_active_;
 }
@@ -2580,6 +2620,49 @@ void BattleStartup::SetInspection(const BattleInspection* inspection) noexcept {
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&
         impl_->state != BattleStartupState::EnvironmentReady && impl_->state != BattleStartupState::Idle;
+}
+
+bool BattleStartup::ManualTickEnabled() const noexcept {
+    return impl_->manual_tick_enabled;
+}
+
+bool BattleStartup::ManualTickActive() const noexcept {
+    return impl_->manual_tick_enabled && !impl_->manual_tick_faulted &&
+        impl_->state == BattleStartupState::Running && impl_->controller != nullptr;
+}
+
+unsigned BattleStartup::ComputeManualTickBudget() noexcept {
+    if (!ManualTickActive()) return 0u;
+    if (impl_->speed_scale >= 100.0f) {
+        return impl_->manual_tick_budget_cap;
+    }
+    const auto now = BattlePerfCounters::Now();
+    if (impl_->last_manual_update_qpc == 0) {
+        impl_->last_manual_update_qpc = now;
+        impl_->manual_tick_accumulator = 0.0;
+        return 1u;
+    }
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    const double elapsed_seconds =
+        static_cast<double>(now - impl_->last_manual_update_qpc) / static_cast<double>(frequency.QuadPart);
+    impl_->last_manual_update_qpc = now;
+    impl_->manual_tick_accumulator = std::min(
+        static_cast<double>(impl_->manual_tick_budget_cap),
+        impl_->manual_tick_accumulator + std::max(0.0, elapsed_seconds) * 30.0 * static_cast<double>(impl_->speed_scale));
+    const auto budget = static_cast<unsigned>(impl_->manual_tick_accumulator);
+    if (budget > 0u) {
+        impl_->manual_tick_accumulator -= static_cast<double>(budget);
+    }
+    return std::min(budget, impl_->manual_tick_budget_cap);
+}
+
+void BattleStartup::FailManualTick(std::string_view reason) {
+    impl_->manual_tick_faulted = true;
+    impl_->RestoreRendering();
+    impl_->InterruptAxis("manual_tick_failed");
+    impl_->error = std::string(reason);
+    impl_->SetState(BattleStartupState::Failed);
 }
 
 void BattleStartup::Tick() {

@@ -19,7 +19,9 @@ class PlaybackTests(unittest.TestCase):
             flags = _host_flags(args)
             self.assertTrue(flags["headless"])
             self.assertEqual(flags["speed_scale"], 8.5)
-        for value in ("0.99", "32.1", "nan", "inf"):
+        args_max = parser.parse_args(["serve", "--headless", "--speed-scale", "100"])
+        self.assertEqual(_host_flags(args_max)["speed_scale"], 100.0)
+        for value in ("0.99", "100.1", "nan", "inf"):
             with (
                 contextlib.redirect_stderr(io.StringIO()),
                 self.assertRaises(SystemExit),

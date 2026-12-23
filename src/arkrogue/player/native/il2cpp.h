@@ -64,6 +64,7 @@ public:
     const Method* FindMethod(Class* type, std::string_view name, std::size_t argc,
                              bool is_static = false) const;
     const Method* FindBoundMethod(native::MethodId binding) const;
+    std::uintptr_t BoundMethodAddress(native::MethodId binding) const;
     Object* ReadValueProperty(void* value, native::MethodId getter) const;
     std::uintptr_t BoundHookAddress(native::HookId binding) const;
     void ResolveNativeBindings() const;

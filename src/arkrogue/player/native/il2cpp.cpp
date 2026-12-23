@@ -486,6 +486,18 @@ const Method* Runtime::FindBoundMethod(native::MethodId binding) const {
     return method;
 }
 
+std::uintptr_t Runtime::BoundMethodAddress(native::MethodId binding) const {
+    auto& api = GetApi();
+    const auto* method = api.native_methods.at(static_cast<std::size_t>(binding));
+    if (method == nullptr) throw std::runtime_error("Original native bindings have not been resolved");
+    const void* address = nullptr;
+    std::memcpy(&address, method, sizeof(address));
+    if (!IsExecutableImageAddress(api.module, address)) {
+        throw std::runtime_error("Original bound method does not point to executable GameAssembly code");
+    }
+    return reinterpret_cast<std::uintptr_t>(address);
+}
+
 Object* Runtime::ReadValueProperty(void* value, native::MethodId getter) const {
     auto& api = GetApi();
     const auto* method = FindBoundMethod(getter);

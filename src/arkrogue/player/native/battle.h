@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol.h"
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <filesystem>
@@ -16,7 +17,7 @@ namespace ark {
 struct BattlePerfCounters {
     std::int64_t session_start = 0, running_start = 0, finished = 0;
     std::int64_t lua = 0, fixed = 0, modifier = 0, recorder = 0;
-    unsigned fixed_ticks = 0, render_frames = 0;
+    unsigned fixed_ticks = 0, manual_ticks = 0, render_frames = 0;
     static std::int64_t Now() noexcept;
 };
 
@@ -71,8 +72,14 @@ public:
     BattleLuaRuntime& LuaRuntime() noexcept;
     void SetInspection(const BattleInspection* inspection) noexcept;
     bool AxisOwnsBattleInputs() const noexcept;
-    bool FastPresentationSkipActive() const noexcept { return fast_presentation_skip_active_; }
+    bool FastPresentationSkipActive() const noexcept {
+        return fast_presentation_skip_active_.load(std::memory_order_relaxed);
+    }
     bool FastInspectionActive() const noexcept { return fast_inspection_active_; }
+    bool ManualTickEnabled() const noexcept;
+    bool ManualTickActive() const noexcept;
+    unsigned ComputeManualTickBudget() noexcept;
+    void FailManualTick(std::string_view reason);
     std::uint64_t SessionNumber() const noexcept;
     bool PresentationComplete() const noexcept;
     bool FailureConfirmationReady() const noexcept;
@@ -95,7 +102,7 @@ public:
 
 private:
     struct Impl;
-    bool fast_presentation_skip_active_ = false;
+    std::atomic<bool> fast_presentation_skip_active_{false};
     bool fast_inspection_active_ = false;
     std::unique_ptr<Impl> impl_;
 };

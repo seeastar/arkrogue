@@ -58,8 +58,8 @@ def _pool_options(args):
 
 def _speed_scale(value):
     scale = float(value)
-    if not 1 <= scale <= 32:
-        raise ValueError("倍率须在 1 到 32 之间")
+    if not 1 <= scale <= 100:
+        raise ValueError("倍率须在 1 到 100 之间")
     return scale
 
 

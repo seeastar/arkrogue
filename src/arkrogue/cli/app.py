@@ -41,8 +41,8 @@ def _source(parser, *, named=False):
 
 def _speed_scale(value):
     scale = float(value)
-    if not 1 <= scale <= 32:
-        raise argparse.ArgumentTypeError("倍率须在 1 到 32 之间")
+    if not 1 <= scale <= 100:
+        raise argparse.ArgumentTypeError("倍率须在 1 到 100 之间")
     return scale
 
 
@@ -50,7 +50,7 @@ def _battle_flags(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--headless", action="store_true", help="后台静音运行并自动结算")
     parser.add_argument(
-        "--speed-scale", type=_speed_scale, default=1.0, help="战斗时间倍率（1 到 32）"
+        "--speed-scale", type=_speed_scale, default=1.0, help="战斗时间倍率（1 到 100）"
     )
     parser.add_argument(
         "--enable-control", action="store_true", help="启用 BattleDevChannel 实时控制"

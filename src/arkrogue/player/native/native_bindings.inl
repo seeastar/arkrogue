@@ -63,6 +63,9 @@ ARK_METHOD(PlayerOpWithdraw, "Assembly-CSharp", "Torappu.Battle.BattleController
 ARK_METHOD(CardCheckBuildable, "Assembly-CSharp", "Torappu.Battle.Deck+Card", "CheckBuildable", false, "System.Boolean", "Torappu.Battle.Tile,System.Boolean,System.Boolean,System.Boolean")
 ARK_METHOD(SkillIsOpTriggerable, "Assembly-CSharp", "Torappu.Battle.BasicSkill", "IsOpTriggerable", false, "System.Boolean", "Torappu.PlayerSide")
 ARK_METHOD(GetMapTile, "Assembly-CSharp", "Torappu.Battle.Map", "GetTile", false, "Torappu.Battle.Tile", "System.Int32,System.Int32")
+ARK_METHOD(ManualFrameTick, "Assembly-CSharp", "Torappu.Battle.BattleController", "ManualFrameTick", false, "System.Void", "Torappu.Battle.BattleController+FrameData,System.Boolean")
+ARK_METHOD(GetFixedFrameCnt, "Assembly-CSharp", "Torappu.Battle.BattleController", "get_fixedFrameCnt", true, "System.UInt32", "")
+ARK_METHOD(GetIsPaused, "Assembly-CSharp", "Torappu.Battle.BattleController", "get_isPaused", false, "System.Boolean", "")
 
 ARK_HOOK(GlobalAwake, "Assembly-CSharp", "Torappu.GlobalInitializerAndUpdater", "Awake", false, "System.Void", "")
 ARK_HOOK(GlobalUpdate, "Assembly-CSharp", "Torappu.GlobalInitializerAndUpdater", "Update", false, "System.Void", "")
@@ -76,6 +79,7 @@ ARK_HOOK(BeginDrag, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState"
 ARK_HOOK(SelectDirection, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState", "_OnDirectionSelected", false, "System.Void", "System.Boolean,Torappu.SharedConsts+Direction")
 ARK_HOOK(ExitDrag, "Assembly-CSharp", "Torappu.Battle.UI.UIDragAndPutDownState", "OnExit", false, "System.Void", "System.Int32")
 ARK_HOOK(BattleFixedUpdate, "Assembly-CSharp", "Torappu.Battle.BattleController", "FixedUpdate", false, "System.Void", "")
+ARK_HOOK(BattleTick, "Assembly-CSharp", "Torappu.Battle.BattleController", "OnTick", false, "System.Void", "")
 ARK_HOOK(SpawnInternal, "Assembly-CSharp", "Torappu.Battle.BattleController", "_SpawnInternal", false, "System.Boolean", "System.UInt32,Torappu.SharedConsts+Direction,Torappu.Battle.Tile,System.Boolean,System.Boolean,Torappu.PlayerSide")
 ARK_HOOK(SpawnFromSignature, "Assembly-CSharp", "Torappu.Battle.BattleController", "_SpawnInternal", false, "System.Boolean", "Torappu.Battle.BattleCharacterData+Signiture,Torappu.SharedConsts+Direction,Torappu.Battle.Tile,System.Boolean,System.Boolean")
 ARK_HOOK(DuelSelectionConfirmed, "Assembly-CSharp", "Torappu.Battle.GameMode.GameModeFactory+RoguelikeDuelGameMode", "ReceiveUIBtnStartConfirm", false, "System.Void", "")
@@ -124,6 +128,9 @@ ARK_HOOK(SpineAttachmentTimelineApply, "spine-unity", "Spine.AttachmentTimeline"
 ARK_HOOK(SpineDrawOrderTimelineApply, "spine-unity", "Spine.DrawOrderTimeline", "Apply", false, "System.Void", "Spine.Skeleton,System.Single,System.Single,Spine.ExposedList`1<Spine.Event>,System.Single,Spine.MixBlend,Spine.MixDirection")
 ARK_HOOK(SpineAnimStateApplyRotate, "spine-unity", "Spine.AnimationState", "ApplyRotateTimeline", true, "System.Void", "Spine.RotateTimeline,Spine.Skeleton,System.Single,System.Single,Spine.MixBlend,System.Single[],System.Int32,System.Boolean")
 ARK_HOOK(SpineAnimStateApplyAttachment, "spine-unity", "Spine.AnimationState", "ApplyAttachmentTimeline", false, "System.Void", "Spine.AttachmentTimeline,Spine.Skeleton,System.Single,Spine.MixBlend,System.Boolean")
+ARK_HOOK(SpineSkeletonUpdateWorldTransform, "spine-unity", "Spine.Skeleton", "UpdateWorldTransform", false, "System.Void", "")
+ARK_HOOK(SpineAnimatorApplyBoneFollowers, "Assembly-CSharp", "Torappu.Battle.SpineAnimator", "ApplyBoneFollowers", false, "System.Void", "")
+ARK_HOOK(SpineBatchUpdaterFlushMesh, "Assembly-CSharp", "Torappu.Battle.SpineAnimatorBatchUpdater", "FlushMesh", true, "System.Void", "")
 ARK_HOOK(TorappuAudioMiddlewareUpdate, "Assembly-CSharp", "Torappu.Audio.Middleware.TorappuAudioMiddleware", "Update", false, "System.Void", "System.Single")
 
 // Value layouts use boxed field offsets as returned by IL2CPP.

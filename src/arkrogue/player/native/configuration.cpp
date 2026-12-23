@@ -746,8 +746,8 @@ PlayerOptions PlayerOptionsFromCommandLine() {
                 const std::wstring value(args[index]);
                 std::size_t end = 0;
                 options.speed_scale = std::stof(value, &end);
-                if (end != value.size() || !(options.speed_scale >= 1 && options.speed_scale <= 32)) {
-                    throw std::runtime_error("Expected --speed-scale between 1 and 32");
+                if (end != value.size() || !(options.speed_scale >= 1 && options.speed_scale <= 100)) {
+                    throw std::runtime_error("Expected --speed-scale between 1 and 100");
                 }
             } else if (arg == L"--enable-battle-commands") {
                 if (options.enable_commands) {

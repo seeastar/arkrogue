@@ -105,7 +105,7 @@ arkrogue run (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --op
 | `--dry-run` | 否 | 开关 | `false` | 只校验输入并打印完整报告 |
 | `--json` | 否 | 开关 | `false` | 空跑或校验拒绝时，以 JSON 输出完整报告 |
 | `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
-| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 32，允许单独用于有窗模式 |
+| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 100，允许单独用于有窗模式 |
 | `--review-result` | 否 | 开关 | `false` | 战败或结算时保留原版结算界面，等待在窗口中手动确认 |
 
 规格预检会编译本场输入。冻结文件预检核对格式、大小和材料身份，并列出文件中的设置。资源准备和 Player 的运行检查在正式开战时执行。
@@ -128,7 +128,7 @@ arkrogue serve [--detach [--count N]] [--topic <主题编号>] [--spec <spec.jso
 | `--frozen <路径>` | 否 | 路径 | 不立即开战 | 启动后立即以该冻结输入开始第一场（与 `--spec` 互斥） |
 | `--detach` | 否 | 开关 | `false` | 后台启动，打印 `listening` 后返回。日志路径见事件的 `log` 字段 |
 | `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
-| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 32，允许单独用于有窗模式 |
+| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 100，允许单独用于有窗模式 |
 | `--review-result` | 否 | 开关 | `false` | 保留结算画面等待窗口确认 |
 
 例如，运行 `arkrogue serve --topic rogue_6 --detach --headless --speed-scale 16` 后，用 `arkrogue session status --json` 查看 `headless` 和 `speed_scale`。这两个值表示启动配置，后续各场沿用。场景加载、暂停和清理期间不加速，实际耗时取决于机器性能与关卡。
@@ -189,7 +189,7 @@ arkrogue scout battle-input.json --pid 12345 --json
 - `waves` 保留片段和动作编号，应用已选的随机出怪与隐藏组。`timeline` 按每秒 30 帧、基础移速和路径节点之间的直线距离估算。未确定的随机候选不计入峰值，路径终点时间不能用作实测进门时间。
 - `panels` 根据关卡覆盖、干员养成与能静态折算的入场效果估算属性。详见 `scope` 和 `unmodeled_effects`。独立 Player 初始化时缓存原版攻击范围模板，缺少匹配模板时范围格为 `null`。无法确认的首领阶段总数同样留空。
 
-`scout` 启动独立无头 Player，默认使用 16 倍速，可用 `--speed-scale` 指定 1 到 32 的倍率。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动倍率。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
+`scout` 启动独立无头 Player，默认使用 16 倍速，可用 `--speed-scale` 指定 1 到 100 的倍率。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动倍率。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
 
 [侦察报告](../../schemas/cli/scout-report.schema.json)保存在本场归档旁，文件名以 `.scout.json` 结尾。`events` 记录原版事件帧，`samples` 记录定期位置，`snapshots` 保存进门、倒地、敌人模式改变和终局等关键时刻的状态。同名单位用 `instance_uid` 区分。对照 `snapshot_sha256`、`pid` 和 `session` 可确认报告属于哪一场。
 
