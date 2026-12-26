@@ -32,6 +32,37 @@ See [Browser Web UI](docs/guide/web-ui.md) for details.
 - **Resident stage switching & JSON presets**: Reuse one standalone battle window across successive stages, save local browser presets, and import/export standard `arkrogue-spec-v1` JSON.
 - **CLI & AI / automation integration**: Full CLI workflow, AI Skill authoring, and experimental battle-timeline verification.
 
+## Performance benchmark
+
+Measured on AMD Ryzen 7 8845H (8C/16T, 32 GB RAM, Windows 11). Every run was verified to match the `1×` headed baseline in both outcome and exact logical frame count. Format is **effective speedup (frames/ms)** at the 30 FPS logical tick rate (`1×` real-time = `0.030 f/ms`); multi-instance rows report aggregate throughput; CPU (percentage of all 16 logical threads) and peak memory reflect the resident `ArkRoguePlayer.exe` process group.
+
+**Idle run**: `ro6_n_1_2` (`hp=999`, empty Lua script to natural finish, 4,062 frames ≈ 135.4 s)
+
+| Mode | Battle only | Cold start (load + battle + exit) | Cross-stage switch (resident) | CPU (avg / peak) | Peak RAM |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Single `1×` headed | `1.00× (0.030 f/ms)` | `0.84× (0.025 f/ms)` | `0.93× (0.028 f/ms)` | `7.2% / 24.2%` | `1.28 GiB` |
+| Single `1×` headless | `1.00× (0.030 f/ms)` | `0.84× (0.025 f/ms)` | `0.93× (0.028 f/ms)` | `1.2% / 23.3%` | `1.26 GiB` |
+| Single `100×` headless | `57.34× (1.720 f/ms)` | `5.12× (0.154 f/ms)` | `13.36× (0.401 f/ms)` | `4.1% / 13.1%` | `1.61 GiB` |
+| 4× `100×` headless | `219.41× (6.582 f/ms)` | `16.02× (0.481 f/ms)` | `46.28× (1.388 f/ms)` | `15.8% / 52.3%` | `6.38 GiB` |
+| 8× `100×` headless | `407.73× (12.232 f/ms)` | `26.38× (0.791 f/ms)` | `76.08× (2.282 f/ms)` | `29.4% / 96.5%` | `12.52 GiB` |
+
+**Grade-16 combat**: `ro6_e_3_7` (4-operator zero-loss clear, 5,608 frames ≈ 186.9 s, 40 Lua actions)
+
+| Mode | Battle only | Cold start (load + battle + exit) | Cross-stage switch (resident) | CPU (avg / peak) | Peak RAM |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Single `1×` headed | `1.00× (0.030 f/ms)` | `0.87× (0.026 f/ms)` | `0.95× (0.028 f/ms)` | `14.3% / 35.8%` | `1.61 GiB` |
+| Single `1×` headless | `1.00× (0.030 f/ms)` | `0.88× (0.027 f/ms)` | `0.95× (0.028 f/ms)` | `3.0% / 15.8%` | `1.53 GiB` |
+| Single `100×` headless | `9.31× (0.279 f/ms)` | `3.97× (0.119 f/ms)` | `7.36× (0.221 f/ms)` | `7.1% / 16.5%` | `1.78 GiB` |
+| 4× `100×` headless | `34.57× (1.037 f/ms)` | `13.27× (0.398 f/ms)` | `24.01× (0.720 f/ms)` | `29.0% / 62.2%` | `6.99 GiB` |
+| 8× `100×` headless | `56.78× (1.703 f/ms)` | `21.23× (0.637 f/ms)` | `39.22× (1.176 f/ms)` | `57.9% / 100.0%` | `13.81 GiB` |
+
+**Key optimizations behind the speedup**:
+
+- **Headless visual & audio culling**: Runs in a hidden window with the main battle camera disabled, skipping pure-visual Spine skeleton updates and audio playback (cutting average `1×` combat CPU from `14.3%` to `3.0%`).
+- **Manual sliced ticking & battle-time GC suppression**: Advances logical ticks directly in native slices without waiting on render-frame pacing, while suppressing managed GC pauses during active battles.
+- **Native direct calls & batched state reads**: Embedded Lua 5.4 invokes battle state/action primitives directly in native code, merging operator/enemy event capture and reusing per-frame queries.
+- **Resident stage switching & multi-instance pool**: Reuses initialized Unity processes across stages to amortize cold-start overhead, and scales aggregate throughput across CPU cores with concurrent headless workers.
+
 ## CLI quick reference
 
 If you prefer the command line or automation scripts, run from the extracted directory:
