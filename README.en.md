@@ -60,6 +60,8 @@ Use `./arkrogue.cmd catalog topics` to list available themes and `./arkrogue.cmd
 
 See [Battle configuration](docs/guide/battle-spec.md) · [CLI reference](docs/guide/cli.md) for full details.
 
+For a validated stage, use a [strategy task](docs/guide/cli.md#攻略任务) to compare Lua tactics, inspect events and verify a clear. Start with `./arkr.cmd new pot6 --spec battle.json --goal win --allow delay`. Run `./arkr.cmd try pot6 --script plan.lua --params base.json` to start a battle. Use `./arkr.cmd resume pot6` to inspect progress offline.
+
 ## Connect your own tools
 
 - [Local UI integration](docs/integration/automation.md#自己做上层-ui): a desktop app or a local backend for a web UI can call the CLI to explore the catalog, validate a setup, start a battle, and display its state.

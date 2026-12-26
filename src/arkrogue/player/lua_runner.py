@@ -44,10 +44,12 @@ def read_lua_report(
     *,
     experiment_id: str | None = None,
     params_sha256: str | None = None,
-) -> dict:
+    include_raw: bool = False,
+) -> dict | tuple[dict, dict, dict]:
     path = Path(finished["record"])
     archive = json.loads(path.read_bytes())
-    report = json.loads(path.with_suffix(".lua.json").read_bytes())
+    raw_report = json.loads(path.with_suffix(".lua.json").read_bytes())
+    report = raw_report
     if (
         any(
             report.get(k) != finished[k] or archive.get(k) != finished[k]
@@ -82,15 +84,16 @@ def read_lua_report(
             "progress": analysis["progress"],
         }
         validate_lua_report(v1_enriched)
-        return {
+        result = {
             **v1_enriched,
             "integrity": analysis["integrity"],
             "goal_losses": analysis["goal_losses"],
             "departure_summary": analysis["departure_summary"],
         }
+        return (result, archive, raw_report) if include_raw else result
     report = {**report, **analysis}
     validate_lua_report(report)
-    return report
+    return (report, archive, raw_report) if include_raw else report
 
 
 def _format_clock(seconds) -> str:

@@ -295,6 +295,7 @@ class PlayerHost:
                 self._last["session"],
                 self._last["next_sequence"],
                 Path(record) if record is not None else None,
+                check_status=False,
             )
         except (OSError, ValueError) as error:
             self._uncertain = command
@@ -795,7 +796,9 @@ class PlayerHost:
 
     def refresh(self, *, confirm_failure=False):
         with self._lock:
-            self._observe()
+            status = self._observe()
+            if status.get("pipe_busy"):
+                return status
             if confirm_failure and not self._headless:
                 self._confirm_failure_if_ready()
             if self._verification_due and self._last.get("state") in (

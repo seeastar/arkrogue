@@ -28,7 +28,8 @@ public:
     std::string ErrorMessage() const;
 
     void BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* controller,
-                    const BattleInspection& inspection, BattleEventRecorder& recorder) noexcept;
+                    const BattleInspection& inspection, BattleEventRecorder& recorder,
+                    std::optional<unsigned> known_frame = std::nullopt) noexcept;
 
     void Finish(std::filesystem::path record_path, std::uint64_t session,
                 std::string_view snapshot_sha256, std::string_view outcome,

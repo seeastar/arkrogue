@@ -1,6 +1,7 @@
 """Forward start requests to the CLI process holding the data-directory lease."""
 
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -8,9 +9,9 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from arkrogue.core.errors import DomainError, RemoteError, diagnostic
@@ -74,6 +75,7 @@ def list_resident_sessions(state, *, prune=True):
             },
         )
         for pid, data in sorted(_resident_sessions(state, prune=prune))
+        if data.get("task_id") is None
     ]
 
 
@@ -99,7 +101,7 @@ def find_idle_residents(state, *, topic_id, headless=True, speed_scale=None, pid
 
 
 def discover_resident_pid(state):
-    pids = sorted(pid for pid, _ in _resident_sessions(state))
+    pids = [item["pid"] for item in list_resident_sessions(state)]
     if not pids:
         raise RuntimeError("未找到运行中的常驻 Player，请先执行 arkrogue serve")
     if len(pids) > 1:
@@ -259,7 +261,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class ResidentEndpoint:
-    def __init__(self, state, pid, host, start, *, topic_id=None):
+    def __init__(self, state, pid, host, start, *, topic_id=None, task_id=None):
         self.pid = pid
         self.host = host
         self.start = start
@@ -267,6 +269,11 @@ class ResidentEndpoint:
         self.path = _descriptor(state, pid)
         self.token = secrets.token_hex(32)
         self.closing = False
+        self.task = None
+        if task_id is not None:
+            from .task_pool import TaskOwner
+
+            self.task = TaskOwner(state, task_id, topic_id, pid, host.snapshot())
 
     def __enter__(self):
         self.server = HTTPServer(("127.0.0.1", 0), _Handler)
@@ -285,6 +292,7 @@ class ResidentEndpoint:
                     "runtime_slot": self.host.runtime_directory.name,
                     "headless": self.host.snapshot()["headless"],
                     "speed_scale": self.host.snapshot()["speed_scale"],
+                    **(self.task.identity if self.task else {}),
                 },
             )
         except BaseException:
@@ -298,13 +306,24 @@ class ResidentEndpoint:
         finally:
             self.server.server_close()
 
-    def poll(self):
+    def poll(self, status=None):
+        if self.task and self.task.expired(status):
+            self.closing = True
+            self.host.close()
+            return
         self.server.handle_request()
 
     def dispatch(self, request):
         if not isinstance(request, dict):
             raise ValueError("请求必须是 JSON 对象")
         operation = request.get("operation")
+        if self.task:
+            status = self.host.refresh()
+            self.task.check(request, status)
+            if operation in {"reserve", "release", "status"}:
+                return status
+        elif "task_binding" in request:
+            raise ValueError("该 Player 不属于攻略任务")
         if operation == "start":
             if self.start is None:
                 raise ValueError("请用 arkrogue serve 启动可提交后续战斗的会话")
@@ -325,26 +344,61 @@ class ResidentEndpoint:
         raise ValueError("未知会话操作")
 
 
-def submit(state, pid, payload):
+_SUBMIT_LOCAL = threading.local()
+
+
+def _cached_descriptor(state, pid):
+    path = _descriptor(state, pid)
     try:
-        token = json.loads(_descriptor(state, pid).read_bytes())
+        st = path.stat()
     except FileNotFoundError as error:
         raise FileNotFoundError(
             f"在当前数据目录找不到 Player {pid} 的 CLI 会话"
         ) from error
+    cache = getattr(_SUBMIT_LOCAL, "descriptors", None)
+    if cache is None:
+        cache = {}
+        _SUBMIT_LOCAL.descriptors = cache
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached = cache.get(str(path))
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    token = json.loads(path.read_bytes())
+    cache[str(path)] = (key, token)
+    return token
+
+
+def _http_request(port: int, token_header: str, body: bytes) -> tuple[int, bytes]:
+    headers = {
+        "Authorization": token_header,
+        "Content-Type": "application/json",
+    }
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
+    try:
+        conn.request("POST", "/request", body=body, headers=headers)
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+def submit(state, pid, payload):
+    token = _cached_descriptor(state, pid)
+    binding = payload.get("task_binding")
+    if binding is not None and (
+        token.get("task_id") != binding["task_id"]
+        or token.get("launch_id") != binding["launch_id"]
+    ):
+        raise ValueError("任务或 Player 启动标识已改变")
     port = token["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("CLI 会话端口无效")
-    request = Request(
-        f"http://127.0.0.1:{port}/request",
-        data=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
-        headers={"Authorization": token["token"], "Content-Type": "application/json"},
-    )
-    try:
-        with build_opener(ProxyHandler({})).open(request, timeout=600) as response:
-            return json.load(response)["result"]
-    except HTTPError as error:
-        with error:
-            if error.code == 400:
-                raise RemoteError(json.load(error)["error"]) from error
-            raise
+    body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    status, data = _http_request(port, token["token"], body)
+    if status == 400:
+        raise RemoteError(json.loads(data)["error"])
+    if status >= 400:
+        raise HTTPError(
+            f"http://127.0.0.1:{port}/request", status, "HTTP Error", None, None
+        )
+    return json.loads(data)["result"]

@@ -97,6 +97,7 @@ class ArkRogue:
         speed_scale=1.0,
         review=False,
         runtime_directory=None,
+        records_directory=None,
     ):
         from arkrogue.player.host import PlayerHost
 
@@ -112,6 +113,7 @@ class ArkRogue:
             enable_diagnostics=diagnostics,
             authenticate_host=False,
             runtime_directory=runtime_directory,
+            records_directory=records_directory,
         )
         try:
             request = resources.scope_request(version, "public", topic_id=topic_id)
@@ -855,7 +857,14 @@ class ArkRogue:
         return self._range(find_placements, spec, **options)
 
     def scout(
-        self, spec=None, *, frozen=None, pid=None, speed_scale=None, sample_interval=15
+        self,
+        spec=None,
+        *,
+        frozen=None,
+        pid=None,
+        speed_scale=None,
+        sample_interval=15,
+        task_binding=None,
     ):
         from arkrogue.player.scout import read_report, wait_for_record
 
@@ -875,14 +884,15 @@ class ArkRogue:
             )
             finished = events[-1]
         else:
-            status = self.session(pid=pid)
+            options = {"task_binding": task_binding} if task_binding else {}
+            status = self.session(pid=pid, **options)
             if not status.get("headless"):
                 raise ValueError("空过侦察需要无头常驻 Player")
             if speed_scale is not None and speed_scale != status["speed_scale"]:
                 raise ValueError("指定倍率与常驻 Player 启动倍率不一致")
-            accepted = self.session("start", pid=pid, **request)
+            accepted = self.session("start", pid=pid, **request, **options)
             finished = wait_for_record(
-                lambda: self.session(pid=pid), pid, accepted["session"]
+                lambda: self.session(pid=pid, **options), pid, accepted["session"]
             )
         return read_report(finished, snapshot, sample_interval)
 
@@ -901,6 +911,7 @@ class ArkRogue:
         experiment_id=None,
         params_sha256=None,
         on_started=None,
+        records_directory=None,
     ):
         from arkrogue.player.lua_runner import load_lua_script, read_lua_report
         from arkrogue.player.research_store import canonical_params_sha256
@@ -924,7 +935,7 @@ class ArkRogue:
             script_payload["params_sha256"] = params_sha256
         snapshot = self._frozen(_battle_request(spec, frozen))
         request = dict(kind="frozen", value=snapshot, lua_script=script_payload)
-        records_dir = self.state / "records"
+        records_dir = records_directory or self.state / "records"
         if pid is None:
             events = []
             bound = {}
@@ -943,6 +954,7 @@ class ArkRogue:
                     publish=events.append,
                     battle_timeout=600,
                     on_started=_bound,
+                    records_directory=records_directory,
                 )
             except BaseException:
                 if bound.get("pid") and bound.get("session"):
@@ -1130,6 +1142,7 @@ class ArkRogue:
         prepare=None,
         on_started=None,
         on_error=None,
+        postprocess=None,
     ):
         from arkrogue.player.pool import run_lua_pool
 
@@ -1145,6 +1158,7 @@ class ArkRogue:
             prepare=prepare,
             on_started=on_started,
             on_error=on_error,
+            postprocess=postprocess,
         )
 
     def replay_axis(self, frozen, context, *, publish, timeout):
@@ -1245,6 +1259,7 @@ class ArkRogue:
         batch=None,
         battle_timeout=None,
         on_started=None,
+        task_id=None,
         **flags,
     ):
         from arkrogue.assets.conversion.store import close_conversion_session
@@ -1316,6 +1331,7 @@ class ArkRogue:
                         host,
                         start if resident else None,
                         topic_id=topic_id,
+                        task_id=task_id,
                     ) as endpoint:
                         try:
                             self._wait(
@@ -1419,7 +1435,7 @@ class ArkRogue:
                 raise TimeoutError("等待本场战斗开始超时")
             if battle_deadline is not None and time.monotonic() > battle_deadline:
                 raise TimeoutError("等待战斗归档超时")
-            endpoint.poll()
+            endpoint.poll(status)
 
 
 def _battle_request(spec, frozen):

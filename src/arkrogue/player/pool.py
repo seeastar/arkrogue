@@ -8,6 +8,7 @@ from threading import Lock
 from .lua_runner import read_lua_report
 from .resident import find_idle_residents
 from .scout import wait_for_record
+from .task_pool import TaskTargets
 
 
 def _targets(state, topic, speed, workers, pid, pids, use_residents):
@@ -25,6 +26,10 @@ def _targets(state, topic, speed, workers, pid, pids, use_residents):
         or len(set(pids)) != len(pids)
     ):
         raise ValueError("请指定 1 至 16 个不重复的有效 PID")
+    if isinstance(pids, TaskTargets):
+        if pids.topic_id != topic or pids.speed != speed:
+            raise ValueError("任务 Player 的主题或倍率不匹配")
+        return list(pids.bindings)
     idle = find_idle_residents(state, topic_id=topic, speed_scale=speed, pids=pids)
     if not idle:
         raise ValueError("没有主题和倍率一致的空闲无头常驻 Player")
@@ -33,25 +38,35 @@ def _targets(state, topic, speed, workers, pid, pids, use_residents):
     return idle[:workers]
 
 
-def _report(state, status, pid, session, frozen, script):
+def _report(records_directory, status, pid, session, frozen, script):
     # wait_for_record recovers an archive bound to this session on disconnect.
     finished = wait_for_record(
         status,
         pid,
         session,
-        records_dir=state / "records",
+        records_dir=records_directory,
         experiment_id=script.get("experiment_id"),
         expected_script_sha256=script["sha256"],
         expected_frozen=frozen,
         expected_params_sha256=script.get("params_sha256"),
     )
-    report = read_lua_report(
+    loaded = read_lua_report(
         finished,
         frozen,
         script,
         experiment_id=script.get("experiment_id"),
         params_sha256=script.get("params_sha256"),
+        include_raw=True,
     )
+    if isinstance(loaded, tuple):
+        report, raw_archive, raw_report = loaded
+        finished = {
+            **finished,
+            "_archive": raw_archive,
+            "_raw_report": raw_report,
+        }
+    else:
+        report = loaded
     report["_archive_path"] = str(finished["record"])
     report["_report_path"] = str(Path(finished["record"]).with_suffix(".lua.json"))
     return finished, report
@@ -70,12 +85,18 @@ def run_lua_pool(
     prepare=None,
     on_started=None,
     on_error=None,
+    postprocess=None,
 ):
     if not jobs:
         return
     topic = jobs[0][0]["roguelike"]["topic_id"]
     targets = _targets(
         service.state, topic, speed_scale, workers, pid, pids, use_residents
+    )
+    records_directory = (
+        pids.records_directory
+        if isinstance(pids, TaskTargets)
+        else service.state / "records"
     )
     pending = Queue()
     for index in range(len(jobs)):
@@ -126,8 +147,15 @@ def run_lua_pool(
                     if on_started:
                         invoke(on_started, script, player, accepted["session"])
                 finished, report = _report(
-                    service.state, status, player, accepted["session"], frozen, script
+                    records_directory,
+                    status,
+                    player,
+                    accepted["session"],
+                    frozen,
+                    script,
                 )
+                if postprocess is not None:
+                    postprocess(index, frozen, finished, report)
             except (OSError, RuntimeError, ValueError) as error:
                 deliver(
                     index,
@@ -161,9 +189,14 @@ def run_lua_pool(
                         batch=consume,
                     )
                 else:
+                    options = {}
+                    if isinstance(pids, TaskTargets):
+                        options["task_binding"] = pids.bindings[target]
                     consume(
-                        lambda request: service.session("start", pid=target, **request),
-                        lambda: service.session(pid=target),
+                        lambda request: service.session(
+                            "start", pid=target, **request, **options
+                        ),
+                        lambda: service.session(pid=target, **options),
                     )
                 return
             except (OSError, RuntimeError, ValueError) as error:

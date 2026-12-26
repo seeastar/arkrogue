@@ -1,16 +1,15 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 
-from arkrogue.cli.lua_cmd import _BatchArchive, _original_strategy, _verify
+from arkrogue.cli.lua_cmd import _original_strategy, _verify
 from arkrogue.player.lua_runner import (
     first_divergence_frame,
     load_lua_script,
     summarize_verification,
 )
-from arkrogue.player.research_store import canonical_params_sha256
+from arkrogue.player.research_store import ResearchStore, canonical_params_sha256
 from arkrogue.player.sweep import (
     aggregate_seed_runs,
     annotate_neighbors,
@@ -221,30 +220,25 @@ class SweepVerificationTests(TestCase):
                 mode="script",
                 params=None,
                 script=None,
-                research_dir=root,
-                hypothesis="",
-                speed_scale=16,
             )
-            archive = _BatchArchive(args)
+            store = ResearchStore(research_dir=root)
             params = {"col": 3}
-            payload = archive.prepare(
-                0, {}, dict(**load_lua_script(script), params_json=json.dumps(params))
+            payload = load_lua_script(script)
+            request = store.preregister_run(
+                script_path=script, frozen={}, params=params
             )
-            archive.bind(payload, 123, 5)
-            self.assertEqual(
-                archive.store.load_request(payload["experiment_id"])["binding"][
-                    "session"
-                ],
-                5,
-            )
+            run_id = request["experiment_id"]
+            args.report = store.run_dir(run_id) / "raw" / "out.lua.json"
+            store.bind_run(run_id, pid=123, session=5)
+            self.assertEqual(store.load_request(run_id)["binding"]["session"], 5)
             script.write_bytes(b"changed")
             baseline = dict(
                 script_path=str(script),
                 script_sha256=payload["sha256"],
                 params_sha256=canonical_params_sha256(params),
-                experiment_id=payload["experiment_id"],
+                experiment_id=run_id,
             )
-            original, actual = _original_strategy(args, baseline, archive.store)
+            original, actual = _original_strategy(args, baseline)
             self.assertEqual(original.read_bytes(), b"function main() end")
             self.assertEqual(actual, params)
             args.script = script
@@ -253,4 +247,4 @@ class SweepVerificationTests(TestCase):
             args.script = None
             args.params = '{"col":4}'
             with self.assertRaisesRegex(ValueError, "摘要"):
-                _original_strategy(args, baseline, archive.store)
+                _original_strategy(args, baseline)

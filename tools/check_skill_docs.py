@@ -17,6 +17,7 @@ if str(ROOT / "src") not in sys.path:
 
 from arkrogue.cli.app import _parser  # noqa: E402
 from arkrogue.player.report_analysis import inspect_report  # noqa: E402
+from arkrogue.player.tactical_facts import query  # noqa: E402
 
 GLOBAL_VALUE_OPTIONS = {"--state"}
 _COMMAND_HEAD = re.compile(r"^(?:\./|\.\\)?(?:arkrogue|arkr)(?:\.cmd)?(?:\s+(.+))?$")
@@ -410,6 +411,11 @@ def _validate_command(
                     f"{where}：{errors.getvalue().strip().splitlines()[-1]}"
                 )
             return
+    if node.path == ("show",) and parsed.event and not _is_placeholder(parsed.event):
+        try:
+            query(_MINIMAL_REPORT, event=parsed.event)
+        except ValueError as error:
+            problems.append(f"{where}：--event {parsed.event} 无效，{error}")
     if (
         node.path == ("lua", "inspect")
         and parsed.fields
@@ -511,6 +517,8 @@ def _validate_report_fields(
 
 def default_doc_paths(root: Path = ROOT) -> list[Path]:
     paths = [
+        root / "README.md",
+        root / "README.en.md",
         root / "skills" / "arkrogue" / "SKILL.md",
         *sorted((root / "skills" / "arkrogue" / "references").glob("*.md")),
         root / "docs" / "guide" / "cli.md",

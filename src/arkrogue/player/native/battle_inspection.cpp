@@ -359,6 +359,10 @@ std::uint32_t BattleInspection::FrameNumber(Runtime& runtime) {
     return BattleFrame(runtime);
 }
 
+float BattleInspection::ElapsedSeconds(Runtime& runtime) {
+    return BattleTime(runtime);
+}
+
 std::uint32_t BattleInspection::UnitIdentity(Runtime& runtime, Object* unit) {
     return Value<std::uint32_t>(runtime, runtime.Call(unit, "get_instanceUid"));
 }

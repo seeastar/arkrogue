@@ -12,6 +12,7 @@ ALLOWED_IMPORTS = {
     "materials": {"core"},
     "spec": {"core"},
     "player": {"core"},
+    "tasks": {"core"},
     "assets": {"core", "materials"},
 }
 

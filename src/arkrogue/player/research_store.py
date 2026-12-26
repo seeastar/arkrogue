@@ -353,7 +353,25 @@ class ResearchStore:
             if frozen is None:
                 raise ValueError(f"运行 {run_id} 缺少 frozen.json")
 
-            analysis = analyze_lua_report(report)
+            if all(
+                k in report
+                for k in (
+                    "integrity",
+                    "goal_losses",
+                    "departure_summary",
+                    "progress",
+                    "anomalies",
+                )
+            ):
+                analysis = {
+                    "integrity": report["integrity"],
+                    "goal_losses": report["goal_losses"],
+                    "departure_summary": report["departure_summary"],
+                    "progress": report["progress"],
+                    "anomalies": report["anomalies"],
+                }
+            else:
+                analysis = analyze_lua_report(report)
             summary = {
                 "schema": "arkrogue-run-summary-v1",
                 "run_id": run_id,
@@ -469,21 +487,24 @@ def match_archive_pair(
     expected_pid: int | None = None,
     expected_session: int | None = None,
     wait_timeout: float = 0.0,
+    archive: dict | None = None,
+    report: dict | None = None,
 ) -> tuple[bool, str, dict | None, dict | None]:
     """Strictly verify archive/report pair identity. Never match by latest mtime or path."""
     archive_path = Path(archive_path)
     report_path = Path(report_path)
-    if not archive_path.is_file() or not report_path.is_file():
-        return False, "missing_pair_file", None, None
-    if wait_timeout > 0:
-        archive = wait_for_stable_json(archive_path, timeout=wait_timeout)
-        report = wait_for_stable_json(report_path, timeout=wait_timeout)
-    else:
-        try:
-            archive = _read_json(archive_path)
-            report = _read_json(report_path)
-        except (OSError, ValueError):
-            return False, "unreadable_or_incomplete_json", None, None
+    if archive is None or report is None:
+        if not archive_path.is_file() or not report_path.is_file():
+            return False, "missing_pair_file", None, None
+        if wait_timeout > 0:
+            archive = wait_for_stable_json(archive_path, timeout=wait_timeout)
+            report = wait_for_stable_json(report_path, timeout=wait_timeout)
+        else:
+            try:
+                archive = _read_json(archive_path)
+                report = _read_json(report_path)
+            except (OSError, ValueError):
+                return False, "unreadable_or_incomplete_json", None, None
     if archive is None or report is None:
         return False, "unstable_or_unreadable_json", None, None
 
@@ -704,12 +725,14 @@ def recover_runs(
                 else None
             )
             matched_items = []
-            for archive_path, report_path, _, _ in pair_meta:
+            for archive_path, report_path, cached_archive, cached_report in pair_meta:
                 ok, _, archive, report = match_archive_pair(
                     archive_path,
                     report_path,
                     request=req,
                     expected_frozen=expected_frozen,
+                    archive=cached_archive,
+                    report=cached_report,
                 )
                 if ok and archive is not None and report is not None:
                     matched_items.append((archive_path, report_path, archive, report))
@@ -2229,9 +2252,7 @@ def summarize_research(
     cache_validity = _evaluate_cache_validity(recorded_env, current_environment)
     next_actions = []
     if pending_runs:
-        next_actions.append(
-            f"存在 {len(pending_runs)} 场待恢复运行，先执行：arkrogue lua recover --research-dir {research_dir}"
-        )
+        next_actions.append(f"存在 {len(pending_runs)} 场待恢复运行，需核对原始归档")
     if cache_validity["status"] == "stale":
         next_actions.append(
             f"环境摘要已变更（{', '.join(cache_validity['changed_fields'])}），历史缓存与旧基准需在新环境下复验后再采信"
@@ -2240,9 +2261,7 @@ def summarize_research(
         next_actions.append(cache_validity["reason"])
     if selection is None:
         if counts["complete_runs"] > 0:
-            next_actions.append(
-                f"尚未固化基准，可用：arkrogue research select {research_dir} --run <run_id> --reason <说明>"
-            )
+            next_actions.append("尚未固化基准，导入任务后可用 arkr select 选择候选")
         else:
             next_actions.append("尚无完整运行记录，可先执行战前分析或运行首场实验")
     elif "script" not in selection["replay_capabilities"]:

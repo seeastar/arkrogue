@@ -1,6 +1,101 @@
 # 命令手册
 
-所有命令支持 `--help`。在 PowerShell 中使用 `arkrogue.cmd` 或 `arkr.cmd`。
+所有命令支持 `--help`。在 PowerShell 中使用 `arkrogue.cmd` 或 `arkr.cmd`。连续比较打法时先看[攻略任务](#攻略任务)。独立单场、常驻窗口与高级 Lua 工具仍可单独使用。
+
+## 攻略任务
+
+每条命令都指定任务短名，同一任务始终沿用同一个 `--state`。数据保存在 `<state>/tasks/<任务名>/`。便携版在 PowerShell 中将示例开头的 `arkr` 换成 `./arkr.cmd`。
+
+### 固定规格和起点
+
+```powershell
+arkr validate battle.json --json
+arkr new pot6 --spec battle.json --goal zero-loss --allow-temp-loss --allow delay,return_t,silver_delay
+arkr brief --task pot6 --summary
+arkr range check --task pot6 --op char_1045_svash2:3 --row 5 --col 9 --dir left
+arkr calc skill --task pot6 --op char_1045_svash2 --deploy-at 4.3
+arkr resume pot6
+```
+
+选择 `win` 时要求正常获胜。选择 `zero-loss` 时还要求永久与临时损失都为零。加 `--allow-temp-loss` 可允许临时损失，严格零损统计仍分别核对两项。恢复任务、查历史、看简报与站位数值查询都不会开战。需要实测空过接敌时间时用 `arkr scout --task pot6`。修改关卡、练度或固定规则时另建任务。
+
+### 指定候选与有限搜索
+
+```powershell
+arkr try pot6 --script plan.lua --params base.json
+arkr select pot6 1.1 --reason "核实开局后继续调整部署时机"
+arkr try pot6 --vary delay=33,35,36
+arkr search pot6 --vary delay=30..40 --seeds 12345,101,202
+arkr search pot6 --plan opening.json
+```
+
+首次提交完整 Lua 战术和基础参数。选定基准后只需给出获准修改的键。`--base 1.1` 仅指定本轮起点。`--set delay=35` 固定一个值，`--vary` 列出多个值，整数范围包含两端，小数范围写明步长，如 `3.5..4.2:0.1`。同一参数只能来自一种变更。脚本和实际输入按版本保存。
+
+`try` 只执行指定组合。`search` 在允许范围内先分散取样，再根据已有证据调整相邻值，无法保证全局最优。默认场次预算为不同种子数的 12 倍，可用 `--budget` 覆盖。提前结束的战斗占用额度，符合条件的探索记录可按原场次引用。每个候选按相同种子集合比较，缺失样本不会缩小分母。默认用规格内的种子，多种子探索不改变任务默认值。
+
+用 `--preview` 查看候选规模、种子与预算。默认并发上限为 3，无头倍率为 16，可用 `--workers` 和 `--speed-scale` 调整。`--request-id` 指定本轮请求编号，再次提交同一编号会返回原轮次。明确重跑用新编号和 `--force`。需要观察到结束时加 `--full`，阶段目标可用 `--cutoff` 指定观测截止帧。策略自身的中止和错误仍会记录。
+
+详细追踪可用 `--trace-unit char_1045_svash2 --trace-window 4800-5000 --full`，再通过 `show` 的 `--event trace` 查询。任务侦察会保存报告，后续 `range` 默认沿用最近一次侦察。
+
+复杂变更使用[计划格式](../../schemas/cli/search-plan.schema.json)。每条 `cases` 中的参数作为一组，与 `vary` 的独立取值组合。下面两组配对和两个独立取值共形成四个候选。先检查必要条件，再按顺序比较排序项。截止帧包含在内，若还需全场阵亡次数则继续到终局。
+
+```json
+{
+  "schema": "arkrogue-search-v1",
+  "vary": {"delay": [33, 35]},
+  "cases": [
+    {"return_t": 136, "silver_delay": 3.8},
+    {"return_t": 132, "silver_delay": 3.5}
+  ],
+  "require": [{"metric": "permanent_loss", "through_frame": 4900, "max": 0}],
+  "order": [{"metric": "operator_deaths", "direction": "min"}]
+}
+```
+
+### 摘要与证据
+
+试验和搜索默认只打印短摘要，`--json` 输出 `arkrogue-round-summary-v1`。完成命令不代表通关。用 `latest.md` 查看最近报告，或按编号查询。下例的 `2` 为轮次，`2.2` 为第 2 轮第 2 个候选，按生成顺序编号。多种子和多次尝试可再用 `--seed`、`--attempt` 定位。
+
+```powershell
+arkr show pot6 2
+arkr show pot6 2 --event first-loss
+arkr show pot6 2.2 --event death --frames 4800..5000
+arkr show pot6 2.2 --event unit --unit char_1045_svash2 --json
+arkr compare pot6 2.1 2.2
+arkr note pot6 2 --kind rejected --reason "三个延迟都无法守住末波，继续沿用原基准"
+```
+
+`first-loss` 分列首次永久与临时扣点，`loss` 查看全部扣点，`exit` 区分离场类别，`death` 只统计干员阵亡。用 `action`、`deploy`、`withdraw`、`skill`、`error` 追查操作或异常。用 `hp`、`cost` 查采样，用 `hit` 查保留的近期命中。按实例筛选用 `--instance`，分页用 `--offset`、`--limit`。帧窗口含两端。采样最低生命比例不代表逐帧最低值，最后一次命中不足以解释全部阵亡原因。
+
+`select` 才会更换基准。普通轮次自动留档。重要机制、经验、放弃方向、突破与交接可用 `note` 的 `fact`、`lesson`、`rejected`、`breakthrough`、`handoff` 记录理由。用 `--protect` 保留对应明细。
+
+### 复验与交付
+
+选择原任务种子下的完整通关候选后再复验。省略候选时沿用已选基准。标准渲染单独执行，动态脚本和固定操作回放按实际交付形式选择。复验始终新跑。交付前先核对该候选的复验结果、未达标场次与缺失证据，导出时选用新目录。
+
+```powershell
+arkr verify pot6 --mode script --standard-render
+arkr verify pot6 --mode script --jitter-frames 3 --samples 5
+arkr verify pot6 --mode replay --jitter-frames 3 --samples 5
+arkr export pot6 --out guide
+arkr close pot6
+```
+
+### 迁移、恢复和容量
+
+```powershell
+arkr import pot6 old-study --plans old-plans --allow delay --preview
+arkr import pot6 old-study --plans old-plans --allow delay
+arkr recover pot6
+arkr recover pot6 --continue
+arkr storage pot6
+arkr storage --budget-mib 2048
+arkr storage --budget-mib 2048 --apply
+```
+
+导入时选用尚未占用的任务名。先预览旧研究与计划目录，核对缺失项和冲突后再导入。旧资料原样保留。战斗中断后先用 `recover` 核对归档，`--continue` 会继续剩余试验。任务按需启动并复用自己的无头 Player，`close` 只退出本任务可核实的空闲实例。
+
+同一数据目录内普通战报默认共享 2048 MiB 容量。默认只盘点，`--apply` 执行整理并保存显式指定的容量。超额时优先清理最早的普通明细，受保护成果和复跑输入另计。清理后仍能查摘要，新跑的战斗另有记录，不能替代原始证据。
 
 ## 命令参数
 
@@ -232,19 +327,15 @@ arkrogue lua verify .local/lua-report.json --spec examples/rogue6-normal.json --
 
 `lua verify` 将 `executed_axis`（及可选 ±N 帧微扰变体）编译为确定性帧回放脚本，支持标准渲染模式终验（`--standard-render`）、操作微扰采样（`--jitter-frames` / `--samples`）与多随机种子验证（`--seeds`）。
 
-#### 参数、实验账本与战报分析
+#### 独立 Lua 参数与战报分析
 
 `lua run` 支持 `--params <JSON对象或文件>`、`--param 名称=值`（可重复）和 `--max-instructions <整数>`（单逻辑帧最大 Lua 指令数，默认 `200000`）。脚本通过 `PARAMS` 读取参数，使用 `api.tile(row,col)` 检查地块，使用 `api.unit_stats(uid)` 查询统计，调用 `api.abort(reason)` 留下现场并提前结束。详见 [Lua 控轴手册](../../skills/arkrogue/references/lua-api.md)。
 
 ~~~powershell
 arkrogue lua inspect .local/report.json --focus window:600-900
 arkrogue lua diff .local/a.json .local/b.json --json
-arkrogue lua sweep .local/solve.lua --spec .local/spec.json --grid .local/grid.json --ledger .local/experiments.jsonl --hypothesis "比较站位与技能" --verify-top 1 --out .local/ranking.json
-arkrogue lua history --ledger .local/experiments.jsonl --limit 20
-arkrogue lua recover --research-dir .local/research --records-dir .local/records --json
+arkrogue lua sweep .local/solve.lua --spec .local/spec.json --grid .local/grid.json --verify-top 1 --out .local/ranking.json
 ~~~
-
-`recover` 用于通信中断、超时或状态异常后核对待恢复实验与归档目录，幂等补账而不重开战斗；至少需提供 `--research-dir`、`--ledger` 或 `--records-dir`（默认 `<state>/records`），加 `--import-history` 可将无账目且校验完整的独立历史场次显式导入为 `unverified`。
 
 `inspect` 支持 `summary`、`death`、`leak`、`life`、`timeline`、`unit:编号`、`seconds:起始秒-结束秒` 和 `window:起始帧-结束帧`。每秒 30 帧，两端均包含。用 `--fields events,actions,life` 选择顶层字段，`--offset 10 --limit 5` 对每个记录列表分别分页。用 `--include-normal` 展开汇总中折叠的正常离场。`diff` 以第一份为基线，列出动作分叉、进度和存活变化。两者默认输出 Markdown，可加 `--json`。
 
@@ -275,31 +366,11 @@ arkrogue lua verify .local/report.json --spec .local/spec.json --standard-render
 
 单种子时，完整且配置符合的场次优先，再按胜利、失败、中止、脚本错误排序。胜局优先考虑永久与临时耐久都无损、复验通过、无干员阵亡、无操作与断言错误，再比较操作数与时长。败局先比较首次扣点时间、总损失、扣点离场数与干员阵亡数。数据不完整的场次保留在末尾，不参与自动复验。指定 `--pid` 时须匹配常驻实例倍率。`--verify-top N` 对排名靠前的合格胜局进行标准渲染和五次 ±3 帧微扰，微扰沿用扫参的并发设置。复验已有结果请使用排名行内的 `report` 和 `frozen` 文件。
 
-`run`、`sweep` 和 `verify` 都可通过 `--ledger` 逐场追加记录，配合 `--hypothesis` 保存假设。扫参和复验在提交前保存本次实际执行的脚本与参数。
+`--jitter-frames N` 在 `[-N, +N]` 内采样，保持帧号非负且动作顺序不变。`frame_shifts` 逐步记录原帧、目标帧和实际偏移。每次复验的 `diagnosis_brief` 列出首次操作错误、首次耐久损失和干员阵亡。
 
-`--jitter-frames N` 在 `[-N, +N]` 内采样，保持帧号非负且动作顺序不变。`frame_shifts` 逐步记录原帧、目标帧和实际偏移。到达目标帧后直接执行，费用不足或技能未就绪都会记录失败，不会等待重试。每次复验的 `diagnosis_brief` 列出首次操作错误、首次耐久损失和干员阵亡。
+`lua verify --mode replay` 默认按执行轴回放。`lua verify report.json --frozen input.json --mode script` 用原脚本和原参数动态复跑，可搭配 `--seeds`。动态微扰给每次操作增加 0 到 N 帧延迟，暂停批次仅在入口延迟一次。定帧微扰遇到费用、冷却或部署上限导致的未就绪时最多等待 2N 帧。可用 `--script solve.lua --params "@params.json"` 指定原文件。脚本或参数与已有摘要不符时停止。复验汇总分别报告总尝试数、完整胜败局数、胜局数、零损失胜局数、动作错误数与不完整局数。通过率以所有尝试为分母，要求完整胜利且没有动作或断言错误，同种子无微扰复验还要求动作与关键终局状态一致。
 
-`lua verify --mode replay` 默认按执行轴回放。`lua verify report.json --frozen input.json --mode script` 用原脚本和原参数动态复跑，可搭配 `--seeds`。动态微扰给每次操作增加 0 到 N 帧延迟，暂停批次仅在入口延迟一次。定帧微扰遇到费用、冷却或部署上限导致的未就绪时最多等待 2N 帧。可用 `--research-dir` 查找已归档副本，也可用 `--script solve.lua --params "@params.json"` 指定原文件。脚本或参数与已有摘要不符时停止。复验汇总分别报告总尝试数、完整胜败局数、胜局数、零损失胜局数、动作错误数与不完整局数。通过率以所有尝试为分母，要求完整胜利且没有动作或断言错误，同种子无微扰复验还要求动作与关键终局状态一致。
-
-### 10. `research` — 可迁移研究目录与跨会话续研
-
-```powershell
-arkrogue research init .local/research --spec battle.json --goal zero_loss --json
-arkrogue research note .local/research --kind round --verdict solved --problem "先下维什戴尔导致占位冲突" --solution "调整到最后部署" --result "全员落地，整局仍败于后段" --cause "占位已解，后段爆发窗口偏晚" --takeaway "保留后置顺序继续调爆发" --run <run_id>
-arkrogue research note .local/research --kind lesson --condition "五人编队含维什戴尔" --summary "维什戴尔须后于其余四人部署防占位" --run <run_id>
-arkrogue research note .local/research --kind fact --summary "精英免疫眩晕" --evidence brief
-arkrogue research note .local/research --kind rejected --condition "单先锋前压左列" --summary "第18秒费用断档" --run <run_id>
-arkrogue research status .local/research --json
-arkrogue research resume .local/research --recent-rounds 5
-arkrogue research select .local/research --run <run_id> --reason "完整零损失通关基准"
-```
-
-- `init`：创建 `<研究目录>/task.json`、`sources/` 与初始 `journal.md` 骨架，以相对路径保存规格或冻结输入副本（`sources/spec.json` / `sources/frozen.json`）以及工具、适配身份、材料与目录摘要（`sources/environment.json`）。支持 `--goal`、`--allow-temp-loss`、`--hypothesis`、可重复 `--allow-var` 与 `--overwrite`。
-- `note`：向 `<研究目录>/journal.jsonl`（追加式单一真相源）写入结构化研究记录，并自动原子重渲染可读视图 `<研究目录>/journal.md`。支持 `--kind round|fact|lesson|rejected`、`--summary`、`--condition`（前提/约束条件）、`--problem` / `--solution` / `--result` / `--verdict solved|partial|unsolved|invalid` / `--cause` / `--takeaway` / `--round`（轮次复盘，显式区分本轮目标是否解决与整局胜负）、可重复 `--run <run_id>`（校验存在性并自动关联结果与完整性状态，展示时缩略为 8 位短 ID 并在超过 3 场时自动折叠）、可重复 `--evidence <来源>`（如 `brief`/`scout`/`calc`/`range`）以及可重复 `--supersede <note_id>`（凭新前提推翻或重开旧条目，不删除历史）。每条记录自动快照当前规格哈希与环境指纹。
-- `status` / `resume`：离线汇总进度、当前基准（`selection.json`）、待恢复 `pending` / `submitted` 场次、待核实假设、研究日志分层摘要（全部当前有效的 `fact`、`lesson` 与 `rejected` + 最近 `--recent-rounds` 轮复盘，默认 5 轮，规格或环境变更时自动标出可能过时条目）与下一步建议。若当前 `--state` 存在可用材料，自动对比工具/材料/目录摘要并将已变更的历史缓存标为 `stale`；缺少核对所需的摘要时返回 `unknown`，并在 `unchecked_fields` 中列出缺失项。整个目录复制到新路径后无需旧绝对路径，历史账本中的旧绝对路径会按 `run_id` 或 `(snapshot_sha256, script_sha256)` 映射到目录内副本，动态复跑需要匹配的脚本、原参数和冻结输入。任一项缺失或摘要不匹配时，`capability_note` 会说明原因，`replay_capabilities` 不再列出 `script`。
-- `select`：将指定运行固化为 `selection.json` 基准（默认拒绝 `integrity.status != "complete"` 的不完整场次，排查时可显式加 `--allow-incomplete`）。
-
-### 11. `ui` — 本地 Web 界面
+### 10. `ui` — 本地 Web 界面
 
 ```powershell
 arkrogue ui [--host 127.0.0.1] [--port 0] [--no-browser]

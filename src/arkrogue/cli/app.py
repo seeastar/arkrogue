@@ -78,7 +78,7 @@ def _parser():
     from .session_cmd import add_session_commands, instance_count
     from .axis_cmd import add_axis_commands
     from .lua_cmd import add_lua_commands
-    from .research_cmd import add_research_commands
+    from .task_cmd import register as register_tasks
 
     parser = argparse.ArgumentParser(
         prog="arkrogue",
@@ -88,7 +88,7 @@ def _parser():
             "环境与目录\n  setup 初始化环境，catalog 查询可用配置。\n\n"
             "战前配置与手操开战\n  validate 检查规格，run 打开单场窗口，serve / start 复用窗口，session 管理会话。\n\n"
             "自动化、AI Agent 与帧级控制\n  observe 读取战斗状态，control 通过启用控制的 Player 操作战斗。\n\n"
-            "所有命令均可使用 --state <目录> 指定材料与缓存位置。"
+            "所有命令均可使用 --state <目录> 指定材料与缓存位置。\n攻略命令可用 --task-root <目录> 指定任务根目录，默认使用程序目录下的 .local/tasks。"
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="命令")
@@ -159,6 +159,8 @@ def _parser():
     _battle_flags(serve)
     serve.add_argument("--count", type=instance_count, help="并行启动的后台常驻实例数")
     serve.add_argument("--topic", help="指定常驻 Player 的主题")
+    serve.add_argument("--task-records", type=Path, help=argparse.SUPPRESS)
+    serve.add_argument("--task-owner", help=argparse.SUPPRESS)
     serve.add_argument(
         "--detach", action="store_true", help="在后台启动，就绪后返回终端"
     )
@@ -182,9 +184,9 @@ def _parser():
         "--roster-options", action="store_true", help="列出编队可选技能与模组"
     )
     brief.add_argument("--summary", action="store_true", help="输出紧凑战前摘要")
-    brief.add_argument("source", help="规格、冻结输入文件或关卡编号")
+    brief.add_argument("source", nargs="?", help="规格、冻结输入文件或关卡编号")
     scout = commands.add_parser("scout", help="无头空过一场并记录事件与位置")
-    scout.add_argument("source", help="规格或冻结输入文件")
+    scout.add_argument("source", nargs="?", help="规格或冻结输入文件")
     scout.add_argument("--pid", type=int, help="使用指定的无头常驻 Player")
     scout.add_argument(
         "--speed-scale", type=_speed_scale, help="独立启动默认 16 倍，常驻沿用启动倍率"
@@ -193,12 +195,13 @@ def _parser():
         "--sample-interval", type=int, default=15, help="位置采样间隔，单位为逻辑帧"
     )
     for command in (brief, scout):
+        command.add_argument("--task")
         command.add_argument("--json", action="store_true", help="在终端输出完整 JSON")
         command.add_argument("--out", type=Path, help="将完整 JSON 写入文件")
     add_session_commands(commands)
     add_axis_commands(commands)
     add_lua_commands(commands)
-    add_research_commands(commands)
+    register_tasks(commands)
     ui = commands.add_parser("ui", help="启动本地浏览器可视化配置与开战界面")
     ui.add_argument(
         "--host",
@@ -320,9 +323,12 @@ def _host_flags(args):
 
 
 def main(argv=None):
-    # Accept the data directory before or after any subcommand.
+    from arkrogue.core.runtime_paths import resolve_task_root
+
+    # Accept both directory options before or after any subcommand.
     location = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     location.add_argument("--state", type=Path)
+    location.add_argument("--task-root", type=Path)
     paths, remaining = location.parse_known_args(argv)
     parser = _parser()
     args = parser.parse_args(remaining)
@@ -357,7 +363,17 @@ def main(argv=None):
                 port=args.port,
                 open_browser=not args.no_browser,
             )
+        args.task_root = resolve_task_root(paths.task_root)
         service = service_type(state=paths.state, progress=progress)
+        if getattr(args, "strategy_task", False):
+            from .task_cmd import command
+
+            service.progress = lambda *a, **kw: None
+            return command(args, service, _load, _publish)
+        if args.command in ("calc", "range", "brief", "scout"):
+            from .task_cmd import task_source
+
+            task_source(args)
         if args.command == "calc":
             from .calc_cmd import calculate
 
@@ -375,7 +391,8 @@ def main(argv=None):
                 raise ValueError("输出路径不能覆盖输入")
             if args.command == "brief" and not source.exists() and not source.suffix:
                 result = service.brief(
-                    stage_id=args.source, include_roster_options=args.roster_options
+                    stage_id=str(args.source),
+                    include_roster_options=args.roster_options,
                 )
             else:
                 value = _load(source)
@@ -387,6 +404,18 @@ def main(argv=None):
                 if args.command == "brief":
                     result = service.brief(
                         **inputs, include_roster_options=args.roster_options
+                    )
+                elif args.task:
+                    from arkrogue.task_execution import scout
+
+                    result = scout(
+                        service,
+                        args.task,
+                        value,
+                        args.pid,
+                        args.speed_scale,
+                        args.sample_interval,
+                        task_root=args.task_root,
                     )
                 else:
                     result = service.scout(
@@ -512,6 +541,17 @@ def main(argv=None):
             _print_report(result, args, stream=sys.stdout)
             return int(_rejected(result, args.strict))
         elif args.command == "serve":
+            if args.task_owner is not None and (
+                not args.task_owner
+                or not args.task_records
+                or not args.headless
+                or args.enable_control
+                or args.detach
+                or args.spec
+                or args.frozen
+                or not args.topic
+            ):
+                raise ValueError("任务管理的 Player 需要指定主题并以无头空闲模式启动")
             if args.count is not None and (not args.detach or args.spec or args.frozen):
                 raise ValueError("--count 需要 --detach 且不能指定 --spec 或 --frozen")
             if args.detach:
@@ -534,7 +574,11 @@ def main(argv=None):
             else:
                 request = _battle_request(args, service)
                 source = {} if request is None else {request["kind"]: request["value"]}
-                service.serve(topic_id=args.topic, **source, **_host_flags(args))
+                flags = _host_flags(args)
+                if args.task_owner is not None:
+                    flags["task_id"] = args.task_owner
+                    flags["records_directory"] = args.task_records
+                service.serve(topic_id=args.topic, **source, **flags)
         elif args.command in {"run", "start"}:
             request = _battle_request(args, service)
             result = service.validate_request(request)
@@ -559,10 +603,6 @@ def main(argv=None):
             from .lua_cmd import lua_command
 
             return lua_command(args, service, _publish)
-        elif args.command == "research":
-            from .research_cmd import research_command
-
-            return research_command(args, service, _load, _publish)
         else:
             from .session_cmd import session_command
 
@@ -580,7 +620,11 @@ def main(argv=None):
             )
         )
         print(json.dumps(item.to_dict(), ensure_ascii=False), file=sys.stderr)
-        return 1
+        return (
+            2
+            if getattr(args, "strategy_task", False) and isinstance(error, ValueError)
+            else 1
+        )
     finally:
         if service is not None:
             service.close()

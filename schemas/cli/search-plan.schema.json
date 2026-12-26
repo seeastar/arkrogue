@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArkRogue bounded search plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema"],
+  "properties": {
+    "schema": {"const": "arkrogue-search-v1"},
+    "seeds": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {"type": "integer", "minimum": 0, "maximum": 2147483646}
+    },
+    "budget": {"type": "integer", "minimum": 1},
+    "cutoff": {"$ref": "#/$defs/frame"},
+    "full": {"type": "boolean"},
+    "set": {"$ref": "#/$defs/changes"},
+    "vary": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/key"},
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "array", "minItems": 1},
+          {"type": "string", "pattern": "\\.\\."}
+        ]
+      }
+    },
+    "cases": {
+      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/changes"}
+    },
+    "require": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["metric"],
+        "oneOf": [{"required": ["min"]}, {"required": ["max"]}],
+        "properties": {
+          "metric": {"$ref": "#/$defs/metric"},
+          "through_frame": {"$ref": "#/$defs/frame"},
+          "unit": {"type": "string", "minLength": 1},
+          "min": {"type": "number"},
+          "max": {"type": "number"}
+        }
+      }
+    },
+    "order": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["metric", "direction"],
+        "properties": {
+          "metric": {"$ref": "#/$defs/metric"},
+          "through_frame": {"$ref": "#/$defs/frame"},
+          "unit": {"type": "string", "minLength": 1},
+          "direction": {"enum": ["min", "max"]}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "key": {"type": "string", "pattern": "^\\S+$"},
+    "changes": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/key"}
+    },
+    "frame": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "metric": {
+      "enum": [
+        "win", "permanent_loss", "temporary_loss", "first_permanent_loss",
+        "first_temporary_loss", "operator_deaths", "actions", "peak_actions", "errors",
+        "damage_dealt", "healing_done", "assertions", "remaining_enemies",
+        "first_loss", "operator_actions", "token_actions", "end_frame"
+      ]
+    }
+  }
+}

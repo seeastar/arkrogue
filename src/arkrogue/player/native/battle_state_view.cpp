@@ -56,8 +56,13 @@ std::string Text(Runtime& runtime, Object* object) {
 }
 
 int Side(Runtime& runtime) {
+    static const Runtime* cached_runtime = nullptr;
+    static int cached_side = 0;
+    if (cached_runtime == &runtime) return cached_side;
     auto* type = runtime.FindClass("Torappu", "PlayerSide", "Torappu.Common");
-    return runtime.GetStaticField<int>(type, "DEFAULT");
+    cached_side = runtime.GetStaticField<int>(type, "DEFAULT");
+    cached_runtime = &runtime;
+    return cached_side;
 }
 
 std::string Kind(Runtime& runtime, Object* data) {
@@ -327,6 +332,35 @@ std::vector<BattleStateView::Unit> BattleStateView::EventUnits(bool character, b
         });
     }
     return result;
+}
+
+BattleStateView::EventUnitBatch BattleStateView::EventUnitsAll(bool sample_enemy_position,
+                                                               FieldDiagnostics* diag,
+                                                               UnitMetaCache* cache) const {
+    EventUnitBatch batch;
+    const auto enemy_mode = sample_enemy_position ? ReadMode::EventsWithPosition : ReadMode::Events;
+    auto* char_type = runtime_.FindClass("Torappu.Battle", "Character");
+    auto* enemy_type = runtime_.FindClass("Torappu.Battle", "Enemy");
+    for (bool friendly : {true, false}) {
+        TryOptional(diag, "Units", std::nullopt, "", friendly ? "characters" : "enemies", [&] {
+            Each(runtime_, Collection(runtime_, controller_, friendly), [&](Object* unit) {
+                try {
+                    if (runtime_.IsInstance(unit, char_type)) {
+                        batch.characters.push_back(ReadUnit(unit, true, friendly, diag, ReadMode::Events, cache));
+                    } else if (runtime_.IsInstance(unit, enemy_type)) {
+                        batch.enemies.push_back(ReadUnit(unit, false, friendly, diag, enemy_mode, cache));
+                    }
+                } catch (const std::exception& error) {
+                    std::optional<std::uint32_t> uid;
+                    std::string id;
+                    try { uid = Read<unsigned>(runtime_, unit, "get_instanceUid"); } catch (...) {}
+                    try { id = Text(runtime_, Get(runtime_, unit, "get_id")); } catch (...) {}
+                    if (diag) diag->Report("Units", uid, id, "unit", error.what());
+                }
+            }, "get_count");
+        });
+    }
+    return batch;
 }
 
 namespace {

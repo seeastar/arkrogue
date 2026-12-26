@@ -8,21 +8,30 @@ from ctypes import wintypes
 from pathlib import Path
 
 TRANSIENT_PIPE_WINERRORS = frozenset({231, 10054, 121})
+_CALL_NAMED_PIPE = None
+
+
+def _get_call_named_pipe():
+    global _CALL_NAMED_PIPE
+    if _CALL_NAMED_PIPE is None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        call = kernel.CallNamedPipeW
+        call.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.DWORD,
+        ]
+        call.restype = wintypes.BOOL
+        _CALL_NAMED_PIPE = call
+    return _CALL_NAMED_PIPE
 
 
 def _call_pipe(pipe: str, message: str, timeout_ms: int = 3000) -> dict:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    call = kernel.CallNamedPipeW
-    call.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD),
-        wintypes.DWORD,
-    ]
-    call.restype = wintypes.BOOL
+    call = _get_call_named_pipe()
     payload = message.encode("utf-8")
     if len(payload) > 16384:
         raise ValueError("Player 请求超过 16 KiB")
@@ -179,10 +188,13 @@ class PlayerClient:
         session: int | None = None,
         sequence: int | None = None,
         record: Path | None = None,
+        *,
+        check_status: bool = True,
     ) -> dict:
         if command == "status":
             return self.get_status()
-        self.get_status()
+        if check_status:
+            self.get_status()
         return validate_response(
             self.transport(self.pid, encode_request(command, session, sequence, record))
         )

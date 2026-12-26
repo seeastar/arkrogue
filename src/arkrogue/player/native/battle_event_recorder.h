@@ -73,7 +73,8 @@ public:
                                 const BattleInspection&, std::string_view outcome) noexcept;
     void Terminal(il2cpp::Runtime&, il2cpp::Object* controller, const BattleInspection&,
                   std::string_view outcome = "") noexcept;
-    void AfterTick(il2cpp::Runtime&, il2cpp::Object* controller, const BattleInspection&) noexcept;
+    void AfterTick(il2cpp::Runtime&, il2cpp::Object* controller, const BattleInspection&,
+                   std::optional<unsigned> known_frame = std::nullopt) noexcept;
     void Finish(std::filesystem::path, std::uint64_t session, std::string_view digest, std::string_view outcome);
     void Snapshot(unsigned frame, std::string_view tag, const std::string& state);
     void Event(unsigned frame, std::string_view kind, const std::string& fields);

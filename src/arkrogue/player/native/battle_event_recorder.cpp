@@ -485,11 +485,13 @@ void BattleEventRecorder::Compare(unsigned frame, const Unit& unit, bool is_char
     }
 }
 
-void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const BattleInspection& inspection) noexcept {
+void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const BattleInspection& inspection,
+                                    std::optional<unsigned> known_frame) noexcept {
     if (!active_ || terminal_) return;
     unsigned frame = LastFrame();
     try {
-        frame = BattleInspection::FrameNumber(runtime);
+        frame = known_frame.value_or(0);
+        if (!known_frame) frame = BattleInspection::FrameNumber(runtime);
         if (frame_ == frame) return;
         frame_ = frame;
         diagnostics_.last_tick_frame = frame;
@@ -497,8 +499,10 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
         BattleStateView view(runtime, controller, inspection);
         current_.clear();
         std::string positions;
-        for (bool is_character : {true, false}) {
-            for (auto& unit : view.EventUnits(is_character, !is_character && interval_ && frame % interval_ == 0, &diag, &unit_meta_)) {
+        const bool sample_pos = interval_ > 0 && frame % interval_ == 0;
+        auto batch = view.EventUnitsAll(sample_pos, &diag, &unit_meta_);
+        const auto process_group = [&](bool is_character, std::vector<Unit>& units) {
+            for (auto& unit : units) {
                 if (!interval_) {
                     try {
                         combat_.Register({unit.friendly, unit.uid}, unit.id);
@@ -508,7 +512,7 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
                     }
                 }
                 Compare(frame, unit, is_character, view, &diag);
-                if (!is_character && interval_ > 0 && frame % interval_ == 0) {
+                if (!is_character && sample_pos) {
                     Append(positions, "{\"world_x\":" + Number(unit.world_x) + ",\"world_y\":" + Number(unit.world_y) +
                            ",\"row\":" + std::to_string(unit.row) + ",\"col\":" + std::to_string(unit.col) +
                            Identity(unit.uid, unit.id) + "}");
@@ -516,10 +520,12 @@ void BattleEventRecorder::AfterTick(Runtime& runtime, Object* controller, const 
                 current_.emplace(BattleStateView::UnitKey(is_character, unit.uid),
                                  EventUnitState{unit.mode_index, unit.abnormal_mask});
             }
-        }
+        };
+        process_group(true, batch.characters);
+        process_group(false, batch.enemies);
         previous_.swap(current_);
         FlushLifeDelta(runtime, controller, inspection, frame);
-        if (interval_ > 0 && frame % interval_ == 0) {
+        if (sample_pos) {
             Append(samples_, "{\"frame\":" + std::to_string(frame) + ",\"enemies\":[" + positions + "]}");
         }
     } catch (const std::exception& error) {

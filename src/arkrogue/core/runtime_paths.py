@@ -15,6 +15,13 @@ PROGRAM = Path(sysconfig.get_path("data")) / "share/arkrogue" if INSTALLED else 
 RELEASE = (PROGRAM / "release.json").is_file()
 
 
+def resolve_task_root(task_root=None):
+    """Task data belongs to the program independently of the material state."""
+    if task_root is None:
+        return PROGRAM / ".local" / "tasks"
+    return Path(os.path.abspath(task_root))
+
+
 def settings_path():
     return (
         Path(os.environ["ARKROGUE_SETTINGS_PATH"])

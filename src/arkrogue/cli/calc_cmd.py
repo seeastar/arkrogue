@@ -17,7 +17,10 @@ def register_calc(commands):
         ("skill", "技能时间窗"),
     ):
         parser = actions.add_parser(action, help=label)
-        parser.add_argument("source", type=json_path, help="战前简报或规格文件")
+        parser.add_argument("--task")
+        parser.add_argument(
+            "source", nargs="?", type=json_path, help="战前简报或规格文件"
+        )
         if action == "cost":
             parser.add_argument(
                 "--events", required=True, help="费用事件 JSON 数组或文件"

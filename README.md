@@ -60,6 +60,8 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 更多命令与字段说明见 [战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)。
 
+已确认单场规格并获准开战后，可用[攻略任务](docs/guide/cli.md#攻略任务)保存 Lua 打法、比较参数、查询战斗事件并复验。便携包和源码都可用 `./arkr.cmd resume pot6` 离线查看已有任务。
+
 ## 接入自己的工具
 
 - [接入本地 UI](docs/integration/automation.md#自己做上层-ui)：桌面程序或网页的同机后端可以用 CLI 查目录、校验配置、启动战斗和显示状态。

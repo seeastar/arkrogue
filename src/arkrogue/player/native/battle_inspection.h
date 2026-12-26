@@ -75,6 +75,10 @@ public:
     void Reset(std::uint64_t session = 0);
     std::optional<int> WaveStarted(il2cpp::Runtime&, il2cpp::Object* controller, il2cpp::Object* wave);
     static std::uint32_t FrameNumber(il2cpp::Runtime&);
+    static float ElapsedSeconds(il2cpp::Runtime&);
+    std::optional<int> ActiveWave() const noexcept {
+        return active_wave_ >= 0 ? std::optional{active_wave_} : std::nullopt;
+    }
     static std::uint32_t UnitIdentity(il2cpp::Runtime&, il2cpp::Object* unit);
     Frame ReadFrame(il2cpp::Runtime&, il2cpp::Object* controller) const;
     UnitPage ReadUnits(il2cpp::Runtime&, il2cpp::Object* controller, bool character, int offset) const;

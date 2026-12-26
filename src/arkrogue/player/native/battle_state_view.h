@@ -147,6 +147,12 @@ public:
     enum class ReadMode { Events, EventsWithPosition };
     std::vector<Unit> EventUnits(bool character, bool sample_position, FieldDiagnostics* diag,
                                  UnitMetaCache* cache = nullptr) const;
+    struct EventUnitBatch {
+        std::vector<Unit> characters;
+        std::vector<Unit> enemies;
+    };
+    EventUnitBatch EventUnitsAll(bool sample_enemy_position, FieldDiagnostics* diag,
+                                 UnitMetaCache* cache = nullptr) const;
     struct TileState {
         int row, col;
         std::string key, buildable;

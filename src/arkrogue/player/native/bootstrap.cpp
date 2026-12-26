@@ -623,7 +623,7 @@ struct PlayerSession::Impl {
             const auto before_frame = get_fixed_frame_cnt_fn(get_fixed_frame_cnt_method);
             const bool continued = RunBattleLogicFrame(controller, true, [&] {
                 manual_frame_tick_fn(controller, nullptr, false, manual_frame_tick_method);
-            });
+            }, before_frame);
             if (!continued || failed || quitting || battle.State() != BattleStartupState::Running) break;
             if (runtime.GetFieldDirect<std::int32_t>(controller, battle_state_field) == 2) {
                 const auto after_frame = get_fixed_frame_cnt_fn(get_fixed_frame_cnt_method);
@@ -1351,7 +1351,8 @@ struct PlayerSession::Impl {
     }
 
     template <typename InvokeTick>
-    bool RunBattleLogicFrame(Object* controller, bool manual_mode, InvokeTick&& invoke_tick) {
+    bool RunBattleLogicFrame(Object* controller, bool manual_mode, InvokeTick&& invoke_tick,
+                             std::optional<unsigned> known_before_frame = std::nullopt) {
         if (!battle.ObserveAxisTick(controller, true)) return false;
         auto& perf = battle.Perf();
         const bool running = battle.State() == BattleStartupState::Running;
@@ -1359,7 +1360,7 @@ struct PlayerSession::Impl {
                 battle.LuaRuntime().Active()) {
             const auto start = perf.Now();
             battle.LuaRuntime().BeforeTick(
-                runtime, controller, inspection, battle.Recorder());
+                runtime, controller, inspection, battle.Recorder(), known_before_frame);
             if (running) perf.lua += perf.Now() - start;
             if (battle.LuaRuntime().Aborted()) {
                 PlayerLog(log, "elapsed_ms=" + std::to_string(GetTickCount64() - startup_clock_ms) + " lua_aborted");
@@ -1391,7 +1392,11 @@ struct PlayerSession::Impl {
 #endif
         if (InspectionActive() && controller == battle.ObservedController()) {
             const auto start = perf.Now();
-            battle.Recorder().AfterTick(runtime, controller, inspection);
+            std::optional<unsigned> known_after_frame;
+            if (manual_mode && get_fixed_frame_cnt_fn != nullptr) {
+                known_after_frame = get_fixed_frame_cnt_fn(get_fixed_frame_cnt_method);
+            }
+            battle.Recorder().AfterTick(runtime, controller, inspection, known_after_frame);
             if (running) perf.recorder += perf.Now() - start;
         }
         if (!battle.ObserveAxisTick(controller, false)) return false;

@@ -20,7 +20,9 @@ class CheckSkillDocsTests(unittest.TestCase):
                         "```powershell",
                         "arkrogue session quit --pid 123",
                         "arkrogue lua nonexistent",
-                        "arkrogue research badsub .local/research",
+                        "arkrogue range badsub work",
+                        "arkrogue research resume work",
+                        "arkr show pot6 37 --event bad-event",
                         "arkrogue lua inspect .local/report.json --bad-flag",
                         "arkrogue lua inspect .local/report.json --focus bogus",
                         "arkrogue session [--pid <PID>] <status | end | restart | quit> [--unknown-opt]",
@@ -42,6 +44,8 @@ class CheckSkillDocsTests(unittest.TestCase):
             self.assertIn("选项 --pid 放错层级", joined)
             self.assertIn("未知子命令 'nonexistent'", joined)
             self.assertIn("未知子命令 'badsub'", joined)
+            self.assertIn("未知子命令 'research'", joined)
+            self.assertIn("--event bad-event", joined)
             self.assertIn("未知选项 --bad-flag", joined)
             self.assertIn("--focus 值无效：bogus", joined)
             self.assertIn("未知选项 --unknown-opt", joined)
@@ -54,9 +58,9 @@ class CheckSkillDocsTests(unittest.TestCase):
             doc = Path(folder) / "cli.md"
             doc.write_text(
                 "~~~powershell\n"
-                "arkr research resume\n"
-                "arkr research resume work extra\n"
-                "arkr research init work\n"
+                "arkr resume\n"
+                "arkr resume work extra\n"
+                "arkr new work\n"
                 "arkrogue lua inspect report.json --fields combat_statss\n"
                 "~~~\n"
                 "战报顶层字段 **`duration_framess`**\n",
@@ -82,7 +86,9 @@ class CheckSkillDocsTests(unittest.TestCase):
                         "arkrogue lua inspect .local/report.json --focus window:0-30",
                         "arkrogue lua inspect .local/report.json --focus unit:char_demo",
                         "arkrogue lua inspect .local/report.json --focus life",
-                        "arkrogue research init .local/research --spec battle.json --goal zero_loss --json",
+                        "arkr new pot6 --spec battle.json --goal zero-loss --allow delay --json",
+                        "arkr search pot6 --vary delay=30..40 --seeds 12345,101,202",
+                        "arkr show pot6 37.2 --event first-loss --frames 4800..5000",
                         "```",
                         "",
                         "检查 `integrity.status` 和 `recorder_diagnostics.first_error`。",

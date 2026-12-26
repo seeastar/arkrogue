@@ -19,7 +19,8 @@ def register_range(commands):
     check = actions.add_parser("check", help="检查指定站位")
     find = actions.add_parser("find", help="查找满足覆盖与避让条件的站位")
     for parser in (check, find):
-        parser.add_argument("source", help="规格、冻结输入或关卡编号")
+        parser.add_argument("--task")
+        parser.add_argument("source", nargs="?", help="规格、冻结输入或关卡编号")
         parser.add_argument(
             "--op", required=True, help="干员名称或编号，可加 :技能序号"
         )

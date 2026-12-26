@@ -22,3 +22,5 @@ powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1
 主程序 ZIP 包含对应源码、契约及组件声明。打包时排除根目录的 `AGENTS.md`，清理 Python 依赖中的 `.iobj`、`.ipdb` 和 `.pdb`，并检查安装后的扩展模块能否加载。Unity 归档通过[独立构建流程](../../unity_player_template/README.md)生成。
 
 发布验收先在全新的 `--state` 执行快速上手，再验证常驻 Player 切关、观察、控制和退出。便携 ZIP 默认使用包内 Python 执行命令烟测。Unity 归档使用空白工程模板独立构建和发布。[快速上手](../guide/getting-started.md) · [Unity 模板](../../unity_player_template/README.md) · [第三方声明](../../THIRD_PARTY.md)
+
+便携包的攻略任务验收使用独立数据目录。按[攻略任务](../guide/cli.md#攻略任务)从同一份已校验规格开始，分别用 `arkr.cmd`、`arkrogue.cmd` 和包内 Python 的 `-m arkrogue` 查询同一轮，核对摘要、事件和候选编号。检查包内包含搜索计划格式、[AI 操作指南](../../skills/arkrogue/SKILL.md)和引用手册。

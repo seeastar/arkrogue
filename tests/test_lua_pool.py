@@ -167,6 +167,7 @@ class PoolTests(TestCase):
             self.service.run_lua_batch.side_effect = batch
             self.service.run_lua.return_value = dict(
                 outcome="win",
+                _report_path="standard.lua.json",
                 duration_frames=1,
                 progress={},
                 integrity=dict(status="complete"),
@@ -174,7 +175,6 @@ class PoolTests(TestCase):
                 executed_axis=[],
             )
             with (
-                patch("arkrogue.cli.lua_cmd._BatchArchive.complete"),
                 patch("arkrogue.cli.lua_cmd.diagnosis_brief"),
                 patch("arkrogue.cli.lua_cmd.first_divergence_frame", return_value=None),
             ):
@@ -188,6 +188,7 @@ class PoolTests(TestCase):
                     samples=2,
                     seeds="2,3",
                 )
+            self.assertEqual(summary["runs"][0]["report"], "standard.lua.json")
             self.assertEqual(
                 [r["mode"] for r in summary["runs"]],
                 ["standard_render", "jitter", "jitter", "seed", "seed"],

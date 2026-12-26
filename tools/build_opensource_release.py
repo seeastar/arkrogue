@@ -266,6 +266,9 @@ def _check_package_files(package, minhook, lua):
     ]
     if prohibit:
         raise ValueError("便携包包含禁止文件：" + ", ".join(prohibit))
+    for guide in ("SKILL.md", "references/solving-loop.md"):
+        if not (package / "skills/arkrogue" / guide).is_file():
+            raise ValueError(f"便携包缺少攻略指南：{guide}")
     for component in (
         "dependencies/player/ArkRoguePlayer.exe",
         "dependencies/lz4ak-native/lz4ak_native.dll",
@@ -279,6 +282,34 @@ def _check_package_files(package, minhook, lua):
         if not (package / lua["path"] / name).is_file():
             raise ValueError(f"便携包缺少 Lua 对应源码文件：{name}")
     return files
+
+
+# Run with the embedded interpreter, inside the temporary build directory.
+RELEASE_SMOKE = """
+import ctypes
+from pathlib import Path
+import UnityPy, astc_encoder, etcpak, jsonschema
+
+from arkrogue.cli.app import main
+from arkrogue.core.client_version import SUPPORTED_CLIENT, supports_release
+from arkrogue.core.contracts import validator
+from arkrogue.core.runtime_paths import DEPENDENCIES
+from arkrogue.tasks.plan import make_plan
+from arkrogue.tasks.store import open_task
+
+ctypes.CDLL(str(DEPENDENCIES / "lz4ak-native/lz4ak_native.dll"))
+validator("cli/battle-spec.schema.json")
+assert supports_release(SUPPORTED_CLIENT)
+plan = make_plan(None, base={}, allow=["delay"], seed=12345, goal="win",
+                 search=True, vary=["delay=33,35,36"])
+assert plan.size == 3
+state = Path.cwd() / "task-smoke"
+with open_task(state, "smoke", create={"goal": "win"}):
+    pass
+with open_task(state, "smoke") as task:
+    assert task.info["goal"] == "win"
+raise SystemExit(main(["--state", str(state), "catalog", "topics", "--json"]))
+"""
 
 
 def build(
@@ -357,15 +388,7 @@ def build(
                     "utf8",
                     "-B",
                     "-c",
-                    "import ctypes, UnityPy, astc_encoder, etcpak, jsonschema; "
-                    "from arkrogue.core.runtime_paths import DEPENDENCIES; "
-                    "from arkrogue.core.contracts import validator; "
-                    "ctypes.CDLL(str(DEPENDENCIES / 'lz4ak-native/lz4ak_native.dll')); "
-                    "validator('cli/battle-spec.schema.json'); "
-                    "from arkrogue.core.client_version import SUPPORTED_CLIENT, supports_release; "
-                    "assert supports_release(SUPPORTED_CLIENT); "
-                    "from arkrogue.cli.app import main; "
-                    "raise SystemExit(main(['catalog', 'topics', '--json']))",
+                    RELEASE_SMOKE,
                 ],
                 cwd=work,
                 check=True,

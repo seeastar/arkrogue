@@ -28,6 +28,7 @@ def wait_for_record(
     last_stage = None
     retries_left = max(0, int(transient_retries))
     attempt = 0
+    poll_interval = 0.03
 
     def _try_recover(reason):
         if records_dir is not None:
@@ -45,7 +46,7 @@ def wait_for_record(
             )
             if recovered is not None:
                 return recovered
-        hint = "；请使用 `arkrogue lua recover` 核对原场次归档，勿盲目重开。"
+        hint = "。攻略任务可用 `arkr recover <任务名>` 核对原场次归档。"
         raise RuntimeError(f"{reason}（最后阶段：{last_stage}）{hint}")
 
     while time.monotonic() < deadline:
@@ -86,7 +87,8 @@ def wait_for_record(
             if current.get("last_record_session") != session:
                 return _try_recover("场次结束但状态未返回本场记录")
             return {"pid": pid, "session": session, "record": current["last_record"]}
-        time.sleep(0.15)
+        time.sleep(poll_interval)
+        poll_interval = min(0.15, poll_interval * 2.0)
     return _try_recover("等待战斗归档超时")
 
 

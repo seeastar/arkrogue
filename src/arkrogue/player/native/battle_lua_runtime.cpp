@@ -663,6 +663,7 @@ struct BattleLuaRuntime::Impl {
 
     std::uint32_t current_frame = 0;
     float current_time = 0.0f;
+    bool current_time_loaded = false;
     std::uint32_t last_action_frame = 0;
     std::uint32_t frame_seq = 0;
     std::uint32_t total_actions = 0;
@@ -701,6 +702,7 @@ struct BattleLuaRuntime::Impl {
         std::optional<UnitIndex> characters, enemies;
         std::optional<CardIndex> cards;
         std::vector<il2cpp::Object*> card_objects;
+        std::optional<std::vector<BattleStateView::DeviceState>> devices;
         std::optional<int> cost, max_cost, life_point, max_life_point, remaining_enemies, remaining_deploy_limit;
         std::optional<std::optional<float>> cost_rate;
         std::map<std::tuple<unsigned, int, int>, Preflight<BattleActionExecutor::DeployCheck>> deploy;
@@ -708,6 +710,21 @@ struct BattleLuaRuntime::Impl {
     };
     FrameCache* cache = nullptr;
     std::optional<int> active_wave;
+
+    float CurrentTime() {
+        if (!current_time_loaded && runtime != nullptr) {
+            current_time = BattleInspection::ElapsedSeconds(*runtime);
+            current_time_loaded = true;
+        }
+        return current_time;
+    }
+
+    const std::vector<BattleStateView::DeviceState>& Devices() {
+        if (!cache->devices) {
+            cache->devices.emplace(View().DeviceStates());
+        }
+        return *cache->devices;
+    }
 
     UnitIndex& Units(bool character) {
         auto& index = character ? cache->characters : cache->enemies;
@@ -802,7 +819,7 @@ struct BattleLuaRuntime::Impl {
         AppendJson(executed_axis_, item);
 
         std::string step = "{\"frame\":" + std::to_string(current_frame) +
-            ",\"time_seconds\":" + EncodeFloat(current_time) +
+            ",\"time_seconds\":" + EncodeFloat(CurrentTime()) +
             ",\"action\":" + QuoteJson(kind) +
             ",\"target_id\":" + QuoteJson(out.target_id) +
             ",\"row\":" + (row ? std::to_string(*row) : "null") +
@@ -831,7 +848,7 @@ struct BattleLuaRuntime::Impl {
         return 1;
     }
     static int LuaTime(lua_State* L) {
-        lua_pushnumber(L, Self(L)->current_time);
+        lua_pushnumber(L, Self(L)->CurrentTime());
         return 1;
     }
     static int LuaCost(lua_State* L) {
@@ -929,14 +946,8 @@ struct BattleLuaRuntime::Impl {
             } else {
                 view.LoadGroup(*entry, character, group);
                 PushGroup(L, entry->value, group);
-                lua_pushvalue(L, 2);
-                lua_rawget(L, -2);
-                lua_pushvalue(L, 2);
-                lua_pushvalue(L, -2);
-                lua_rawset(L, 1);
-                return 1;
             }
-            // 保留脚本已写入的字段和已返回的嵌套表。
+            // 保留脚本已写入的字段和已返回的嵌套表，同时整组回填避免同组字段重复重建临时表。
             lua_pushnil(L);
             while (lua_next(L, -2)) {
                 lua_pushvalue(L, -2);
@@ -1045,7 +1056,9 @@ struct BattleLuaRuntime::Impl {
             }
             lua_pop(L, 2);
         }
-        for (const auto& d : Self(L)->View().DeviceStates()) {
+        auto* self = Self(L);
+        if (!self->cache) return luaL_error(L, "device query requires an active tick");
+        for (const auto& d : self->Devices()) {
             if ((uid && d.instance_uid == *uid) ||
                 (pos && d.row == pos->first && d.col == pos->second) ||
                 (!uid && !pos && !id.empty() && d.id == id)) {
@@ -1058,7 +1071,9 @@ struct BattleLuaRuntime::Impl {
     }
 
     static int LuaDevices(lua_State* L) {
-        const auto devices = Self(L)->View().DeviceStates();
+        auto* self = Self(L);
+        if (!self->cache) return luaL_error(L, "device query requires an active tick");
+        const auto& devices = self->Devices();
         lua_newtable(L);
         for (std::size_t i = 0; i < devices.size(); ++i) {
             PushDeviceTable(L, devices[i]);
@@ -1543,7 +1558,8 @@ std::string BattleLuaRuntime::ErrorMessage() const { return impl_->error_message
 
 void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* controller,
                                   const BattleInspection& inspection,
-                                  BattleEventRecorder& recorder) noexcept {
+                                  BattleEventRecorder& recorder,
+                                  std::optional<unsigned> known_frame) noexcept {
     if (!impl_->active || Aborted() || !impl_->initialized || impl_->error_message || !impl_->L) return;
     Impl::FrameCache cache;
     struct EndTick {
@@ -1564,17 +1580,18 @@ void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* cont
         impl_->controller = controller;
         impl_->inspection = &inspection;
         impl_->recorder = &recorder;
-        const auto global = inspection.ReadFrame(runtime, controller);
-        impl_->active_wave = global.active_wave;
-        impl_->current_frame = global.number;
-        impl_->current_time = global.elapsed_seconds;
+        const auto frame_number = known_frame ? *known_frame : BattleInspection::FrameNumber(runtime);
+        impl_->active_wave = inspection.ActiveWave();
+        impl_->current_frame = frame_number;
+        impl_->current_time = 0.0f;
+        impl_->current_time_loaded = false;
 
         lua_sethook(impl_->L, InstructionLimitHook, LUA_MASKCOUNT, static_cast<int>(impl_->max_instructions));
         lua_getglobal(impl_->L, "__ark_tick");
         if (lua_pcall(impl_->L, 0, 0, 0) != LUA_OK) {
             const char* err = lua_tostring(impl_->L, -1);
             if (!Aborted()) impl_->error_message = err ? err : "lua_tick_error";
-            impl_->error_frame = global.number;
+            impl_->error_frame = frame_number;
             lua_settop(impl_->L, 0);
         }
     } catch (const std::exception& e) {

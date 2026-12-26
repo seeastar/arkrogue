@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace ark::il2cpp {
@@ -220,6 +221,7 @@ struct Runtime::Api {
     std::map<std::tuple<std::string, std::string, std::string>, Class*, std::less<>> classes;
     std::unordered_map<MemberKey, const Method*, Hash> methods;
     std::unordered_map<MemberKey, Field*, Hash> fields;
+    std::unordered_set<Class*> initialized_classes;
     HMODULE module = nullptr;
 #define DECLARE_API(result, name, args) result (*name) args = nullptr;
     ARK_IL2CPP_API(DECLARE_API)
@@ -803,11 +805,17 @@ void Runtime::SetField(Object* object, std::string_view name, const void* value,
 
 void Runtime::Initialize(Class* type) const {
     auto& api = GetApi();
+    if (api.initialized_classes.find(type) != api.initialized_classes.end()) {
+        return;
+    }
     // 用正常托管入口执行一次性类型初始化，以 runtime_invoke 捕获原版异常。
     Object* reflection_type = api.type_get_object(api.class_get_type(type));
     Object* handle = Call(reflection_type, "get_TypeHandle");
     std::array<void*, 1> args{Unbox(handle)};
     Call(nullptr, FindBoundMethod(native::MethodId::RunClassConstructor), args);
+    if (api.initialized_classes.size() < 1024) {
+        api.initialized_classes.insert(type);
+    }
 }
 
 void Runtime::GetStaticField(Class* type, std::string_view name, void* value, std::size_t size) const {
@@ -816,7 +824,9 @@ void Runtime::GetStaticField(Class* type, std::string_view name, void* value, st
     if (value == nullptr) {
         throw std::runtime_error("IL2CPP GetStaticField destination is null: " + Identifier(name));
     }
-    Initialize(api.field_get_parent(field));
+    if ((static_cast<std::uint32_t>(api.field_get_flags(field)) & kLiteral) == 0) {
+        Initialize(api.field_get_parent(field));
+    }
     api.field_static_get_value(field, value);
 }
 
