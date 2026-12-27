@@ -109,8 +109,8 @@ Beyond manual play, the CLI provides an end-to-end toolkit for exploring and ver
 An AI-generated 3-operator clear example for IS6 Grade-16 emergency `ro6_e_3_7` is included in [examples/ro6-e-3-7-3op-heyak/](examples/ro6-e-3-7-3op-heyak/README.md) (Ho'olheyak + Wang + `char_1052_kalts2`, 0 permanent loss, 0 deaths). Because it manually overrides the dual spike-box layout (`trap_322_shrbox`), it may not be reproducible under the same RNG seed in the official game and is provided solely as an AI workflow demonstration:
 
 ~~~powershell
-# High-speed headless replay with report and step guide output
-./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
+# High-speed headless deterministic replay with report and step guide output
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --deterministic --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
 # 1x headed standard-render playback
 ./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --speed-scale 1
 ~~~
@@ -138,6 +138,10 @@ python -m arkrogue catalog topics
 ~~~
 
 You can omit `-MinHookDir` if the MinHook source is in the default directory, `.local/installation/minhook/minhook-1.3.4`. In the portable package, use `dependencies/sources/minhook-1.3.4`. The default output is `.local/installation/player/ArkRoguePlayer.exe`. Use `-Python` and `-OutputDir` to select a Python interpreter and output directory. See the [build instructions](docs/development/build-and-release.md) for assembling the portable package and preparing the dependencies for reading local game data.
+
+## Acknowledgements
+
+- [ArkFramework](https://github.com/wuyu8512/ArkFramework) and [SimPool](https://github.com/xiqwqxi/SimPool): inspired several runtime optimization ideas in this project.
 
 ## License and Disclaimer
 

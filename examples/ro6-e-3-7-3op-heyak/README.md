@@ -21,8 +21,8 @@
 # 1. 严格校验单场规格
 ./arkrogue.cmd validate examples/ro6-e-3-7-3op-heyak/spec.json --strict
 
-# 2. 无头高速复现，同时导出战报与可读作业步骤
-./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
+# 2. 无头确定性高速复现，同时导出战报与可读作业步骤
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --deterministic --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
 
 # 3. 有头 1× 标准渲染观战复现
 ./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --speed-scale 1

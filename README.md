@@ -6,6 +6,7 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 > [!NOTE]
 > **运行边界与安全说明**
+> 
 > - **只读客户端**：仅以只读方式读取本机《明日方舟》PC 客户端文件与注册表键位偏好，绝不修改官方客户端目录。
 > - **不碰官方进程与内存**：在独立 Player 进程中离线运行单场战斗，不注入、不附加、不读写任何运行中的官方游戏进程或内存。
 > - **不碰账号与网络进度**：无需登录游戏账号，不连接官方游戏服务器，也不会读写或影响任何官方账号进度。
@@ -38,29 +39,29 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 **轻载空跑**：`ro6_n_1_2`（`hp=999` 空脚本自然结算，`client` 4,061 帧 / `deterministic` 4,062 帧 ≈ 135.4 秒）
 
-| 运行模式 | 仅战斗 | 含加载与关闭资源 | 跨关连续切换（常驻） | CPU 占用（均 / 峰） | 内存峰值 |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| 单实例 `1×` 有头（`client`） | `1.00× (0.030 帧/ms)` | `0.85× (0.025 帧/ms)` | `0.92× (0.028 帧/ms)` | `2.5% / 17.3%` | `1.28 GiB` |
-| 单实例 `1×` 无头（`client`） | `1.00× (0.030 帧/ms)` | `0.85× (0.026 帧/ms)` | `0.93× (0.028 帧/ms)` | `1.3% / 17.0%` | `1.27 GiB` |
-| 单实例全速无头（`client` 默认） | `17.49× (0.525 帧/ms)` | `4.68× (0.140 帧/ms)` | `9.42× (0.283 帧/ms)` | `7.1% / 18.6%` | `1.38 GiB` |
-| 4 实例全速无头（`client` 默认） | `54.64× (1.639 帧/ms)` | `13.23× (0.397 帧/ms)` | `29.99× (0.900 帧/ms)` | `27.0% / 50.0%` | `5.56 GiB` |
-| 8 实例全速无头（`client` 默认） | `78.18× (2.345 帧/ms)` | `21.38× (0.641 帧/ms)` | `42.10× (1.263 帧/ms)` | `46.2% / 83.3%` | `11.11 GiB` |
-| 单实例 `100×` 无头（`deterministic`） | `52.81× (1.584 帧/ms)` | `5.17× (0.155 帧/ms)` | `12.17× (0.365 帧/ms)` | `3.6% / 12.5%` | `1.60 GiB` |
-| 4 实例 `100×` 无头（`deterministic`） | `210.01× (6.300 帧/ms)` | `16.29× (0.489 帧/ms)` | `43.19× (1.296 帧/ms)` | `15.4% / 53.7%` | `6.35 GiB` |
+| 运行模式                            | 仅战斗                     | 含加载与关闭资源              | 跨关连续切换（常驻）            | CPU 占用（均 / 峰）   | 内存峰值        |
+| ------------------------------- |:-----------------------:|:---------------------:|:---------------------:|:---------------:|:-----------:|
+| 单实例 `1×` 有头（`client`）           | `1.00× (0.030 帧/ms)`    | `0.85× (0.025 帧/ms)`  | `0.92× (0.028 帧/ms)`  | `2.5% / 17.3%`  | `1.28 GiB`  |
+| 单实例 `1×` 无头（`client`）           | `1.00× (0.030 帧/ms)`    | `0.85× (0.026 帧/ms)`  | `0.93× (0.028 帧/ms)`  | `1.3% / 17.0%`  | `1.27 GiB`  |
+| 单实例全速无头（`client` 默认）            | `17.49× (0.525 帧/ms)`   | `4.68× (0.140 帧/ms)`  | `9.42× (0.283 帧/ms)`  | `7.1% / 18.6%`  | `1.38 GiB`  |
+| 4 实例全速无头（`client` 默认）           | `54.64× (1.639 帧/ms)`   | `13.23× (0.397 帧/ms)` | `29.99× (0.900 帧/ms)` | `27.0% / 50.0%` | `5.56 GiB`  |
+| 8 实例全速无头（`client` 默认）           | `78.18× (2.345 帧/ms)`   | `21.38× (0.641 帧/ms)` | `42.10× (1.263 帧/ms)` | `46.2% / 83.3%` | `11.11 GiB` |
+| 单实例 `100×` 无头（`deterministic`）  | `52.81× (1.584 帧/ms)`   | `5.17× (0.155 帧/ms)`  | `12.17× (0.365 帧/ms)` | `3.6% / 12.5%`  | `1.60 GiB`  |
+| 4 实例 `100×` 无头（`deterministic`） | `210.01× (6.300 帧/ms)`  | `16.29× (0.489 帧/ms)` | `43.19× (1.296 帧/ms)` | `15.4% / 53.7%` | `6.35 GiB`  |
 | 8 实例 `100×` 无头（`deterministic`） | `372.90× (11.187 帧/ms)` | `26.02× (0.781 帧/ms)` | `72.86× (2.186 帧/ms)` | `29.8% / 88.3%` | `12.62 GiB` |
 
 **难 16 实战**：`ro6_e_3_7`（难 16 紧急四人编队通关，`client` 5,449 帧 ≈ 181.6 秒 / `deterministic` 5,608 帧 ≈ 186.9 秒，含 40 次 Lua 操作）
 
-| 运行模式 | 仅战斗 | 含加载与关闭资源 | 跨关连续切换（常驻） | CPU 占用（均 / 峰） | 内存峰值 |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| 单实例 `1×` 有头（`client`） | `0.99× (0.030 帧/ms)` | `0.87× (0.026 帧/ms)` | `0.93× (0.028 帧/ms)` | `7.3% / 18.4%` | `1.54 GiB` |
-| 单实例 `1×` 无头（`client`） | `1.00× (0.030 帧/ms)` | `0.88× (0.026 帧/ms)` | `0.94× (0.028 帧/ms)` | `3.1% / 14.1%` | `1.46 GiB` |
-| 单实例全速无头（`client` 默认） | `3.58× (0.107 帧/ms)` | `2.48× (0.074 帧/ms)` | `3.02× (0.090 帧/ms)` | `8.4% / 17.5%` | `1.57 GiB` |
-| 4 实例全速无头（`client` 默认） | `11.13× (0.334 帧/ms)` | `7.65× (0.229 帧/ms)` | `9.95× (0.299 帧/ms)` | `34.8% / 77.7%` | `6.15 GiB` |
-| 8 实例全速无头（`client` 默认） | `16.92× (0.507 帧/ms)` | `11.76× (0.353 帧/ms)` | `15.07× (0.452 帧/ms)` | `62.5% / 100.0%` | `12.37 GiB` |
-| 单实例 `100×` 无头（`deterministic`） | `9.55× (0.286 帧/ms)` | `4.08× (0.122 帧/ms)` | `6.85× (0.206 帧/ms)` | `7.4% / 15.2%` | `1.75 GiB` |
-| 4 实例 `100×` 无头（`deterministic`） | `32.11× (0.963 帧/ms)` | `13.29× (0.399 帧/ms)` | `22.34× (0.670 帧/ms)` | `31.6% / 50.8%` | `6.97 GiB` |
-| 8 实例 `100×` 无头（`deterministic`） | `52.94× (1.588 帧/ms)` | `20.82× (0.625 帧/ms)` | `37.21× (1.116 帧/ms)` | `62.0% / 95.4%` | `13.87 GiB` |
+| 运行模式                            | 仅战斗                   | 含加载与关闭资源              | 跨关连续切换（常驻）            | CPU 占用（均 / 峰）    | 内存峰值        |
+| ------------------------------- |:---------------------:|:---------------------:|:---------------------:|:----------------:|:-----------:|
+| 单实例 `1×` 有头（`client`）           | `0.99× (0.030 帧/ms)`  | `0.87× (0.026 帧/ms)`  | `0.93× (0.028 帧/ms)`  | `7.3% / 18.4%`   | `1.54 GiB`  |
+| 单实例 `1×` 无头（`client`）           | `1.00× (0.030 帧/ms)`  | `0.88× (0.026 帧/ms)`  | `0.94× (0.028 帧/ms)`  | `3.1% / 14.1%`   | `1.46 GiB`  |
+| 单实例全速无头（`client` 默认）            | `3.58× (0.107 帧/ms)`  | `2.48× (0.074 帧/ms)`  | `3.02× (0.090 帧/ms)`  | `8.4% / 17.5%`   | `1.57 GiB`  |
+| 4 实例全速无头（`client` 默认）           | `11.13× (0.334 帧/ms)` | `7.65× (0.229 帧/ms)`  | `9.95× (0.299 帧/ms)`  | `34.8% / 77.7%`  | `6.15 GiB`  |
+| 8 实例全速无头（`client` 默认）           | `16.92× (0.507 帧/ms)` | `11.76× (0.353 帧/ms)` | `15.07× (0.452 帧/ms)` | `62.5% / 100.0%` | `12.37 GiB` |
+| 单实例 `100×` 无头（`deterministic`）  | `9.55× (0.286 帧/ms)`  | `4.08× (0.122 帧/ms)`  | `6.85× (0.206 帧/ms)`  | `7.4% / 15.2%`   | `1.75 GiB`  |
+| 4 实例 `100×` 无头（`deterministic`） | `32.11× (0.963 帧/ms)` | `13.29× (0.399 帧/ms)` | `22.34× (0.670 帧/ms)` | `31.6% / 50.8%`  | `6.97 GiB`  |
+| 8 实例 `100×` 无头（`deterministic`） | `52.94× (1.588 帧/ms)` | `20.82× (0.625 帧/ms)` | `37.21× (1.116 帧/ms)` | `62.0% / 95.4%`  | `13.87 GiB` |
 
 **核心加速优化说明**（所有优化项均可通过 [运行优化配置](docs/guide/runtime-config.md) 独立开关）：
 
@@ -73,14 +74,14 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 如果偏好命令行或需要自动化脚本，在便携包目录打开 PowerShell：
 
-~~~powershell
+```powershell
 ./arkrogue.cmd setup
 ./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
 # 等待 state_name 为 EnvironmentReady 后提交关卡；结束后换配置即可同窗口切关
 ./arkrogue.cmd start examples/rogue6-normal.json
 ./arkrogue.cmd session quit
-~~~
+```
 
 只打一场、不保留常驻会话时可直接运行 `./arkrogue.cmd run examples/rogue6-normal.json`（主题 5 示例见 `examples/rogue5-normal.json`）。有自定义数据目录的用户始终沿用 `--state`。
 
@@ -88,12 +89,12 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 用 `./arkrogue.cmd catalog topics` 查看可用主题，用 `./arkrogue.cmd catalog topic --topic rogue_6 --json`（或 `--topic rogue_5`）查看主题 Schema 与扩展目录。主题 6 规则见 [黑流树海规则](docs/development/topics/rogue-6.md)，主题 5 规则见 [岁的界园志异规则](docs/development/topics/rogue-5.md)。
 
-~~~powershell
+```powershell
 ./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原
 ./arkrogue.cmd catalog operators --query 维什戴尔
 ./arkrogue.cmd draft --topic rogue_6 --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validate
 ./arkrogue.cmd validate battle.json
-~~~
+```
 
 更多命令与字段说明见 [战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)。
 
@@ -108,12 +109,12 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 仓库附带了一份由 AI 工作流生成的 `ro6_e_3_7`（难 16 紧急「圆石技艺」）三人特解轴示例（[examples/ro6-e-3-7-3op-heyak/](examples/ro6-e-3-7-3op-heyak/README.md)，霍尔海雅 + 望 + 凯尔希·思衡托，0 永久损失、0 阵亡）。该示例手动调整了双刺箱设置，在原游戏相同随机数下可能无法复刻，仅作 AI 工作流效果测试演示：
 
-~~~powershell
-# 无头高速复现并导出战报与作业步骤
-./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
+```powershell
+# 无头确定性高速复现并导出战报与作业步骤
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --deterministic --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
 # 有头 1× 标准渲染观看完整打法
 ./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --speed-scale 1
-~~~
+```
 
 完整流程与参数见 [命令手册 · 攻略任务](docs/guide/cli.md#攻略任务) 与 [AI Skill 说明](skills/arkrogue/SKILL.md)。
 
@@ -129,15 +130,19 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 需要 Python 3.12、Windows x64 MSVC、Windows SDK 和 MinHook 1.3.4。LZ4AK 解码器另需 Rust 的 Windows MSVC 工具链。
 
-~~~powershell
+```powershell
 python -m pip install --no-deps -r src/arkrogue/release/requirements.lock
 python -m pip install --no-deps -e .
 powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1 -MinHookDir "<minhook-1.3.4 目录>"
 powershell.exe -NoProfile -File ./src/arkrogue/materials/formats/build_lz4ak.ps1
 python -m arkrogue catalog topics
-~~~
+```
 
 默认从 `.local/installation/minhook/minhook-1.3.4` 读取 MinHook 源码，使用默认路径时可省略 `-MinHookDir`。便携包中可使用 `dependencies/sources/minhook-1.3.4`。默认输出为 `.local/installation/player/ArkRoguePlayer.exe`，可用 `-Python` 与 `-OutputDir` 分别指定 Python 解释器和输出目录。完整便携包和材料读取依赖准备方式见[构建说明](docs/development/build-and-release.md)。
+
+## 致谢
+
+- [ArkFramework](https://github.com/wuyu8512/ArkFramework) 与 [SimPool](https://github.com/xiqwqxi/SimPool)：在运行优化思路方面提供了启发。
 
 ## 许可与声明
 
