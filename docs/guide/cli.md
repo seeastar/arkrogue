@@ -33,7 +33,7 @@ arkr search pot6 --plan opening.json
 
 `try` 只执行指定组合。`search` 在允许范围内先分散取样，再根据已有证据调整相邻值，无法保证全局最优。默认场次预算为不同种子数的 12 倍，可用 `--budget` 覆盖。提前结束的战斗占用额度，符合条件的探索记录可按原场次引用。每个候选按相同种子集合比较，缺失样本不会缩小分母。默认用规格内的种子，多种子探索不改变任务默认值。
 
-用 `--preview` 查看候选规模、种子与预算。默认并发上限为 3，无头倍率为 16，可用 `--workers` 和 `--speed-scale` 调整。`--request-id` 指定本轮请求编号，再次提交同一编号会返回原轮次。明确重跑用新编号和 `--force`。需要观察到结束时加 `--full`，阶段目标可用 `--cutoff` 指定观测截止帧。策略自身的中止和错误仍会记录。
+用 `--preview` 查看候选规模、种子与预算。默认并发上限为 3，默认使用完整 Unity 客户端时钟（`client`，无头自动解锁帧率全速运行，无需调整倍率）；如需确定性倍速粗筛，可传 `--deterministic`（默认倍率 16，可用 `--speed-scale` 调整）或 `--runtime-config` 指定运行配置，详见[运行优化配置](runtime-config.md)。`--request-id` 指定本轮请求编号，再次提交同一编号会返回原轮次。明确重跑用新编号和 `--force`。需要观察到结束时加 `--full`，阶段目标可用 `--cutoff` 指定观测截止帧。策略自身的中止和错误仍会记录。
 
 详细追踪可用 `--trace-unit char_1045_svash2 --trace-window 4800-5000 --full`，再通过 `show` 的 `--event trace` 查询。任务侦察会保存报告，后续 `range` 默认沿用最近一次侦察。
 
@@ -200,7 +200,10 @@ arkrogue run (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --op
 | `--dry-run` | 否 | 开关 | `false` | 只校验输入并打印完整报告 |
 | `--json` | 否 | 开关 | `false` | 空跑或校验拒绝时，以 JSON 输出完整报告 |
 | `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
-| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 100，允许单独用于有窗模式 |
+| `--client-clock` | 否 | 开关 | 默认生效 | 完整 Unity 客户端时钟（`isDeterministic=false`，锁定 60Hz `16,667 μs` 渲染步长，无头自动解锁帧率全速推进，有头锁定 60 FPS `1×` 实时），与 `--deterministic` 互斥 |
+| `--deterministic` | 否 | 开关 | `false` | 确定性高速时钟（`isDeterministic=true`，支持 `--speed-scale > 1` 倍速粗筛，与客户端存在偏差），与 `--client-clock` 互斥 |
+| `--runtime-config <路径>` | 否 | 路径 | 自动读 `<state>/runtime-config.json` | 指定 `arkrogue-runtime-config-v1` 运行优化配置，详见[运行优化配置](runtime-config.md) |
+| `--speed-scale <倍率>` | 否 | 小数 | 按时钟推导 | 战斗时间倍率，范围为 1 到 100；`client` 模式下固定 `1`，`--deterministic` 下可加速 |
 | `--review-result` | 否 | 开关 | `false` | 战败或结算时保留原版结算界面，等待在窗口中手动确认 |
 
 规格预检会编译本场输入。冻结文件预检核对格式、大小和材料身份，并列出文件中的设置。资源准备和 Player 的运行检查在正式开战时执行。
@@ -223,14 +226,17 @@ arkrogue serve [--detach [--count N]] [--topic <主题编号>] [--spec <spec.jso
 | `--frozen <路径>` | 否 | 路径 | 不立即开战 | 启动后立即以该冻结输入开始第一场（与 `--spec` 互斥） |
 | `--detach` | 否 | 开关 | `false` | 后台启动，打印 `listening` 后返回。日志路径见事件的 `log` 字段 |
 | `--headless` | 否 | 开关 | `false` | 后台静音运行，自动结算，与 `--review-result` 互斥 |
-| `--speed-scale <倍率>` | 否 | 小数 | `1` | 战斗时间倍率，范围为 1 到 100，允许单独用于有窗模式 |
+| `--client-clock` | 否 | 开关 | 默认生效 | 完整 Unity 客户端时钟（默认，无头自动解锁帧率），与 `--deterministic` 互斥 |
+| `--deterministic` | 否 | 开关 | `false` | 确定性高速时钟（支持 `--speed-scale > 1`），与 `--client-clock` 互斥 |
+| `--runtime-config <路径>` | 否 | 路径 | 自动读 `<state>/runtime-config.json` | 指定 `arkrogue-runtime-config-v1` 运行优化配置（常驻池按完整配置指纹隔离），详见[运行优化配置](runtime-config.md) |
+| `--speed-scale <倍率>` | 否 | 小数 | 按时钟推导 | 战斗时间倍率，范围为 1 到 100；`client` 模式下固定 `1`，`--deterministic` 下可加速 |
 | `--review-result` | 否 | 开关 | `false` | 保留结算画面等待窗口确认 |
 
-例如，运行 `arkrogue serve --topic rogue_6 --detach --headless --speed-scale 16` 后，用 `arkrogue session status --json` 查看 `headless` 和 `speed_scale`。这两个值表示启动配置，后续各场沿用。场景加载、暂停和清理期间不加速，实际耗时取决于机器性能与关卡。
+例如，运行 `arkrogue serve --topic rogue_6 --detach --headless`（默认 `client` 高速无头）或 `arkrogue serve --topic rogue_6 --detach --headless --deterministic --speed-scale 16` 后，用 `arkrogue session status --json` 查看 `headless`、`speed_scale`、`clock_mode` 和 `runtime_options`。这些值表示启动配置，后续各场沿用。场景加载、暂停和清理期间不加速，实际耗时取决于机器性能与关卡。
 
 无头模式默认在隐藏窗口中静音运行，保留 Unity 图形设备，关闭战斗主相机。战斗结束后按原版胜负自动归档，可以在结算动画结束前清理，此时记录中的 `presentation_complete` 为 `false`。无头模式不会覆盖已有的代理作战记录。
 
-同一数据目录支持最多 16 个运行实例。`arkrogue serve --topic rogue_6 --headless --speed-scale 16 --detach --count 2` 同时启动两个常驻实例。`--count` 取 1 至 16，须配合 `--detach`，不能同时指定 `--spec` 或 `--frozen`。单实例返回原有事件，多实例返回 `sessions` 数组。用 `status --json` 查看每个 PID 的主题、倍率、无头模式和运行目录。用 `session --pid <PID> quit` 退出单个实例，或用 `session quit --all` 关闭当前数据目录下所有常驻实例并查看逐个结果。运行期间可以继续开战，安装和清理须等全部实例退出。
+同一数据目录支持最多 16 个运行实例。`arkrogue serve --topic rogue_6 --headless --detach --count 2` 同时启动两个常驻实例。`--count` 取 1 至 16，须配合 `--detach`，不能同时指定 `--spec` 或 `--frozen`。单实例返回原有事件，多实例返回 `sessions` 数组。用 `status --json` 查看每个 PID 的主题、倍率、时钟模式、配置指纹、无头模式和运行目录。用 `session --pid <PID> quit` 退出单个实例，或用 `session quit --all` 关闭当前数据目录下所有常驻实例并查看逐个结果。运行期间可以继续开战，安装和清理须等全部实例退出。
 
 常驻 Player 在启动时绑定主题。同一主题可以连续换关。已构建多个主题时，启动空闲会话用 `--topic` 选定主题。
 
@@ -284,7 +290,7 @@ arkrogue scout battle-input.json --pid 12345 --json
 - `waves` 保留片段和动作编号，应用已选的随机出怪与隐藏组。`timeline` 按每秒 30 帧、基础移速和路径节点之间的直线距离估算。未确定的随机候选不计入峰值，路径终点时间不能用作实测进门时间。
 - `panels` 根据关卡覆盖、干员养成与能静态折算的入场效果估算属性。详见 `scope` 和 `unmodeled_effects`。独立 Player 初始化时缓存原版攻击范围模板，缺少匹配模板时范围格为 `null`。无法确认的首领阶段总数同样留空。
 
-`scout` 启动独立无头 Player，默认使用 16 倍速，可用 `--speed-scale` 指定 1 到 100 的倍率。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动倍率。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
+`scout` 启动独立无头 Player，默认使用完整 Unity 客户端时钟（`client` 无头解锁帧率全速运行），也可传 `--deterministic`（默认 16 倍速，可用 `--speed-scale` 指定 1 到 100 的倍率）或 `--runtime-config`。指定 `--pid` 后使用空闲的同主题无头常驻 Player，沿用其启动配置。侦察不提交玩家操作。每隔 `--sample-interval` 个逻辑帧采样一次敌人位置，默认间隔为 15。战斗自然失败也会返回完整结果。
 
 [侦察报告](../../schemas/cli/scout-report.schema.json)保存在本场归档旁，文件名以 `.scout.json` 结尾。`events` 记录原版事件帧，`samples` 记录定期位置，`snapshots` 保存进门、倒地、敌人模式改变和终局等关键时刻的状态。同名单位用 `instance_uid` 区分。对照 `snapshot_sha256`、`pid` 和 `session` 可确认报告属于哪一场。
 
@@ -319,13 +325,13 @@ arkrogue calc skill .local/brief.json --op <干员> --deploy-at 10 --waves 18-21
 ### 9. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
 
 ```powershell
-arkrogue lua run strategy.lua --spec examples/rogue6-normal.json --headless --speed-scale 16 --out .local/lua-report.json --guide-out .local/guide.md
+arkrogue lua run strategy.lua --spec examples/rogue6-normal.json --headless --out .local/lua-report.json --guide-out .local/guide.md
 arkrogue lua verify .local/lua-report.json --spec examples/rogue6-normal.json --standard-render --jitter-frames 3 --samples 5 --seeds 101,202 --json
 ```
 
-`lua run` 将脚本路径与 SHA-256 交由 Native Player 内嵌的受限 Lua 5.4 沙箱执行，支持主协程剧本（`main()`）、`spawn()`、`when()` 并行触发器及合法原版操作（`deploy`、`skill`、`withdraw`、`interact_device`、`paused_batch`）。战后在本场归档旁落盘 `.lua.json` [Lua 战报](../../schemas/cli/lua-report.schema.json)，包含 `failure_diagnosis`、`executed_axis` 与 `human_steps`，并可通过 `--guide-out` 导出人类可读 Markdown 作业。
+`lua run` 将脚本路径与 SHA-256 交由 Native Player 内嵌的受限 Lua 5.4 沙箱执行，支持主协程剧本（`main()`）、`spawn()`、`when()` 并行触发器及合法原版操作（`deploy`、`skill`、`withdraw`、`interact_device`、`paused_batch`）。战后在本场归档旁落盘 `.lua.json` [Lua 战报](../../schemas/cli/lua-report.schema.json)，包含 `failure_diagnosis`、`executed_axis`、`human_steps` 与实际生效的 `runtime_options`，并可通过 `--guide-out` 导出人类可读 Markdown 作业。
 
-`lua verify` 将 `executed_axis`（及可选 ±N 帧微扰变体）编译为确定性帧回放脚本，支持标准渲染模式终验（`--standard-render`）、操作微扰采样（`--jitter-frames` / `--samples`）与多随机种子验证（`--seeds`）。
+`lua run`、`lua sweep` 与 `lua verify` 均默认采用完整 Unity 客户端时钟（`clock_mode="client"`，无头默认开启 L0 无损帧率解锁与呈现裁剪，并在归档与战报中标记 `clock_mode="client"`、`deterministic=false`）；可通过 `--runtime-config` 自定义各项优化，或显式传 `--deterministic --speed-scale 16` 切换确定性高速粗筛，详见[运行优化配置](runtime-config.md)。`lua verify` 支持有头 1× 零跳过完整客户端时钟终验（`--standard-render`）、无头完整客户端时钟对照（`--client-clock`）、操作微扰采样（`--jitter-frames` / `--samples`）与多随机种子验证（`--seeds`）。
 
 #### 独立 Lua 参数与战报分析
 

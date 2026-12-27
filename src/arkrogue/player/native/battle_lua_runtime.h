@@ -33,7 +33,8 @@ public:
 
     void Finish(std::filesystem::path record_path, std::uint64_t session,
                 std::string_view snapshot_sha256, std::string_view outcome,
-                const BattleEventRecorder& recorder);
+                const BattleEventRecorder& recorder, bool client_clock = true,
+                std::string_view runtime_options_json = {});
 
 private:
     struct Impl;

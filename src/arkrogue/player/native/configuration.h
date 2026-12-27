@@ -226,13 +226,33 @@ struct PreparedResources {
     std::map<std::string, std::string> file_hashes;
 };
 
+enum class SpineSkipMode { None, Mesh, Visual };
+
+inline std::string_view SpineSkipModeName(SpineSkipMode mode) noexcept {
+    switch (mode) {
+    case SpineSkipMode::Mesh: return "mesh";
+    case SpineSkipMode::Visual: return "visual";
+    case SpineSkipMode::None:
+    default: return "none";
+    }
+}
+
 struct PlayerOptions {
     bool headless = false;
     bool no_graphics = false;
+    bool client_clock = true;
     float speed_scale = 1.0f;
+    bool unlock_fps = false;
+    bool skip_audio_middleware = false;
+    SpineSkipMode spine_skip = SpineSkipMode::None;
+    bool fast_gc = false;
+    bool manual_tick = false;
+    unsigned manual_tick_budget = 64u;
     bool enable_commands = false;
     bool enable_diagnostics = false;
 };
+
+std::string RuntimeOptionsJson(const PlayerOptions& options);
 
 // 只读取主线程上的固定输入快照；语义校验和目录解析由宿主配置模块负责。
 BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime,

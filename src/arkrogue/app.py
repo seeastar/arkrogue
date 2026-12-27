@@ -84,6 +84,42 @@ class ArkRogue:
             self._version_cache = stamp, load_context(self.state, directory)
         return self._version_cache[1]
 
+    def _resolve_runtime(
+        self,
+        *,
+        headless=False,
+        speed_scale=None,
+        default_det_speed=1.0,
+        clock_mode=None,
+        client_clock=None,
+        runtime_config=None,
+        runtime_options=None,
+        enable_diagnostics=False,
+    ):
+        from arkrogue.player.runtime_config import resolve_runtime_options
+
+        if runtime_options is not None:
+            resolved_speed = 1.0 if speed_scale is None else float(speed_scale)
+            if not 1.0 <= resolved_speed <= 100.0:
+                raise ValueError("倍率须在 1 到 100 之间")
+            if runtime_options.client_clock and resolved_speed != 1.0:
+                raise ValueError(
+                    "client 时钟模式不支持 --speed-scale > 1（无头模式已默认解锁帧率全速运行）；"
+                    "如需使用确定性倍速，请显式指定 --deterministic 或在 runtime-config 中设置 "
+                    '"clock_mode": "deterministic"'
+                )
+            return runtime_options, resolved_speed
+        return resolve_runtime_options(
+            state=self.state,
+            config_path=runtime_config,
+            headless=headless,
+            speed_scale=speed_scale,
+            default_det_speed=default_det_speed,
+            clock_mode=clock_mode,
+            client_clock=client_clock,
+            enable_diagnostics=enable_diagnostics,
+        )
+
     @contextmanager
     def _host(
         self,
@@ -94,7 +130,9 @@ class ArkRogue:
         control=False,
         diagnostics=False,
         headless=False,
-        speed_scale=1.0,
+        speed_scale=None,
+        client_clock=None,
+        runtime_options=None,
         review=False,
         runtime_directory=None,
         records_directory=None,
@@ -109,6 +147,8 @@ class ArkRogue:
             review_result=review,
             headless=headless,
             speed_scale=speed_scale,
+            client_clock=client_clock,
+            runtime_options=runtime_options,
             enable_battle_commands=control,
             enable_diagnostics=diagnostics,
             authenticate_host=False,
@@ -863,6 +903,10 @@ class ArkRogue:
         frozen=None,
         pid=None,
         speed_scale=None,
+        clock_mode=None,
+        client_clock=None,
+        runtime_config=None,
+        runtime_options=None,
         sample_interval=15,
         task_binding=None,
     ):
@@ -873,12 +917,23 @@ class ArkRogue:
         snapshot = self._frozen(_battle_request(spec, frozen))
         request = dict(kind="frozen", value=snapshot, scout_interval=sample_interval)
         if pid is None:
+            opts, resolved_speed = self._resolve_runtime(
+                headless=True,
+                speed_scale=speed_scale,
+                default_det_speed=16.0,
+                clock_mode=clock_mode,
+                client_clock=client_clock,
+                runtime_config=runtime_config,
+                runtime_options=runtime_options,
+            )
             events = []
             self._run(
                 request,
                 resident=False,
                 headless=True,
-                speed_scale=16 if speed_scale is None else speed_scale,
+                speed_scale=resolved_speed,
+                client_clock=opts.client_clock,
+                runtime_options=opts,
                 publish=events.append,
                 battle_timeout=600,
             )
@@ -890,6 +945,32 @@ class ArkRogue:
                 raise ValueError("空过侦察需要无头常驻 Player")
             if speed_scale is not None and speed_scale != status["speed_scale"]:
                 raise ValueError("指定倍率与常驻 Player 启动倍率不一致")
+            if any(
+                v is not None
+                for v in (clock_mode, client_clock, runtime_config, runtime_options)
+            ):
+                opts, _ = self._resolve_runtime(
+                    headless=True,
+                    speed_scale=speed_scale
+                    if speed_scale is not None
+                    else (
+                        status["speed_scale"]
+                        if clock_mode == "deterministic" or client_clock is False
+                        else None
+                    ),
+                    default_det_speed=16.0,
+                    clock_mode=clock_mode,
+                    client_clock=client_clock,
+                    runtime_config=runtime_config,
+                    runtime_options=runtime_options,
+                )
+                if bool(status.get("client_clock", False)) != opts.client_clock:
+                    raise ValueError("常驻 Player 的时钟模式与当前请求不一致")
+                if (
+                    status.get("runtime_fingerprint") is not None
+                    and status["runtime_fingerprint"] != opts.fingerprint()
+                ):
+                    raise ValueError("常驻 Player 的运行优化配置与当前请求不一致")
             accepted = self.session("start", pid=pid, **request, **options)
             finished = wait_for_record(
                 lambda: self.session(pid=pid, **options), pid, accepted["session"]
@@ -904,7 +985,11 @@ class ArkRogue:
         frozen=None,
         pid=None,
         headless=True,
-        speed_scale=16.0,
+        speed_scale=None,
+        clock_mode=None,
+        client_clock=None,
+        runtime_config=None,
+        runtime_options=None,
         max_instructions=200000,
         params=None,
         trace=None,
@@ -937,6 +1022,15 @@ class ArkRogue:
         request = dict(kind="frozen", value=snapshot, lua_script=script_payload)
         records_dir = records_directory or self.state / "records"
         if pid is None:
+            opts, resolved_speed = self._resolve_runtime(
+                headless=headless,
+                speed_scale=speed_scale,
+                default_det_speed=16.0,
+                clock_mode=clock_mode,
+                client_clock=client_clock,
+                runtime_config=runtime_config,
+                runtime_options=runtime_options,
+            )
             events = []
             bound = {}
 
@@ -950,7 +1044,9 @@ class ArkRogue:
                     request,
                     resident=False,
                     headless=headless,
-                    speed_scale=speed_scale,
+                    speed_scale=resolved_speed,
+                    client_clock=opts.client_clock,
+                    runtime_options=opts,
                     publish=events.append,
                     battle_timeout=600,
                     on_started=_bound,
@@ -985,6 +1081,40 @@ class ArkRogue:
                 raise
             finished = events[-1]
         else:
+            status = self.session(pid=pid)
+            effective_headless = bool(status.get("headless", headless))
+            effective_speed = (
+                speed_scale
+                if speed_scale is not None
+                else (
+                    status.get("speed_scale")
+                    if (
+                        clock_mode == "deterministic"
+                        or client_clock is False
+                        or (
+                            runtime_options is not None
+                            and not runtime_options.client_clock
+                        )
+                    )
+                    else None
+                )
+            )
+            opts, _ = self._resolve_runtime(
+                headless=effective_headless,
+                speed_scale=effective_speed,
+                default_det_speed=16.0,
+                clock_mode=clock_mode,
+                client_clock=client_clock,
+                runtime_config=runtime_config,
+                runtime_options=runtime_options,
+            )
+            if bool(status.get("client_clock", False)) != opts.client_clock:
+                raise ValueError("常驻 Player 的时钟模式与当前请求不一致")
+            if (
+                status.get("runtime_fingerprint") is not None
+                and status["runtime_fingerprint"] != opts.fingerprint()
+            ):
+                raise ValueError("常驻 Player 的运行优化配置与当前请求不一致")
             accepted = self.session("start", pid=pid, **request)
             if on_started is not None:
                 on_started(accepted)
@@ -1020,7 +1150,11 @@ class ArkRogue:
         grid=None,
         *,
         pid=None,
-        speed_scale=16,
+        speed_scale=None,
+        clock_mode=None,
+        client_clock=None,
+        runtime_config=None,
+        runtime_options=None,
         workers=1,
         pids=None,
         use_residents=False,
@@ -1116,6 +1250,10 @@ class ArkRogue:
             collect,
             pid=pid,
             speed_scale=speed_scale,
+            clock_mode=clock_mode,
+            client_clock=client_clock,
+            runtime_config=runtime_config,
+            runtime_options=runtime_options,
             prepare=prepare,
             on_started=on_started,
             workers=workers,
@@ -1138,7 +1276,11 @@ class ArkRogue:
         pid=None,
         pids=None,
         use_residents=False,
-        speed_scale=16,
+        speed_scale=None,
+        clock_mode=None,
+        client_clock=None,
+        runtime_config=None,
+        runtime_options=None,
         prepare=None,
         on_started=None,
         on_error=None,
@@ -1146,6 +1288,15 @@ class ArkRogue:
     ):
         from arkrogue.player.pool import run_lua_pool
 
+        opts, resolved_speed = self._resolve_runtime(
+            headless=True,
+            speed_scale=speed_scale,
+            default_det_speed=16.0,
+            clock_mode=clock_mode,
+            client_clock=client_clock,
+            runtime_config=runtime_config,
+            runtime_options=runtime_options,
+        )
         return run_lua_pool(
             self,
             jobs,
@@ -1154,7 +1305,8 @@ class ArkRogue:
             pid=pid,
             pids=pids,
             use_residents=use_residents,
-            speed_scale=speed_scale,
+            speed_scale=resolved_speed,
+            runtime_options=opts,
             prepare=prepare,
             on_started=on_started,
             on_error=on_error,
@@ -1270,6 +1422,22 @@ class ArkRogue:
         from arkrogue.player.resident import ResidentEndpoint
 
         publish = publish or (lambda value: None)
+        flags = dict(flags)
+        runtime_config = flags.pop("runtime_config", None)
+        clock_mode = flags.pop("clock_mode", None)
+        if flags.get("runtime_options") is None:
+            opts, resolved_speed = self._resolve_runtime(
+                headless=bool(flags.get("headless", False)),
+                speed_scale=flags.get("speed_scale"),
+                default_det_speed=1.0,
+                clock_mode=clock_mode,
+                client_clock=flags.get("client_clock"),
+                runtime_config=runtime_config,
+                enable_diagnostics=bool(flags.get("diagnostics", False)),
+            )
+            flags["runtime_options"] = opts
+            flags["speed_scale"] = resolved_speed
+            flags["client_clock"] = opts.client_clock
 
         with (
             state_lease(self.state, shared=True),

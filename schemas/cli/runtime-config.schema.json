@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArkRogue 运行优化配置 (arkrogue-runtime-config-v1)",
+  "description": "独立的 Player 运行与加速优化配置，不影响单场战斗规格内容哈希。每个字段均为可选，缺省采用实证安全的内置默认值。",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-runtime-config-v1"
+    },
+    "clock_mode": {
+      "enum": [
+        "client",
+        "deterministic"
+      ],
+      "description": "时钟与游戏分支模式。client（默认）：关闭 GameModeMeta.isDeterministic 并锁定 60Hz Time.captureDeltaTime=16667us，完整运行 Unity 原生物理/动画烘焙/协程/DOTween，最贴近正式客户端；deterministic：开启游戏内置确定性分支，会改变物理/协程/随机流/索敌冷却/缓动（S1-S8 实测 8/8 关与客户端存在跨帧偏差），仅建议用于高速粗筛。"
+    },
+    "unlock_fps": {
+      "type": "boolean",
+      "description": "是否解除战斗期帧率限制与垂直同步（L0 无损，不影响原游戏逻辑）。client 模式下关闭时会将目标帧率维持在 60 FPS 以实现精确 1.0x 实时；开启时设为 -1 并关闭 vSync 以全速推进（无头默认 true，有头默认 false）。"
+    },
+    "skip_audio_middleware": {
+      "type": "boolean",
+      "description": "无头非诊断模式下是否跳过 TorappuAudioMiddleware.Update 音频中间件更新（L0 无损，不影响原游戏逻辑，无头实测提速 +9%~+23%）。有头或 --enable-diagnostics 下自动关闭。"
+    },
+    "spine_skip": {
+      "enum": [
+        "none",
+        "mesh",
+        "visual"
+      ],
+      "description": "无头模式 Spine 呈现裁剪级别（全部可选档位均经 S1-S8 实测 L0 无损，不改变原游戏逻辑）。none：零跳过；mesh：仅跳过网格重建与上传（+21%~+53%）；visual（无头默认）：在 mesh 基础上额外跳过纯外观时间轴 Color/TwoColor/Deform/DrawOrder/Attachment（累计 +42%~+63%），永久保留全部骨骼几何与事件。有头模式下自动强制 none。"
+    },
+    "fast_gc": {
+      "type": "boolean",
+      "description": "战斗期间是否临时抑制托管堆 GC（L0 无损，不影响原游戏逻辑，内存增量超 512 MiB 水位线或战后立即回收）。client 模式下实测为 -3%~-15% 负优化故默认 false；deterministic 高速无头模式默认 true。"
+    },
+    "manual_tick": {
+      "type": "boolean",
+      "description": "仅 deterministic 无头倍速 >1 可用：是否在单次 Unity Update 中分片连推多帧 BattleController.ManualFrameTick（相对确定性 1x 为 L0，不可与 client 模式联用）。"
+    },
+    "manual_tick_budget": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 256,
+      "description": "manual_tick 单次 Update 最多推进的逻辑帧数上限（默认 64，不影响确定性逻辑结果）。"
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "additionalProperties": false
+}

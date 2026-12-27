@@ -169,6 +169,64 @@ class TaskPoolTests(TestCase):
             now.return_value += 599
             self.endpoint.dispatch(dict(operation="status", task_binding=binding))
             self.assertFalse(owner.expired(self.status))
+            self.assertEqual(owner.expired(self.status), False)
             now.return_value += 1
             self.endpoint.poll(self.status)
         self.host.close.assert_called_once()
+
+    def test_task_pool_isolates_runtime_fingerprint(self):
+        from arkrogue.player.runtime_config import RuntimeOptions
+
+        opts_visual = RuntimeOptions(
+            clock_mode="client",
+            unlock_fps=True,
+            skip_audio_middleware=True,
+            spine_skip="visual",
+        )
+        opts_none = RuntimeOptions(
+            clock_mode="client",
+            unlock_fps=True,
+            skip_audio_middleware=False,
+            spine_skip="none",
+        )
+        self.status["speed_scale"] = 1.0
+        self.status["runtime_fingerprint"] = opts_visual.fingerprint()
+        self.endpoint.__exit__(None, None, None)
+        self.endpoint = self.enterContext(
+            ResidentEndpoint(
+                self.root,
+                self.pid,
+                self.host,
+                Mock(return_value={"session": 3}),
+                topic_id="rogue_6",
+                task_id="a",
+            )
+        )
+        self.serve()
+        with patch(
+            "arkrogue.player.task_pool.launch_detached",
+            side_effect=RuntimeError("full"),
+        ):
+            with task_pool(
+                self.root,
+                "a",
+                "rogue_6",
+                1,
+                1.0,
+                records_directory=self.root / "a" / "records",
+                runtime_options=opts_visual,
+            ) as pids:
+                self.assertEqual(pids, [self.pid])
+            with (
+                self.assertRaisesRegex(RuntimeError, "full"),
+                task_pool(
+                    self.root,
+                    "a",
+                    "rogue_6",
+                    1,
+                    1.0,
+                    records_directory=self.root / "a" / "records",
+                    runtime_options=opts_none,
+                ),
+            ):
+                self.fail("mismatched runtime_fingerprint was reserved")

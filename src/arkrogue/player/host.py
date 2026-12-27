@@ -20,6 +20,7 @@ from arkrogue.player.protocol import PlayerState
 from arkrogue.core.runtime_paths import STATE
 from arkrogue.core.files import atomic_json
 from .process import PlayerProcess
+from .runtime_config import RuntimeOptions, resolve_runtime_options
 from .bridge import ResourceBridge
 
 
@@ -72,7 +73,9 @@ class PlayerHost:
         review_result=False,
         runtime_directory=None,
         headless=False,
-        speed_scale=1.0,
+        speed_scale=None,
+        client_clock=None,
+        runtime_options: RuntimeOptions | None = None,
         enable_battle_commands: bool = False,
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
@@ -82,8 +85,27 @@ class PlayerHost:
         self.state = Path(state)
         if headless and review_result:
             raise ValueError("无头模式无法等待窗口确认结算")
-        self._headless = headless
-        self._speed_scale = speed_scale
+        self._headless = bool(headless)
+        if runtime_options is not None:
+            resolved_speed = 1.0 if speed_scale is None else float(speed_scale)
+            self._runtime_options = runtime_options
+            self._speed_scale = resolved_speed
+        else:
+            effective_client = client_clock
+            if (
+                effective_client is None
+                and speed_scale is not None
+                and float(speed_scale) != 1.0
+            ):
+                effective_client = False
+            self._runtime_options, self._speed_scale = resolve_runtime_options(
+                headless=self._headless,
+                speed_scale=speed_scale,
+                default_det_speed=1.0,
+                client_clock=effective_client,
+                enable_diagnostics=enable_diagnostics,
+            )
+        self._client_clock = self._runtime_options.client_clock
         self._review_result = review_result
         self._pipe_busy_grace_seconds = float(pipe_busy_grace_seconds)
         self._idle_pipe_busy_grace_seconds = float(idle_pipe_busy_grace_seconds)
@@ -104,8 +126,10 @@ class PlayerHost:
                 records_directory=records_directory,
                 enable_battle_commands=enable_battle_commands,
                 enable_diagnostics=enable_diagnostics,
-                headless=headless,
-                speed_scale=speed_scale,
+                headless=self._headless,
+                speed_scale=self._speed_scale,
+                client_clock=self._client_clock,
+                runtime_options=self._runtime_options,
                 authenticate_host=authenticate_host,
             )
         )
@@ -157,6 +181,10 @@ class PlayerHost:
                 **self._last,
                 "headless": self._headless,
                 "speed_scale": self._speed_scale,
+                "client_clock": self._client_clock,
+                "clock_mode": self._runtime_options.clock_mode,
+                "runtime_options": self._runtime_options.to_dict(),
+                "runtime_fingerprint": self._runtime_options.fingerprint(),
                 "launch_id": self._generation or self._last.get("launch_id"),
                 "host_operation": self._operation,
                 "active_session": self._last.get("session")

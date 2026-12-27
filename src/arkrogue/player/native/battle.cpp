@@ -44,28 +44,6 @@ using il2cpp::Object;
 constexpr ULONGLONG kResourceGatherTimeoutMs = 120000;
 constexpr std::int64_t kFastGcWatermarkBytes = 512LL * 1024 * 1024;
 
-bool FastGcDisabledByEnv() noexcept {
-    char value[8]{};
-    const auto length = GetEnvironmentVariableA("ARKROGUE_DISABLE_FAST_GC", value, sizeof(value));
-    return length == 1 && value[0] == '1';
-}
-
-bool ManualTickDisabledByEnv() noexcept {
-    char value[8]{};
-    const auto length = GetEnvironmentVariableA("ARKROGUE_MANUAL_TICK", value, sizeof(value));
-    return length == 1 && value[0] == '0';
-}
-
-unsigned ManualTickBudgetFromEnv() noexcept {
-    char value[16]{};
-    const auto length = GetEnvironmentVariableA("ARKROGUE_MANUAL_TICK_BUDGET", value, sizeof(value));
-    if (!length || length >= sizeof(value)) return 64u;
-    unsigned parsed = 0;
-    const auto result = std::from_chars(value, value + length, parsed);
-    if (result.ec != std::errc{} || result.ptr != value + length || parsed == 0) return 64u;
-    return std::clamp(parsed, 1u, 256u);
-}
-
 std::string Utf8(const std::filesystem::path& path) {
     const auto bytes = path.generic_u8string();
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -127,11 +105,12 @@ struct BattleStartup::Impl {
         char line[512]{};
         const auto total_ticks = manual_tick_enabled ? perf.manual_ticks : perf.fixed_ticks;
         std::snprintf(line, sizeof(line),
-            "battle_perf mode=%s prep_ms=%.2f battle_wall_ms=%.2f battle_effective_speed=%.3f ms_per_frame=%.4f "
+            "battle_perf mode=%s clock=%s prep_ms=%.2f battle_wall_ms=%.2f battle_effective_speed=%.3f ms_per_frame=%.4f "
             "lua_ms=%.2f fixed_ms=%.2f modifier_ms=%.2f recorder_ms=%.2f other_ms=%.2f "
             "fixed_ticks=%u manual_ticks=%u render_frames=%u ticks_per_render=%.2f frames=%u "
             "gc_peak_delta_mb=%.1f gc_watermarks=%u",
             manual_tick_enabled ? "manual" : "timescale",
+            client_clock ? "client" : "deterministic",
             (start - perf.session_start) * ms, wall, wall ? frames * 1000.0 / (30 * wall) : 0,
             frames ? wall / frames : 0, perf.lua * ms, perf.fixed * ms, perf.modifier * ms,
             perf.recorder * ms, wall - (perf.lua + perf.fixed + perf.recorder) * ms,
@@ -142,8 +121,16 @@ struct BattleStartup::Impl {
     }
 
     HANDLE log = nullptr;
+    static constexpr float kClientClockDelta = 16667.0f / 1000000.0f;
     bool headless = false;
     bool hide_camera = false;
+    bool client_clock = true;
+    bool client_clock_applied = false;
+    bool client_clock_verified = false;
+    bool unlock_fps = false;
+    bool presentation_skip_enabled = false;
+    std::string runtime_options_json;
+    float saved_capture_delta = 0.0f;
     bool fast_gc_enabled = false;
     bool gc_suppressed = false;
     bool manual_tick_enabled = false;
@@ -160,7 +147,7 @@ struct BattleStartup::Impl {
     void SyncFastStateFlags() noexcept {
         if (fast_presentation_skip_flag) {
             fast_presentation_skip_flag->store(
-                headless && speed_scale > 1.0f && state == BattleStartupState::Running,
+                presentation_skip_enabled && state == BattleStartupState::Running,
                 std::memory_order_relaxed);
         }
         if (fast_inspection_active_flag) {
@@ -1663,7 +1650,7 @@ end)
             runtime->GetStaticField<std::uint8_t>(
                 Type("Torappu.Battle", "GameModeMeta+GameModeType"),
                 configuration.node_type == 262144 ? "ROGUELIKE_DUEL" : "ROGUELIKE"));
-        runtime->SetField(mode, "isDeterministic", true);
+        runtime->SetField(mode, "isDeterministic", !client_clock);
         runtime->SetField(mode, "allowManualTick", manual_tick_enabled);
         runtime->SetField(mode, "playerSide", side);
         SetReference(mode, "extraData", roguelike);
@@ -1863,7 +1850,7 @@ end)
     void HideCameras() {
         if (!hide_camera) return;
         bool enabled = false;
-        if (speed_scale > 1) {
+        if (speed_scale > 1 || presentation_skip_enabled || unlock_fps) {
             const auto count = std::bit_cast<int (*)()>(
                 runtime->ResolveICall("UnityEngine.Camera::GetAllCamerasCount"))();
             if (count > 0) {
@@ -1934,9 +1921,67 @@ end)
         }
     }
 
+    void ApplyClientClockFrameRate() {
+        if (!client_clock || !runtime) return;
+        try {
+            const int rate = unlock_fps ? -1 : 60;
+            // Disable vSync under client_clock so high-refresh displays (120/144/240Hz)
+            // obey targetFrameRate=60 (1.0x real-time) instead of running at display Hz.
+            std::bit_cast<void (*)(int)>(runtime->ResolveICall("UnityEngine.QualitySettings::set_vSyncCount"))(0);
+            int target = rate;
+            Static(Type("UnityEngine", "Application", "UnityEngine.CoreModule"),
+                   "set_targetFrameRate", {&target});
+        } catch (...) {
+            // Best-effort frame-rate target; never fail battle lifecycle on failure.
+        }
+    }
+
+    void SetClientClock(bool enabled) {
+        if (!client_clock || !runtime || enabled == client_clock_applied) return;
+        auto* type = Type("UnityEngine", "Time", "UnityEngine.CoreModule");
+        if (enabled) {
+            saved_capture_delta = ReadBox<float>(*runtime, Static(type, "get_captureDeltaTime"));
+        }
+        float delta = enabled ? kClientClockDelta : saved_capture_delta;
+        Static(type, "set_captureDeltaTime", {&delta});
+        if (ReadBox<float>(*runtime, Static(type, "get_captureDeltaTime")) != delta) {
+            throw std::runtime_error("Unity clock did not adopt the requested client_clock interval");
+        }
+        client_clock_applied = enabled;
+        if (enabled) {
+            ApplyClientClockFrameRate();
+        }
+        PlayerLog(log, enabled ? "client_clock_us=16667" : "client_clock=restored");
+    }
+
+    void ConfirmClockMode() {
+        if (client_clock_verified) return;
+        const bool deterministic = ReadBox<bool>(
+            *runtime, Static(Type("Torappu.Battle", "BattleController"), "get_isDeterministic"));
+        if (deterministic == client_clock) {
+            throw std::runtime_error(
+                client_clock ? "Battle did not adopt client_clock (isDeterministic remained true)"
+                             : "Battle did not adopt deterministic clock");
+        }
+        if (client_clock) {
+            const float current = ReadBox<float>(
+                *runtime, Static(Type("UnityEngine", "Time", "UnityEngine.CoreModule"), "get_captureDeltaTime"));
+            if (!client_clock_applied || current != kClientClockDelta) {
+                throw std::runtime_error("Battle did not adopt the 16667us Unity captureDeltaTime");
+            }
+        }
+        client_clock_verified = true;
+    }
+
     void RestoreRendering() noexcept {
         if (fast_presentation_skip_flag) {
             fast_presentation_skip_flag->store(false, std::memory_order_relaxed);
+        }
+        try {
+            SetClientClock(false);
+        } catch (const std::exception& exception) {
+            client_clock_applied = false;
+            PlayerLog(log, std::string("client_clock_restore_error=") + exception.what());
         }
         SetBattleGcSuppressed(false, true);
         SetCapture(false);
@@ -2036,6 +2081,7 @@ end)
         random_targets_confirmed = false;
         battle_input_ready = false;
         opening_confirmed = false;
+        client_clock_verified = false;
         input_step = 0;
         session_started_ms = GetTickCount64();
         session_started_utc = UtcNow();
@@ -2078,6 +2124,9 @@ end)
         }
         const std::string record = "{\n\"schema\":\"arkrogue-session-result-v1\",\n\"session\":" +
             std::to_string(session_number) + ",\n\"pid\":" + std::to_string(GetCurrentProcessId()) +
+            ",\n\"clock_mode\":" + std::string(client_clock ? "\"client\"" : "\"deterministic\"") +
+            ",\n\"deterministic\":" + std::string(client_clock ? "false" : "true") +
+            ",\n\"runtime_options\":" + runtime_options_json +
             ",\n\"started_utc\":" + QuoteJson(session_started_utc) + ",\n\"ended_utc\":" + QuoteJson(UtcNow()) +
             ",\n\"session_elapsed_ms\":" + std::to_string(GetTickCount64() - session_started_ms) +
             ",\n\"outcome\":" + QuoteJson(outcome) + ",\n\"presentation_complete\":" +
@@ -2103,7 +2152,8 @@ end)
         std::filesystem::create_directories(records_directory);
         const auto path = records_directory / ("player-" + record_identity + "-" + std::to_string(session_number) + ".json");
         recorder.Finish(path, session_number, configuration.snapshot_sha256, outcome);
-        lua_runtime.Finish(path, session_number, configuration.snapshot_sha256, outcome, recorder);
+        lua_runtime.Finish(path, session_number, configuration.snapshot_sha256, outcome, recorder,
+                           client_clock, runtime_options_json);
         auto recorded_path = Utf8(path);
         auto temporary = path;
         temporary += L".tmp";
@@ -2427,6 +2477,7 @@ end)
         }
         if (current != controller) {
             controller = Keep(current);
+            SetClientClock(true);
             SetState(BattleStartupState::CreatingBattle);
             step = "original_battle_initializing";
         }
@@ -2453,11 +2504,15 @@ end)
             SetState(BattleStartupState::Ready);
             step = "original_battle_ready";
         } else if (battle_state == 2) {  // 本版本 State.PLAYING。
+            ConfirmClockMode();
             ConfirmRandomTargets();
             ConfirmOpening();
             if (state != BattleStartupState::Running) {
                 HideCameras();
                 SetBattleGcSuppressed(true);
+                if (client_clock) {
+                    ApplyClientClockFrameRate();
+                }
             } else {
                 CheckGcWatermark();
             }
@@ -2466,6 +2521,7 @@ end)
             step = "original_battle_playing";
             SetPlaybackSpeed(true);
         } else if (battle_state == 3) {  // 本版本 State.FINISHED。
+            SetClientClock(false);
             SetPlaybackSpeed(false);
             SetBattleGcSuppressed(false, true);
             FinishPerf();
@@ -2487,10 +2543,15 @@ BattleStartup::BattleStartup(void* log, const PlayerOptions& options) : impl_(st
     impl_->log = log;
     impl_->headless = options.headless;
     impl_->hide_camera = options.headless && !options.no_graphics;
+    impl_->client_clock = options.client_clock;
+    impl_->unlock_fps = options.unlock_fps;
+    impl_->presentation_skip_enabled =
+        options.headless && (options.spine_skip != SpineSkipMode::None || options.skip_audio_middleware);
+    impl_->runtime_options_json = RuntimeOptionsJson(options);
     impl_->speed_scale = options.speed_scale;
-    impl_->fast_gc_enabled = options.headless && options.speed_scale > 1.0f && !FastGcDisabledByEnv();
-    impl_->manual_tick_enabled = options.headless && options.speed_scale > 1.0f && !ManualTickDisabledByEnv();
-    impl_->manual_tick_budget_cap = ManualTickBudgetFromEnv();
+    impl_->fast_gc_enabled = options.fast_gc;
+    impl_->manual_tick_enabled = options.manual_tick;
+    impl_->manual_tick_budget_cap = options.manual_tick_budget;
     impl_->fast_presentation_skip_flag = &fast_presentation_skip_active_;
     impl_->fast_inspection_active_flag = &fast_inspection_active_;
 }
@@ -2620,6 +2681,20 @@ void BattleStartup::SetInspection(const BattleInspection* inspection) noexcept {
 bool BattleStartup::AxisOwnsBattleInputs() const noexcept {
     return impl_->axis_receipt_session && impl_->axis_receipt_session == impl_->session_number &&
         impl_->state != BattleStartupState::EnvironmentReady && impl_->state != BattleStartupState::Idle;
+}
+
+bool BattleStartup::ClientClock() const noexcept {
+    return impl_->client_clock;
+}
+
+int BattleStartup::ClientClockTargetFps() const noexcept {
+    if (!impl_->client_clock) return 0;
+    if (impl_->state != BattleStartupState::CreatingBattle &&
+        impl_->state != BattleStartupState::Ready &&
+        impl_->state != BattleStartupState::Running) {
+        return 0;
+    }
+    return impl_->unlock_fps ? -1 : 60;
 }
 
 bool BattleStartup::ManualTickEnabled() const noexcept {

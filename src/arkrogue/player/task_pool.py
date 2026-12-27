@@ -49,6 +49,7 @@ class TaskOwner:
             topic_id=topic_id,
             launch_id=status["launch_id"],
             speed_scale=status["speed_scale"],
+            runtime_fingerprint=status.get("runtime_fingerprint"),
         )
         self.reservation = None
         self.idle_since = time.monotonic()
@@ -59,6 +60,8 @@ class TaskOwner:
             and status.get("launch_id") == self.identity["launch_id"]
             and status.get("headless") is True
             and status.get("speed_scale") == self.identity["speed_scale"]
+            and status.get("runtime_fingerprint")
+            == self.identity["runtime_fingerprint"]
         )
 
     def _release_abandoned(self):
@@ -147,6 +150,7 @@ def _owned(state, task_id):
                         "launch_id",
                         "topic_id",
                         "speed_scale",
+                        "runtime_fingerprint",
                     )
                 },
             )
@@ -188,12 +192,13 @@ def _make_room(state, incompatible):
 class TaskTargets(list):
     """PID-compatible targets carrying reservations for run_lua_batch."""
 
-    def __init__(self, topic_id, speed, records_directory):
+    def __init__(self, topic_id, speed, records_directory, runtime_fingerprint=None):
         self.records_directory = records_directory
         super().__init__()
         self.bindings = {}
         self.topic_id = topic_id
         self.speed = speed
+        self.runtime_fingerprint = runtime_fingerprint
 
     def reserve(self, state, pid, identity):
         binding = dict(identity, client_pid=os.getpid(), reservation=uuid4().hex)
@@ -210,19 +215,54 @@ class TaskTargets(list):
 
 
 @contextmanager
-def task_pool(state, task_id, topic_id, workers=3, speed=16, *, records_directory):
+def task_pool(
+    state,
+    task_id,
+    topic_id,
+    workers=3,
+    speed=None,
+    *,
+    records_directory,
+    runtime_options=None,
+    runtime_config=None,
+):
+    from .runtime_config import resolve_runtime_options
+
     if type(workers) is not int or not 1 <= workers <= 16:
         raise ValueError("--workers 范围为 1 至 16")
-    if type(speed) not in (int, float) or not 1 <= speed <= 100:
+    if runtime_options is None:
+        effective_clock = (
+            "deterministic" if (speed is not None and float(speed) != 1.0) else None
+        )
+        runtime_options, resolved_speed = resolve_runtime_options(
+            state=state,
+            config_path=runtime_config,
+            headless=True,
+            speed_scale=speed,
+            default_det_speed=16.0,
+            clock_mode=effective_clock,
+        )
+    else:
+        resolved_speed = 1.0 if speed is None else float(speed)
+    if type(resolved_speed) not in (int, float) or not 1 <= resolved_speed <= 100:
         raise ValueError("倍率须在 1 到 100 之间")
-    targets = TaskTargets(topic_id, speed, records_directory)
+    expected_fp = runtime_options.fingerprint()
+    targets = TaskTargets(
+        topic_id, resolved_speed, records_directory, runtime_fingerprint=expected_fp
+    )
     arguments = [
         "serve",
         "--topic",
         topic_id,
         "--headless",
+        "--client-clock" if runtime_options.client_clock else "--deterministic",
         "--speed-scale",
-        str(speed),
+        str(resolved_speed),
+        *(
+            ["--runtime-config", str(Path(runtime_config).resolve())]
+            if runtime_config is not None
+            else []
+        ),
         "--task-owner",
         task_id,
         "--task-records",
@@ -231,7 +271,14 @@ def task_pool(state, task_id, topic_id, workers=3, speed=16, *, records_director
     try:
         incompatible = []
         for pid, identity in _owned(state, task_id):
-            if identity["topic_id"] != topic_id or identity["speed_scale"] != speed:
+            if (
+                identity["topic_id"] != topic_id
+                or identity["speed_scale"] != resolved_speed
+                or (
+                    identity.get("runtime_fingerprint") is not None
+                    and identity.get("runtime_fingerprint") != expected_fp
+                )
+            ):
                 incompatible.append((pid, identity))
                 continue
             with suppress(OSError, ValueError, RuntimeError):
@@ -256,7 +303,11 @@ def task_pool(state, task_id, topic_id, workers=3, speed=16, *, records_director
                         if (
                             not identity
                             or identity["topic_id"] != topic_id
-                            or identity["speed_scale"] != speed
+                            or identity["speed_scale"] != resolved_speed
+                            or (
+                                identity.get("runtime_fingerprint") is not None
+                                and identity.get("runtime_fingerprint") != expected_fp
+                            )
                         ):
                             raise RuntimeError("新启动的任务 Player 身份不匹配")
                         targets.reserve(state, pid, identity)

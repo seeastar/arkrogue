@@ -12,6 +12,60 @@
       "type": "integer",
       "minimum": 0
     },
+    "clock_mode": {
+      "enum": [
+        "client",
+        "deterministic"
+      ]
+    },
+    "deterministic": {
+      "type": "boolean"
+    },
+    "runtime_options": {
+      "type": "object",
+      "properties": {
+        "clock_mode": {
+          "enum": [
+            "client",
+            "deterministic"
+          ]
+        },
+        "unlock_fps": {
+          "type": "boolean"
+        },
+        "skip_audio_middleware": {
+          "type": "boolean"
+        },
+        "spine_skip": {
+          "enum": [
+            "none",
+            "mesh",
+            "visual"
+          ]
+        },
+        "fast_gc": {
+          "type": "boolean"
+        },
+        "manual_tick": {
+          "type": "boolean"
+        },
+        "manual_tick_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      },
+      "required": [
+        "clock_mode",
+        "unlock_fps",
+        "skip_audio_middleware",
+        "spine_skip",
+        "fast_gc",
+        "manual_tick",
+        "manual_tick_budget"
+      ],
+      "additionalProperties": false
+    },
     "started_utc": {
       "type": "string"
     },

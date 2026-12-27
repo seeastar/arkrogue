@@ -76,6 +76,8 @@ public:
         return fast_presentation_skip_active_.load(std::memory_order_relaxed);
     }
     bool FastInspectionActive() const noexcept { return fast_inspection_active_; }
+    bool ClientClock() const noexcept;
+    int ClientClockTargetFps() const noexcept;
     bool ManualTickEnabled() const noexcept;
     bool ManualTickActive() const noexcept;
     unsigned ComputeManualTickBudget() noexcept;

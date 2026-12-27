@@ -13,6 +13,7 @@ from arkrogue.player.lua_runner import (
     first_divergence_frame,
 )
 from arkrogue.player.research_store import match_archive_pair
+from arkrogue.player.runtime_config import RuntimeOptions, resolve_runtime_options
 from arkrogue.player.sweep import encode_params
 from arkrogue.player.tactical_facts import facts
 from arkrogue.player.task_pool import task_pool, task_status
@@ -28,9 +29,33 @@ def freeze(service, spec):
     return service._frozen(dict(kind=kind, value=spec))
 
 
-def scout(service, name, spec, pid, speed, interval, *, task_root):
+def scout(
+    service,
+    name,
+    spec,
+    pid,
+    speed,
+    interval,
+    *,
+    task_root,
+    clock_mode=None,
+    runtime_config=None,
+    runtime_options=None,
+):
     if pid is not None:
         raise ValueError("任务侦察自动分配实例，不能指定 --pid")
+    if runtime_options is None:
+        opts, resolved_speed = resolve_runtime_options(
+            state=service.state,
+            config_path=runtime_config,
+            headless=True,
+            speed_scale=speed,
+            default_det_speed=16.0,
+            clock_mode=clock_mode,
+        )
+    else:
+        opts = runtime_options
+        resolved_speed = 1.0 if speed is None else float(speed)
     with open_task(task_root, name, writing=True) as task:
         if task.rows(pending=True):
             raise RuntimeError("请先恢复未决场次")
@@ -45,13 +70,16 @@ def scout(service, name, spec, pid, speed, interval, *, task_root):
             task.owner_id,
             snapshot["roguelike"]["topic_id"],
             1,
-            speed or 16,
+            resolved_speed,
             records_directory=task.records,
+            runtime_options=opts,
+            runtime_config=runtime_config,
         ) as targets:
             report = service.scout(
                 frozen=snapshot,
                 pid=targets[0],
-                speed_scale=speed,
+                speed_scale=resolved_speed,
+                runtime_options=opts,
                 sample_interval=interval,
                 task_binding=targets.bindings[targets[0]],
             )
@@ -61,8 +89,8 @@ def scout(service, name, spec, pid, speed, interval, *, task_root):
         return report
 
 
-def environment(service, frozen):
-    return dict(
+def environment(service, frozen, runtime_options=None):
+    result = dict(
         player=digest(
             (service.paths.dependencies / "player" / "ArkRoguePlayer.exe").read_bytes()
         ),
@@ -72,6 +100,10 @@ def environment(service, frozen):
             for k in ("material_version", "catalog_sha256", "source_manifest_sha256")
         },
     )
+    if runtime_options is not None:
+        result["runtime_options"] = runtime_options.to_dict()
+        result["runtime_fingerprint"] = runtime_options.fingerprint()
+    return result
 
 
 def candidate(task, ref):
@@ -120,6 +152,9 @@ def setup(
     force,
     preview=False,
     trace=None,
+    clock_mode=None,
+    runtime_config=None,
+    runtime_options=None,
 ):
     if request is not None:
         if not request.strip():
@@ -147,9 +182,21 @@ def setup(
     raw = script.read_bytes() if script else task.read(previous["script"], ".lua")
     if plan is not None and not isinstance(plan, dict):
         raise ValueError("搜索计划必须是 JSON 对象")
+    if runtime_options is None:
+        round_opts, resolved_speed = resolve_runtime_options(
+            state=service.state,
+            config_path=runtime_config,
+            headless=True,
+            speed_scale=speed,
+            default_det_speed=16.0,
+            clock_mode=clock_mode,
+        )
+    else:
+        round_opts = runtime_options
+        resolved_speed = 1.0 if speed is None else float(speed)
     spec = json.loads(task.read(task.info.get("initial") or task.info["spec"]))
     frozen = freeze(service, spec)
-    env = environment(service, frozen)
+    env = environment(service, frozen, runtime_options=round_opts)
     if task.info.get("initial") and task.info["initial"] != digest(encode(frozen)):
         raise ValueError("当前环境编译的输入与任务锁定的输入不同")
     n = 1 + max((s["round"] for s in task.rounds()), default=0)
@@ -168,9 +215,13 @@ def setup(
         plan=plan,
         options=options,
         environment=env,
+        runtime_options=round_opts.to_dict(),
+        runtime_config=(
+            str(Path(runtime_config).resolve()) if runtime_config is not None else None
+        ),
         trace=trace,
         workers=workers,
-        speed=speed,
+        speed=resolved_speed,
         force=force,
         vary=(plan or {}).get("vary") or options.get("vary") or [],
         executed=0,
@@ -442,8 +493,21 @@ def submit(service, task, s, rows, *, shared_targets=None):
         task.save(rows[i])
 
     topic = jobs[0][0]["roguelike"]["topic_id"]
+    round_opts = (
+        RuntimeOptions.from_dict(s["runtime_options"])
+        if s.get("runtime_options")
+        else None
+    )
     if s.get("standard"):
         targets = None
+        standard_opts = round_opts or RuntimeOptions(
+            clock_mode="client",
+            unlock_fps=False,
+            skip_audio_middleware=False,
+            spine_skip="none",
+            fast_gc=False,
+            manual_tick=False,
+        )
         for i, (current, script) in enumerate(jobs):
             prepare(i, current, script)
             report = service.run_lua(
@@ -452,6 +516,7 @@ def submit(service, task, s, rows, *, shared_targets=None):
                 headless=False,
                 records_directory=task.records,
                 speed_scale=1.0,
+                runtime_options=standard_opts,
                 params=rows[i]["params"],
                 experiment_id=rows[i]["run_id"],
                 on_started=lambda a: started(script, a["pid"], a["session"]),
@@ -465,6 +530,7 @@ def submit(service, task, s, rows, *, shared_targets=None):
             pids=targets,
             workers=len(targets),
             speed_scale=s["speed"],
+            runtime_options=round_opts,
             prepare=prepare,
             on_started=started,
             on_error=failed,
@@ -478,6 +544,8 @@ def submit(service, task, s, rows, *, shared_targets=None):
             min(len(rows), s["workers"]),
             s["speed"],
             records_directory=task.records,
+            runtime_options=round_opts,
+            runtime_config=s.get("runtime_config"),
         ) as targets:
             service.run_lua_batch(
                 jobs,
@@ -485,6 +553,7 @@ def submit(service, task, s, rows, *, shared_targets=None):
                 pids=targets,
                 workers=len(targets),
                 speed_scale=s["speed"],
+                runtime_options=round_opts,
                 prepare=prepare,
                 on_started=started,
                 on_error=failed,
@@ -523,8 +592,17 @@ def _execute(service, task, s, offline):
     existing = task.rows(n)
     if any(r["status"] in ("pending", "submitted") for r in existing):
         raise RuntimeError("提交状态未知，不能重复执行")
+    round_opts = (
+        RuntimeOptions.from_dict(s["runtime_options"])
+        if s.get("runtime_options")
+        else None
+    )
     if not offline and (
-        environment(service, freeze(service, json.loads(task.read(s["snapshot"]))))
+        environment(
+            service,
+            freeze(service, json.loads(task.read(s["snapshot"]))),
+            runtime_options=round_opts,
+        )
         != s["environment"]
     ):
         raise ValueError("执行环境已变化，不能继续原轮次")
@@ -586,6 +664,8 @@ def _execute(service, task, s, offline):
                             ),
                             s["speed"],
                             records_directory=task.records,
+                            runtime_options=round_opts,
+                            runtime_config=s.get("runtime_config"),
                         )
                     )
                 submit(

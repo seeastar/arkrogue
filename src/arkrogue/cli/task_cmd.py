@@ -6,6 +6,7 @@ import sqlite3
 from arkrogue.tasks.store import open_task, encode
 from arkrogue.tasks.presentation import report_text, summary_text, compare, event_text
 from arkrogue.task_execution import setup, freeze, candidate, recover, environment
+from .app import add_runtime_flags
 from .json_input import json_path
 
 
@@ -94,7 +95,8 @@ def register(commands):
     verify.add_argument("--samples", type=int, default=5)
     for parser in (trial, search, verify):
         parser.add_argument("--workers", type=int, choices=range(1, 17), default=3)
-        parser.add_argument("--speed-scale", type=float, default=16.0)
+        parser.add_argument("--speed-scale", type=float, default=None)
+        add_runtime_flags(parser)
         parser.add_argument("--seeds")
     export = command("export", "导出攻略、脚本、参数、输入和复验依据")
     export.add_argument("--out", type=Path, required=True)
@@ -309,7 +311,7 @@ def command(args, service, load, publish):
 
                 publish(export(task, args.ref, args.out))
             else:
-                if not 1 <= args.speed_scale <= 100:
+                if args.speed_scale is not None and not 1 <= args.speed_scale <= 100:
                     raise ValueError("倍率应在 1 到 100 之间")
                 if action == "verify":
                     from arkrogue.task_delivery import verify
@@ -340,6 +342,8 @@ def command(args, service, load, publish):
                         request=args.request_id,
                         workers=args.workers,
                         speed=args.speed_scale,
+                        clock_mode=args.clock_mode,
+                        runtime_config=args.runtime_config,
                         force=args.force,
                         preview=args.preview,
                         trace=_trace_options(args),

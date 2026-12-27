@@ -1602,7 +1602,8 @@ void BattleLuaRuntime::BeforeTick(il2cpp::Runtime& runtime, il2cpp::Object* cont
 
 void BattleLuaRuntime::Finish(std::filesystem::path record_path, std::uint64_t session,
                               std::string_view snapshot_sha256, std::string_view outcome,
-                              const BattleEventRecorder& recorder) {
+                              const BattleEventRecorder& recorder, bool client_clock,
+                              std::string_view runtime_options_json) {
     if (!impl_->active) return;
     record_path.replace_extension(L".lua.json");
     auto temp = record_path;
@@ -1637,7 +1638,12 @@ void BattleLuaRuntime::Finish(std::filesystem::path record_path, std::uint64_t s
         out << "{\"schema\":\"arkrogue-lua-report-v2\""
             << ",\"pid\":" << GetCurrentProcessId()
             << ",\"session\":" << session
-            << ",\"snapshot_sha256\":" << QuoteJson(snapshot_sha256)
+            << ",\"clock_mode\":" << (client_clock ? "\"client\"" : "\"deterministic\"")
+            << ",\"deterministic\":" << (client_clock ? "false" : "true");
+        if (!runtime_options_json.empty()) {
+            out << ",\"runtime_options\":" << runtime_options_json;
+        }
+        out << ",\"snapshot_sha256\":" << QuoteJson(snapshot_sha256)
             << ",\"script_path\":" << QuoteJson(impl_->script_path)
             << ",\"script_sha256\":" << QuoteJson(impl_->script_sha256)
             << ",\"experiment_id\":" << (impl_->experiment_id.empty() ? "null" : QuoteJson(impl_->experiment_id))

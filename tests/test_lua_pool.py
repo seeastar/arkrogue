@@ -152,12 +152,18 @@ class PoolTests(TestCase):
     def test_standard_precedes_headless_batch(self):
         with TemporaryDirectory() as tmp:
             self.service.state = Path(tmp)
-            args = SimpleNamespace(workers=2, speed_scale=16)
+            args = SimpleNamespace(workers=2, speed_scale=None)
 
             def batch(jobs, collect, **options):
                 self.service.run_lua.assert_called_once()
                 self.assertFalse(self.service.run_lua.call_args.kwargs["headless"])
+                self.assertEqual(
+                    self.service.run_lua.call_args.kwargs["runtime_options"].spine_skip,
+                    "none",
+                )
                 self.assertEqual(options["workers"], 2)
+                self.assertEqual(options["speed_scale"], 1.0)
+                self.assertTrue(options["runtime_options"].client_clock)
                 self.assertEqual(len(jobs), 4)
                 for i, (current, _) in enumerate(jobs):
                     options["on_error"](

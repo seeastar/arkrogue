@@ -69,6 +69,9 @@ def list_resident_sessions(state, *, prune=True):
                     "topic_id",
                     "headless",
                     "speed_scale",
+                    "client_clock",
+                    "clock_mode",
+                    "runtime_fingerprint",
                     "runtime_slot",
                     "state",
                 )
@@ -79,8 +82,21 @@ def list_resident_sessions(state, *, prune=True):
     ]
 
 
-def find_idle_residents(state, *, topic_id, headless=True, speed_scale=None, pids=None):
+def find_idle_residents(
+    state,
+    *,
+    topic_id,
+    headless=True,
+    speed_scale=None,
+    pids=None,
+    client_clock=None,
+    runtime_options=None,
+):
     from .protocol import PlayerState
+
+    expected_fp = runtime_options.fingerprint() if runtime_options is not None else None
+    if client_clock is None and runtime_options is not None:
+        client_clock = runtime_options.client_clock
 
     result = []
     for item in list_resident_sessions(state):
@@ -92,11 +108,18 @@ def find_idle_residents(state, *, topic_id, headless=True, speed_scale=None, pid
         except (OSError, ValueError, RuntimeError):
             continue
         if (
-            status.get("state") == PlayerState.EnvironmentReady
-            and status.get("headless") == headless
-            and (speed_scale is None or status.get("speed_scale") == speed_scale)
+            status.get("state") != PlayerState.EnvironmentReady
+            or status.get("headless") != headless
+            or (speed_scale is not None and status.get("speed_scale") != speed_scale)
         ):
-            result.append(pid)
+            continue
+        if expected_fp is not None and status.get("runtime_fingerprint") is not None:
+            if status.get("runtime_fingerprint") != expected_fp:
+                continue
+        elif client_clock is not None:
+            if bool(status.get("client_clock", False)) != bool(client_clock):
+                continue
+        result.append(pid)
     return result
 
 
@@ -292,6 +315,12 @@ class ResidentEndpoint:
                     "runtime_slot": self.host.runtime_directory.name,
                     "headless": self.host.snapshot()["headless"],
                     "speed_scale": self.host.snapshot()["speed_scale"],
+                    "client_clock": self.host.snapshot().get("client_clock", False),
+                    "clock_mode": self.host.snapshot().get("clock_mode"),
+                    "runtime_options": self.host.snapshot().get("runtime_options"),
+                    "runtime_fingerprint": self.host.snapshot().get(
+                        "runtime_fingerprint"
+                    ),
                     **(self.task.identity if self.task else {}),
                 },
             )

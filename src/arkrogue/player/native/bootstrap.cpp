@@ -77,12 +77,6 @@ void CheckHook(MH_STATUS status, const char* operation) {
     }
 }
 
-bool ExtraSpineSkipDisabledByEnv() noexcept {
-    char value[8]{};
-    const auto length = GetEnvironmentVariableA("ARKROGUE_DISABLE_EXTRA_SPINE_SKIP", value, sizeof(value));
-    return length == 1 && value[0] == '1';
-}
-
 thread_local int g_tls_ontick_depth = 0;
 
 struct OnTickDepthGuard final {
@@ -142,18 +136,14 @@ struct PlayerSession::Impl {
     using EnemyDisappear = void (*)(Object*, bool, const Method*);
     using EnemyExit = void (*)(Object*, const Method*);
     using SpineTimelineApply = void (*)(Object*, Object*, float, float, Object*, float, std::int32_t, std::int32_t, const Method*);
-    using SpineApplyRotate = void (*)(Object*, Object*, float, float, std::int32_t, Object*, std::int32_t, bool, const Method*);
     using SpineApplyAttachment = void (*)(Object*, Object*, Object*, float, std::int32_t, bool, const Method*);
     using SpineMeshUpdate = void (*)(Object*, bool, const Method*);
     using AudioUpdate = void (*)(Object*, float, const Method*);
-    static constexpr std::array<std::pair<native::HookId, const char*>, 9> kVisualTimelineHooks{{
-        {native::HookId::SpineRotateTimelineApply, "Spine.RotateTimeline.Apply"},
+    using SetTargetFrameRate = void (*)(std::int32_t, const Method*);
+    static constexpr std::array<std::pair<native::HookId, const char*>, 5> kVisualTimelineHooks{{
         {native::HookId::SpineColorTimelineApply, "Spine.ColorTimeline.Apply"},
         {native::HookId::SpineDeformTimelineApply, "Spine.DeformTimeline.Apply"},
         {native::HookId::SpineTwoColorTimelineApply, "Spine.TwoColorTimeline.Apply"},
-        {native::HookId::SpineScaleTimelineApply, "Spine.ScaleTimeline.Apply"},
-        {native::HookId::SpineTranslateTimelineApply, "Spine.TranslateTimeline.Apply"},
-        {native::HookId::SpineShearTimelineApply, "Spine.ShearTimeline.Apply"},
         {native::HookId::SpineAttachmentTimelineApply, "Spine.AttachmentTimeline.Apply"},
         {native::HookId::SpineDrawOrderTimelineApply, "Spine.DrawOrderTimeline.Apply"},
     }};
@@ -200,13 +190,11 @@ struct PlayerSession::Impl {
     EnemyExit original_enemy_born = nullptr;
     UpdateCallback original_skeleton_renderer_late_update = nullptr;
     SpineMeshUpdate original_skeleton_graphic_update_mesh = nullptr;
-    SpineApplyRotate original_spine_apply_rotate = nullptr;
     SpineApplyAttachment original_spine_apply_attachment = nullptr;
-    UpdateCallback original_spine_skeleton_update_world_transform = nullptr;
-    UpdateCallback original_spine_animator_apply_bone_followers = nullptr;
     QuitCallback original_spine_batch_updater_flush_mesh = nullptr;
     std::array<SpineTimelineApply, kVisualTimelineHooks.size()> original_visual_timelines{};
     AudioUpdate original_audio_middleware_update = nullptr;
+    SetTargetFrameRate original_set_target_frame_rate = nullptr;
     ULONGLONG last_inspection = 0;
     std::string inspection_error;
     std::string unit_inspection_error;
@@ -590,6 +578,12 @@ struct PlayerSession::Impl {
         self->original_battle_tick(controller, method);
     }
 
+    void EnsureBattleStateField() {
+        if (battle_state_field != nullptr) return;
+        auto* controller_class = runtime.FindClass("Torappu.Battle", "BattleController");
+        battle_state_field = runtime.ResolveField(controller_class, "m_state", false, sizeof(std::int32_t));
+    }
+
     void RunManualTickSlice() {
         if (g_tls_ontick_depth > 0) {
             PlayerLog(log, "manual_tick_reentry_blocked depth=" + std::to_string(g_tls_ontick_depth));
@@ -607,8 +601,7 @@ struct PlayerSession::Impl {
             get_fixed_frame_cnt_method = runtime.FindBoundMethod(native::MethodId::GetFixedFrameCnt);
             get_fixed_frame_cnt_fn = std::bit_cast<GetFixedFrameCntFn>(
                 runtime.BoundMethodAddress(native::MethodId::GetFixedFrameCnt));
-            auto* controller_class = runtime.FindClass("Torappu.Battle", "BattleController");
-            battle_state_field = runtime.ResolveField(controller_class, "m_state", false, sizeof(std::int32_t));
+            EnsureBattleStateField();
         }
         constexpr double kMaxSliceMs = 250.0;
         LARGE_INTEGER frequency{};
@@ -1356,7 +1349,10 @@ struct PlayerSession::Impl {
         if (!battle.ObserveAxisTick(controller, true)) return false;
         auto& perf = battle.Perf();
         const bool running = battle.State() == BattleStartupState::Running;
-        if (InspectionActive() && controller == battle.ObservedController() &&
+        EnsureBattleStateField();
+        const bool controller_playing =
+            controller != nullptr && runtime.GetFieldDirect<std::int32_t>(controller, battle_state_field) == 2;
+        if (controller_playing && InspectionActive() && controller == battle.ObservedController() &&
                 battle.LuaRuntime().Active()) {
             const auto start = perf.Now();
             battle.LuaRuntime().BeforeTick(
@@ -1451,32 +1447,11 @@ struct PlayerSession::Impl {
         self->original_skeleton_graphic_update_mesh(graphic, use_mesh, method);
     }
 
-    static void OnSpineApplyRotate(Object* timeline, Object* skeleton, float time, float alpha,
-                                   std::int32_t blend, Object* timelines_rotation, std::int32_t index,
-                                   bool first_frame, const Method* method) {
-        auto* self = active;
-        if (self->battle.FastPresentationSkipActive()) return;
-        self->original_spine_apply_rotate(
-            timeline, skeleton, time, alpha, blend, timelines_rotation, index, first_frame, method);
-    }
-
     static void OnSpineApplyAttachment(Object* state, Object* timeline, Object* skeleton, float time,
                                        std::int32_t blend, bool first_frame, const Method* method) {
         auto* self = active;
         if (self->battle.FastPresentationSkipActive()) return;
         self->original_spine_apply_attachment(state, timeline, skeleton, time, blend, first_frame, method);
-    }
-
-    static void OnSpineSkeletonUpdateWorldTransform(Object* skeleton, const Method* method) {
-        auto* self = active;
-        if (self->battle.FastPresentationSkipActive()) return;
-        self->original_spine_skeleton_update_world_transform(skeleton, method);
-    }
-
-    static void OnSpineAnimatorApplyBoneFollowers(Object* animator, const Method* method) {
-        auto* self = active;
-        if (self->battle.FastPresentationSkipActive()) return;
-        self->original_spine_animator_apply_bone_followers(animator, method);
     }
 
     static void OnSpineBatchUpdaterFlushMesh(const Method* method) {
@@ -1489,6 +1464,17 @@ struct PlayerSession::Impl {
         auto* self = active;
         if (self->battle.FastPresentationSkipActive()) return;
         self->original_audio_middleware_update(middleware, delta_time, method);
+    }
+
+    static void OnSetTargetFrameRate(std::int32_t rate, const Method* method) {
+        auto* self = active;
+        const int target = self->battle.ClientClockTargetFps();
+        if (target < 0 && rate > 0) {
+            rate = -1;
+        } else if (target > 0) {
+            rate = target;
+        }
+        self->original_set_target_frame_rate(rate, method);
     }
 
     template <std::size_t Index>
@@ -1554,28 +1540,26 @@ struct PlayerSession::Impl {
         QueueHook(HookId::WaitActionQueue, &OnQueueWait, original_queue_wait,
                          "AsyncUtil.WaitWhileForFixedSeconds.MoveNext");
         QueueHook(HookId::MoveToCheckpoint, &OnCheckpointMove, original_checkpoint_move, "BasicCursor._MoveNext");
-        if (player_options.headless && player_options.speed_scale > 1.0f) {
+        if (player_options.headless && player_options.spine_skip != SpineSkipMode::None) {
             QueueHook(HookId::SpineSkeletonRendererLateUpdate, &OnSkeletonRendererLateUpdate,
                       original_skeleton_renderer_late_update, "SkeletonRenderer.LateUpdate");
             QueueHook(HookId::SpineSkeletonGraphicUpdateMesh, &OnSkeletonGraphicUpdateMesh,
                       original_skeleton_graphic_update_mesh, "SkeletonGraphic.UpdateMesh");
-            QueueHook(HookId::SpineAnimStateApplyRotate, &OnSpineApplyRotate,
-                      original_spine_apply_rotate, "AnimationState.ApplyRotateTimeline");
-            QueueHook(HookId::SpineAnimStateApplyAttachment, &OnSpineApplyAttachment,
-                      original_spine_apply_attachment, "AnimationState.ApplyAttachmentTimeline");
-            if (!ExtraSpineSkipDisabledByEnv()) {
-                QueueHook(HookId::SpineSkeletonUpdateWorldTransform, &OnSpineSkeletonUpdateWorldTransform,
-                          original_spine_skeleton_update_world_transform, "Spine.Skeleton.UpdateWorldTransform");
-                QueueHook(HookId::SpineAnimatorApplyBoneFollowers, &OnSpineAnimatorApplyBoneFollowers,
-                          original_spine_animator_apply_bone_followers, "SpineAnimator.ApplyBoneFollowers");
-                QueueHook(HookId::SpineBatchUpdaterFlushMesh, &OnSpineBatchUpdaterFlushMesh,
-                          original_spine_batch_updater_flush_mesh, "SpineAnimatorBatchUpdater.FlushMesh");
+            QueueHook(HookId::SpineBatchUpdaterFlushMesh, &OnSpineBatchUpdaterFlushMesh,
+                      original_spine_batch_updater_flush_mesh, "SpineAnimatorBatchUpdater.FlushMesh");
+            if (player_options.spine_skip == SpineSkipMode::Visual) {
+                QueueHook(HookId::SpineAnimStateApplyAttachment, &OnSpineApplyAttachment,
+                          original_spine_apply_attachment, "AnimationState.ApplyAttachmentTimeline");
+                QueueVisualTimelineHooks(std::make_index_sequence<kVisualTimelineHooks.size()>{});
             }
-            QueueVisualTimelineHooks(std::make_index_sequence<kVisualTimelineHooks.size()>{});
-            if (!player_options.enable_diagnostics) {
-                QueueHook(HookId::TorappuAudioMiddlewareUpdate, &OnAudioMiddlewareUpdate,
-                          original_audio_middleware_update, "TorappuAudioMiddleware.Update");
-            }
+        }
+        if (player_options.headless && player_options.skip_audio_middleware && !player_options.enable_diagnostics) {
+            QueueHook(HookId::TorappuAudioMiddlewareUpdate, &OnAudioMiddlewareUpdate,
+                      original_audio_middleware_update, "TorappuAudioMiddleware.Update");
+        }
+        if (player_options.client_clock) {
+            QueueHook(HookId::ApplicationSetTargetFrameRate, &OnSetTargetFrameRate,
+                      original_set_target_frame_rate, "Application.set_targetFrameRate");
         }
         if (player_options.enable_diagnostics) {
             diagnostics.InstallHooks(runtime);

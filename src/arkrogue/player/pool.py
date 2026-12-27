@@ -11,7 +11,9 @@ from .scout import wait_for_record
 from .task_pool import TaskTargets
 
 
-def _targets(state, topic, speed, workers, pid, pids, use_residents):
+def _targets(
+    state, topic, speed, workers, pid, pids, use_residents, runtime_options=None
+):
     if type(workers) is not int or not 1 <= workers <= 16:
         raise ValueError("--workers 范围为 1 至 16")
     if sum((pid is not None, pids is not None, use_residents)) > 1:
@@ -29,10 +31,22 @@ def _targets(state, topic, speed, workers, pid, pids, use_residents):
     if isinstance(pids, TaskTargets):
         if pids.topic_id != topic or pids.speed != speed:
             raise ValueError("任务 Player 的主题或倍率不匹配")
+        if (
+            runtime_options is not None
+            and pids.runtime_fingerprint is not None
+            and pids.runtime_fingerprint != runtime_options.fingerprint()
+        ):
+            raise ValueError("任务 Player 的运行优化配置不匹配")
         return list(pids.bindings)
-    idle = find_idle_residents(state, topic_id=topic, speed_scale=speed, pids=pids)
+    idle = find_idle_residents(
+        state,
+        topic_id=topic,
+        speed_scale=speed,
+        pids=pids,
+        runtime_options=runtime_options,
+    )
     if not idle:
-        raise ValueError("没有主题和倍率一致的空闲无头常驻 Player")
+        raise ValueError("没有主题、倍率与运行配置一致的空闲无头常驻 Player")
     if pids:
         return [p for p in pids if p in idle]
     return idle[:workers]
@@ -81,7 +95,8 @@ def run_lua_pool(
     pid=None,
     pids=None,
     use_residents=False,
-    speed_scale=16,
+    speed_scale=None,
+    runtime_options=None,
     prepare=None,
     on_started=None,
     on_error=None,
@@ -90,8 +105,27 @@ def run_lua_pool(
     if not jobs:
         return
     topic = jobs[0][0]["roguelike"]["topic_id"]
+    resolved_speed = speed_scale
+    if runtime_options is None and resolved_speed is None:
+        from .runtime_config import resolve_runtime_options
+
+        runtime_options, resolved_speed = resolve_runtime_options(
+            state=service.state,
+            headless=True,
+            speed_scale=None,
+            default_det_speed=16.0,
+        )
+    elif resolved_speed is None:
+        resolved_speed = 1.0 if runtime_options.client_clock else 16.0
     targets = _targets(
-        service.state, topic, speed_scale, workers, pid, pids, use_residents
+        service.state,
+        topic,
+        resolved_speed,
+        workers,
+        pid,
+        pids,
+        use_residents,
+        runtime_options=runtime_options,
     )
     records_directory = (
         pids.records_directory
@@ -179,15 +213,17 @@ def run_lua_pool(
                 return
             try:
                 if target is None:
-                    service._run(
-                        None,
+                    run_kwargs = dict(
                         resident=True,
                         headless=True,
-                        speed_scale=speed_scale,
+                        speed_scale=resolved_speed,
                         topic_id=topic,
                         publish=None,
                         batch=consume,
                     )
+                    if runtime_options is not None:
+                        run_kwargs["runtime_options"] = runtime_options
+                    service._run(None, **run_kwargs)
                 else:
                     options = {}
                     if isinstance(pids, TaskTargets):

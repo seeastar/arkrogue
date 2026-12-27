@@ -1,6 +1,7 @@
 """Independent verification and portable evidence for an explicitly selected tactic."""
 
 import json
+from pathlib import Path
 import random
 from uuid import uuid4
 
@@ -9,6 +10,11 @@ from arkrogue.player.lua_runner import (
     format_human_guide,
     jitter_executed_axis,
     wrap_script_with_jitter,
+)
+from arkrogue.player.runtime_config import (
+    RuntimeOptions,
+    default_runtime_options,
+    resolve_runtime_options,
 )
 from arkrogue.tasks.store import digest, encode, write
 from arkrogue.task_execution import (
@@ -52,10 +58,42 @@ def verify(service, task, args):
         raise ValueError("标准渲染须单独执行，微扰帧数非负、样本数为正")
     ref = args.ref or task.info.get("base")
     group = candidate(task, ref)
+    clock_mode = getattr(args, "clock_mode", None)
+    runtime_config = getattr(args, "runtime_config", None)
+    if args.standard_render:
+        if clock_mode == "deterministic":
+            raise ValueError(
+                "标准渲染固定使用 client 时钟，不能与 --deterministic 同用"
+            )
+        if args.speed_scale is not None and float(args.speed_scale) != 1.0:
+            raise ValueError("标准渲染固定使用 1 倍速")
+        verify_opts = RuntimeOptions(
+            clock_mode="client",
+            unlock_fps=False,
+            skip_audio_middleware=False,
+            spine_skip="none",
+            fast_gc=False,
+            manual_tick=False,
+        )
+        verify_speed = 1.0
+    else:
+        verify_opts, verify_speed = resolve_runtime_options(
+            state=service.state,
+            config_path=runtime_config,
+            headless=True,
+            speed_scale=args.speed_scale,
+            default_det_speed=16.0,
+            clock_mode=clock_mode,
+        )
     if any(
         r.get("stop_type") == "system" or r.get("actual", r["script"]) != r["script"]
         for r in group
     ):
+        rerun_opts = (
+            default_runtime_options(clock_mode="client", headless=True)
+            if args.standard_render
+            else verify_opts
+        )
         full = setup(
             service,
             task,
@@ -67,13 +105,15 @@ def verify(service, task, args):
             options={"full": True},
             request=None,
             workers=1,
-            speed=args.speed_scale,
+            speed=1.0 if args.standard_render else verify_speed,
+            runtime_options=rerun_opts,
+            runtime_config=None if args.standard_render else runtime_config,
             force=True,
         )
         ref = f"{full['round']}.1"
     row, report = baseline(task, ref)
     frozen = freeze(service, json.loads(task.read(row["frozen"])))
-    env = environment(service, frozen)
+    env = environment(service, frozen, runtime_options=verify_opts)
     if (row.get("environment") or {}).get("player", env["player"]) != env["player"]:
         raise ValueError("Player 版本变化，请先完整重跑")
     script = task.read(row["script"], ".lua")
@@ -94,8 +134,12 @@ def verify(service, task, args):
         plan=None,
         options={"seeds": args.seeds, "full": True},
         environment=env,
+        runtime_options=verify_opts.to_dict(),
+        runtime_config=(
+            str(Path(runtime_config).resolve()) if runtime_config is not None else None
+        ),
         workers=args.workers,
-        speed=1.0 if args.standard_render else args.speed_scale,
+        speed=verify_speed,
         standard=args.standard_render,
         mode=args.mode,
         jitter=jitter,

@@ -46,12 +46,39 @@ def _speed_scale(value):
     return scale
 
 
+def add_runtime_flags(parser):
+    clock = parser.add_mutually_exclusive_group()
+    clock.add_argument(
+        "--client-clock",
+        dest="clock_mode",
+        action="store_const",
+        const="client",
+        help="使用完整 Unity 客户端时钟（默认，isDeterministic=false，60Hz 固定步长，无头自动解锁帧率）",
+    )
+    clock.add_argument(
+        "--deterministic",
+        dest="clock_mode",
+        action="store_const",
+        const="deterministic",
+        help="使用确定性高速时钟（isDeterministic=true，支持 --speed-scale 倍速粗筛）",
+    )
+    parser.add_argument(
+        "--runtime-config",
+        type=json_path,
+        help="arkrogue-runtime-config-v1 运行优化配置文件路径（默认尝试读取 <state>/runtime-config.json）",
+    )
+
+
 def _battle_flags(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--headless", action="store_true", help="后台静音运行并自动结算")
     parser.add_argument(
-        "--speed-scale", type=_speed_scale, default=1.0, help="战斗时间倍率（1 到 100）"
+        "--speed-scale",
+        type=_speed_scale,
+        default=None,
+        help="战斗时间倍率（1 到 100；client 模式下固定 1，--deterministic 下可加速）",
     )
+    add_runtime_flags(parser)
     parser.add_argument(
         "--enable-control", action="store_true", help="启用 BattleDevChannel 实时控制"
     )
@@ -189,8 +216,11 @@ def _parser():
     scout.add_argument("source", nargs="?", help="规格或冻结输入文件")
     scout.add_argument("--pid", type=int, help="使用指定的无头常驻 Player")
     scout.add_argument(
-        "--speed-scale", type=_speed_scale, help="独立启动默认 16 倍，常驻沿用启动倍率"
+        "--speed-scale",
+        type=_speed_scale,
+        help="战斗时间倍率（仅 --deterministic 支持 >1，默认 16；client 模式固定 1）",
     )
+    add_runtime_flags(scout)
     scout.add_argument(
         "--sample-interval", type=int, default=15, help="位置采样间隔，单位为逻辑帧"
     )
@@ -311,10 +341,23 @@ def _rejected(result, strict):
     return not result["valid"] or (strict and bool(result["warnings"]))
 
 
-def _host_flags(args):
+def _host_flags(args, service=None):
+    from arkrogue.player.runtime_config import resolve_runtime_options
+
+    runtime_options, speed_scale = resolve_runtime_options(
+        state=service.state if service is not None else None,
+        config_path=args.runtime_config,
+        headless=args.headless,
+        speed_scale=args.speed_scale,
+        default_det_speed=1.0,
+        clock_mode=args.clock_mode,
+        enable_diagnostics=args.enable_diagnostics,
+    )
     return {
         "headless": args.headless,
-        "speed_scale": args.speed_scale,
+        "speed_scale": speed_scale,
+        "client_clock": runtime_options.client_clock,
+        "runtime_options": runtime_options,
         "control": args.enable_control,
         "diagnostics": args.enable_diagnostics,
         "review": args.review_result,
@@ -415,6 +458,8 @@ def main(argv=None):
                         args.pid,
                         args.speed_scale,
                         args.sample_interval,
+                        clock_mode=args.clock_mode,
+                        runtime_config=args.runtime_config,
                         task_root=args.task_root,
                     )
                 else:
@@ -422,6 +467,8 @@ def main(argv=None):
                         **inputs,
                         pid=args.pid,
                         speed_scale=args.speed_scale,
+                        clock_mode=args.clock_mode,
+                        runtime_config=args.runtime_config,
                         sample_interval=args.sample_interval,
                     )
             if args.out:
@@ -554,6 +601,7 @@ def main(argv=None):
                 raise ValueError("任务管理的 Player 需要指定主题并以无头空闲模式启动")
             if args.count is not None and (not args.detach or args.spec or args.frozen):
                 raise ValueError("--count 需要 --detach 且不能指定 --spec 或 --frozen")
+            flags = _host_flags(args, service)
             if args.detach:
                 from arkrogue.player.resident import launch_detached
 
@@ -574,7 +622,6 @@ def main(argv=None):
             else:
                 request = _battle_request(args, service)
                 source = {} if request is None else {request["kind"]: request["value"]}
-                flags = _host_flags(args)
                 if args.task_owner is not None:
                     flags["task_id"] = args.task_owner
                     flags["records_directory"] = args.task_records
@@ -595,7 +642,7 @@ def main(argv=None):
                 service.run(
                     frozen=result["battle_input"],
                     pause=args.pause_on_start,
-                    **_host_flags(args),
+                    **_host_flags(args, service),
                 )
             else:
                 _publish(service.start(frozen=result["battle_input"], pid=args.pid))

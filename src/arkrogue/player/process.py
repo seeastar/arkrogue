@@ -14,6 +14,7 @@ import time
 import uuid
 
 from arkrogue.core.state_access import inherited_lease
+from arkrogue.player.runtime_config import RuntimeOptions, resolve_runtime_options
 
 
 class StartupInfo(c.Structure):
@@ -143,7 +144,6 @@ def environment(directory, extra=None):
         "PUBLIC",
         "ARKROGUE_MANUAL_TICK",
         "ARKROGUE_MANUAL_TICK_BUDGET",
-        "ARKROGUE_DISABLE_EXTRA_SPINE_SKIP",
         "ARKROGUE_DISABLE_FAST_GC",
         "ARKROGUE_CAPTURE_STEP_FRAMES",
     )
@@ -178,7 +178,9 @@ class PlayerProcess:
         enable_diagnostics: bool = False,
         authenticate_host: bool = True,
         headless: bool = False,
-        speed_scale: float = 1.0,
+        speed_scale: float | None = None,
+        client_clock: bool | None = None,
+        runtime_options: RuntimeOptions | None = None,
         shared_lease: bool = True,
         no_graphics: bool = False,
     ):
@@ -202,10 +204,32 @@ class PlayerProcess:
         self.enable_battle_commands = bool(enable_battle_commands)
         self.enable_diagnostics = bool(enable_diagnostics)
         self.authenticate_host = bool(authenticate_host)
-        if not 1 <= speed_scale <= 100:
-            raise ValueError("倍率须在 1 到 100 之间")
-        self.headless = headless
-        self.speed_scale = float(speed_scale)
+        self.headless = bool(headless)
+        if runtime_options is not None:
+            resolved_speed = 1.0 if speed_scale is None else float(speed_scale)
+            if not 1.0 <= resolved_speed <= 100.0:
+                raise ValueError("倍率须在 1 到 100 之间")
+            if runtime_options.client_clock and resolved_speed != 1.0:
+                raise ValueError("client_clock 模式仅支持 1 倍速（speed_scale=1）")
+            self.runtime_options = runtime_options
+            self.speed_scale = resolved_speed
+        else:
+            effective_client = client_clock
+            if (
+                effective_client is None
+                and speed_scale is not None
+                and float(speed_scale) != 1.0
+            ):
+                # Direct PlayerProcess(speed_scale=16) without explicit clock_mode uses deterministic.
+                effective_client = False
+            self.runtime_options, self.speed_scale = resolve_runtime_options(
+                headless=self.headless,
+                speed_scale=speed_scale,
+                default_det_speed=1.0,
+                client_clock=effective_client,
+                enable_diagnostics=self.enable_diagnostics,
+            )
+        self.client_clock = self.runtime_options.client_clock
         self.no_graphics = no_graphics
         self.kernel = _apis()
         self.process = None
@@ -294,6 +318,7 @@ class PlayerProcess:
         if self.headless:
             # Unity also interprets --headless as a request for a null graphics device.
             args.append("--headless" if self.no_graphics else "--hidden-window")
+        args.extend(self.runtime_options.to_cli_args())
         if self.headless or self.speed_scale != 1:
             args.extend(["--speed-scale", str(self.speed_scale)])
         if self.headless:

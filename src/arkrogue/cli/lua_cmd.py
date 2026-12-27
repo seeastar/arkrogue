@@ -8,10 +8,12 @@ import re
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from arkrogue.cli.app import add_runtime_flags
 from arkrogue.cli.json_input import json_path
 from arkrogue.cli.session_cmd import instance_count
 from arkrogue.cli.report_cmd import add_report_commands, report_command
 from arkrogue.player.research_store import canonical_params_sha256, verified_params
+from arkrogue.player.runtime_config import RuntimeOptions, resolve_runtime_options
 from arkrogue.player.sweep import ranking_table, rank_key, eligible, encode_params
 
 from arkrogue.core.files import atomic_json
@@ -65,7 +67,13 @@ def add_lua_commands(commands):
     sweep.add_argument("script", type=Path, nargs="?")
     sweep.add_argument("--spec", type=Path, required=True)
     sweep.add_argument("--grid", type=Path, required=True)
-    sweep.add_argument("--speed-scale", type=_speed_scale, default=16)
+    sweep.add_argument(
+        "--speed-scale",
+        type=_speed_scale,
+        default=None,
+        help="战斗时间倍率（仅 --deterministic 支持 >1，默认 16；client 模式固定 1）",
+    )
+    add_runtime_flags(sweep)
     sweep.add_argument("--verify-top", type=int, default=0)
     sweep.add_argument("--out", type=Path)
     sweep.add_argument("--json", action="store_true")
@@ -89,8 +97,12 @@ def add_lua_commands(commands):
     )
     run.add_argument("--pid", type=int, help="复用指定的常驻 Player PID")
     run.add_argument("--headless", action="store_true", help="独立启动时使用无头模式")
+    add_runtime_flags(run)
     run.add_argument(
-        "--speed-scale", type=_speed_scale, default=16.0, help="战斗时间倍率（默认 16）"
+        "--speed-scale",
+        type=_speed_scale,
+        default=None,
+        help="战斗时间倍率（仅 --deterministic 支持 >1，默认 16；client 模式固定 1）",
     )
     run.add_argument(
         "--max-instructions",
@@ -128,7 +140,23 @@ def add_lua_commands(commands):
     verify.add_argument(
         "--standard-render",
         action="store_true",
-        help="在标准渲染 1x 模式下执行一次确定性终验",
+        help="在有头 1x 零跳过完整 Unity 客户端时钟模式下执行一次终验",
+    )
+    verify_clock = verify.add_mutually_exclusive_group()
+    verify_clock.add_argument(
+        "--client-clock",
+        action="store_true",
+        help="在无头完整 Unity 客户端时钟模式下执行一次对照验证",
+    )
+    verify_clock.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="无头批量复验改用确定性高速时钟（isDeterministic=true）",
+    )
+    verify.add_argument(
+        "--runtime-config",
+        type=json_path,
+        help="arkrogue-runtime-config-v1 运行优化配置文件路径（默认尝试读取 <state>/runtime-config.json）",
     )
     verify.add_argument(
         "--jitter-frames",
@@ -143,8 +171,8 @@ def add_lua_commands(commands):
     verify.add_argument(
         "--speed-scale",
         type=_speed_scale,
-        default=16.0,
-        help="无头复验时的时间倍率（默认 16）",
+        default=None,
+        help="无头复验时的时间倍率（仅 --deterministic 支持 >1，默认 16；client 模式固定 1）",
     )
     verify.add_argument("--out", type=Path, help="将复验汇总 JSON 写入文件")
     verify.add_argument("--json", action="store_true", help="以 JSON 输出复验汇总")
@@ -245,7 +273,20 @@ def _original_strategy(args, baseline):
     raise ValueError("原脚本缺失或摘要不匹配，请用 --script 提供原脚本")
 
 
-def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds=None):
+def _verify(
+    service,
+    args,
+    baseline,
+    frozen,
+    *,
+    standard,
+    client_clock=False,
+    jitter,
+    samples,
+    seeds=None,
+    runtime_options=None,
+    speed_scale=None,
+):
     strategy = getattr(args, "mode", "replay")
     dynamic = strategy == "script"
     if (
@@ -261,6 +302,43 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
         raise ValueError("输入文件缺少 executed_axis 列表")
     if jitter < 0 or (jitter and samples < 1):
         raise ValueError("微扰帧数不能为负，采样次数必须为正")
+    runtime_config = getattr(args, "runtime_config", None)
+    if runtime_options is None:
+        clock_override = (
+            "deterministic"
+            if getattr(args, "deterministic", False)
+            else getattr(args, "clock_mode", None)
+        )
+        batch_opts, batch_speed = resolve_runtime_options(
+            state=service.state,
+            config_path=runtime_config,
+            headless=True,
+            speed_scale=args.speed_scale if speed_scale is None else speed_scale,
+            default_det_speed=16.0,
+            clock_mode=clock_override,
+        )
+    else:
+        batch_opts = runtime_options
+        batch_speed = (
+            (1.0 if batch_opts.client_clock else 16.0)
+            if speed_scale is None
+            else float(speed_scale)
+        )
+    standard_opts = RuntimeOptions(
+        clock_mode="client",
+        unlock_fps=False,
+        skip_audio_middleware=False,
+        spine_skip="none",
+        fast_gc=False,
+        manual_tick=False,
+    )
+    client_compare_opts, _ = resolve_runtime_options(
+        state=service.state,
+        config_path=runtime_config,
+        headless=True,
+        speed_scale=1.0,
+        clock_mode="client",
+    )
     runs = []
     seed = frozen["roguelike"]["seed"]
     with TemporaryDirectory(prefix="arkrogue-lua-verify-", dir=service.state) as tmp:
@@ -312,6 +390,17 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
                     frozen=current,
                     headless=False,
                     speed_scale=1.0,
+                    runtime_options=standard_opts,
+                    params=params,
+                )
+                runs.append(save(mode, current, rep, extra))
+            elif mode == "client_clock":
+                rep = service.run_lua(
+                    payload["path"],
+                    frozen=current,
+                    headless=True,
+                    speed_scale=1.0,
+                    runtime_options=client_compare_opts,
                     params=params,
                 )
                 runs.append(save(mode, current, rep, extra))
@@ -334,20 +423,28 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
                 **extra,
             )
             result["progress"] = rep["progress"]
+            default_clock = (
+                "client"
+                if mode in {"client_clock", "standard_render"}
+                else batch_opts.clock_mode
+            )
             result.update(
                 report=path,
+                clock_mode=rep.get("clock_mode", default_clock),
                 integrity=rep["integrity"]["status"],
                 zero_loss_satisfied=rep["goal_losses"]["zero_loss_satisfied"],
             )
-            if mode in {"standard_render", "headless"}:
+            if mode in {"standard_render", "headless", "client_clock"}:
                 result["first_divergence_frame"] = first_divergence_frame(
                     actions, rep["executed_axis"], baseline, rep
                 )
 
             return result
 
-        if standard or (not jitter and not seeds):
+        if standard or (not client_clock and not jitter and not seeds):
             replay("standard_render" if standard else "headless", actions, seed)
+        if client_clock:
+            replay("client_clock", actions, seed)
         if jitter:
             rng = random.Random(seed)
             for index in range(samples):
@@ -382,7 +479,8 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
         service.run_lua_batch(
             jobs,
             collect,
-            speed_scale=args.speed_scale,
+            speed_scale=batch_speed,
+            runtime_options=batch_opts,
             **_pool_options(args),
             on_error=failed,
         )
@@ -392,6 +490,14 @@ def _verify(service, args, baseline, frozen, *, standard, jitter, samples, seeds
 def _sweep(args, service):
     if args.verify_top < 0:
         raise ValueError("--verify-top 不得为负数")
+    sweep_opts, sweep_speed = resolve_runtime_options(
+        state=service.state,
+        config_path=args.runtime_config,
+        headless=True,
+        speed_scale=args.speed_scale,
+        default_det_speed=16.0,
+        clock_mode=args.clock_mode,
+    )
     directory = (
         args.out.parent / args.out.stem if args.out else service.state / "sweeps"
     ) / uuid4().hex
@@ -421,7 +527,8 @@ def _sweep(args, service):
         _load_json(args.spec),
         grid,
         **_pool_options(args),
-        speed_scale=args.speed_scale,
+        speed_scale=sweep_speed,
+        runtime_options=sweep_opts,
         on_result=save,
     )
 
@@ -441,6 +548,8 @@ def _sweep(args, service):
                 standard=True,
                 jitter=3,
                 samples=5,
+                runtime_options=sweep_opts,
+                speed_scale=sweep_speed,
             )
         if "runs" in row:
             row["verification"] = {
@@ -493,6 +602,14 @@ def lua_command(args, service, publish):
     kind, value = next(iter(_input_kwargs(args).items()))
     frozen = service._frozen(dict(kind=kind, value=value))
     if args.lua_action == "run":
+        opts, speed_scale = resolve_runtime_options(
+            state=service.state,
+            config_path=args.runtime_config,
+            headless=args.headless,
+            speed_scale=args.speed_scale,
+            default_det_speed=16.0,
+            clock_mode=args.clock_mode,
+        )
         params = _params(args)
         trace = _trace_options(args)
         report = service.run_lua(
@@ -500,7 +617,9 @@ def lua_command(args, service, publish):
             frozen=frozen,
             pid=args.pid,
             headless=args.headless,
-            speed_scale=args.speed_scale,
+            speed_scale=speed_scale,
+            client_clock=opts.client_clock,
+            runtime_options=opts,
             max_instructions=args.max_instructions,
             params=params,
             trace=trace,
@@ -523,6 +642,7 @@ def lua_command(args, service, publish):
             _load_json(args.report),
             frozen,
             standard=args.standard_render,
+            client_clock=args.client_clock,
             jitter=args.jitter_frames,
             samples=args.samples,
             seeds=args.seeds,

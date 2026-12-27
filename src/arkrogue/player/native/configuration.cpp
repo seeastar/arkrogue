@@ -727,12 +727,29 @@ std::filesystem::path RecordsPathFromCommandLine(const std::filesystem::path& la
     return result;
 }
 
+std::string RuntimeOptionsJson(const PlayerOptions& options) {
+    return "{\"clock_mode\":" + std::string(options.client_clock ? "\"client\"" : "\"deterministic\"") +
+           ",\"unlock_fps\":" + (options.unlock_fps ? "true" : "false") +
+           ",\"skip_audio_middleware\":" + (options.skip_audio_middleware ? "true" : "false") +
+           ",\"spine_skip\":\"" + std::string(SpineSkipModeName(options.spine_skip)) + "\"" +
+           ",\"fast_gc\":" + (options.fast_gc ? "true" : "false") +
+           ",\"manual_tick\":" + (options.manual_tick ? "true" : "false") +
+           ",\"manual_tick_budget\":" + std::to_string(options.manual_tick_budget) + "}";
+}
+
 PlayerOptions PlayerOptionsFromCommandLine() {
     int count = 0;
     auto** args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (args == nullptr) throw std::runtime_error("Cannot parse Player command line");
     PlayerOptions options;
     bool has_speed = false;
+    std::optional<bool> explicit_client_clock;
+    std::optional<bool> explicit_unlock_fps;
+    std::optional<bool> explicit_skip_audio;
+    std::optional<SpineSkipMode> explicit_spine_skip;
+    std::optional<bool> explicit_fast_gc;
+    std::optional<bool> explicit_manual_tick;
+    std::optional<unsigned> explicit_manual_tick_budget;
     try {
         for (int index = 1; index < count; ++index) {
             const std::wstring_view arg(args[index]);
@@ -740,6 +757,60 @@ PlayerOptions PlayerOptionsFromCommandLine() {
                 options.no_graphics = true;
             } else if (arg == L"--headless" || arg == L"--hidden-window") {
                 options.headless = true;
+            } else if (arg == L"--client-clock") {
+                if (explicit_client_clock) {
+                    throw std::runtime_error("Expected at most one clock mode flag");
+                }
+                explicit_client_clock = true;
+            } else if (arg == L"--deterministic") {
+                if (explicit_client_clock) {
+                    throw std::runtime_error("Expected at most one clock mode flag");
+                }
+                explicit_client_clock = false;
+            } else if (arg == L"--unlock-fps") {
+                if (explicit_unlock_fps) throw std::runtime_error("Expected at most one --unlock-fps/--no-unlock-fps");
+                explicit_unlock_fps = true;
+            } else if (arg == L"--no-unlock-fps") {
+                if (explicit_unlock_fps) throw std::runtime_error("Expected at most one --unlock-fps/--no-unlock-fps");
+                explicit_unlock_fps = false;
+            } else if (arg == L"--skip-audio") {
+                if (explicit_skip_audio) throw std::runtime_error("Expected at most one --skip-audio/--no-skip-audio");
+                explicit_skip_audio = true;
+            } else if (arg == L"--no-skip-audio") {
+                if (explicit_skip_audio) throw std::runtime_error("Expected at most one --skip-audio/--no-skip-audio");
+                explicit_skip_audio = false;
+            } else if (arg == L"--spine-skip") {
+                if (explicit_spine_skip || ++index == count) {
+                    throw std::runtime_error("Expected one --spine-skip value (none|mesh|visual)");
+                }
+                const std::wstring_view mode(args[index]);
+                if (mode == L"none") explicit_spine_skip = SpineSkipMode::None;
+                else if (mode == L"mesh") explicit_spine_skip = SpineSkipMode::Mesh;
+                else if (mode == L"visual") explicit_spine_skip = SpineSkipMode::Visual;
+                else throw std::runtime_error("Expected --spine-skip to be none, mesh, or visual");
+            } else if (arg == L"--fast-gc") {
+                if (explicit_fast_gc) throw std::runtime_error("Expected at most one --fast-gc/--no-fast-gc");
+                explicit_fast_gc = true;
+            } else if (arg == L"--no-fast-gc") {
+                if (explicit_fast_gc) throw std::runtime_error("Expected at most one --fast-gc/--no-fast-gc");
+                explicit_fast_gc = false;
+            } else if (arg == L"--manual-tick") {
+                if (explicit_manual_tick) throw std::runtime_error("Expected at most one --manual-tick/--no-manual-tick");
+                explicit_manual_tick = true;
+            } else if (arg == L"--no-manual-tick") {
+                if (explicit_manual_tick) throw std::runtime_error("Expected at most one --manual-tick/--no-manual-tick");
+                explicit_manual_tick = false;
+            } else if (arg == L"--manual-tick-budget") {
+                if (explicit_manual_tick_budget || ++index == count) {
+                    throw std::runtime_error("Expected one --manual-tick-budget value");
+                }
+                const std::wstring value(args[index]);
+                std::size_t end = 0;
+                const auto parsed = std::stoul(value, &end);
+                if (end != value.size() || parsed < 1 || parsed > 256) {
+                    throw std::runtime_error("Expected --manual-tick-budget between 1 and 256");
+                }
+                explicit_manual_tick_budget = static_cast<unsigned>(parsed);
             } else if (arg == L"--speed-scale") {
                 if (has_speed || ++index == count) throw std::runtime_error("Expected one --speed-scale value");
                 has_speed = true;
@@ -761,6 +832,29 @@ PlayerOptions PlayerOptionsFromCommandLine() {
                 options.enable_diagnostics = true;
             }
         }
+        options.client_clock = explicit_client_clock.value_or(true);
+        if (options.client_clock && options.speed_scale != 1.0f) {
+            throw std::runtime_error("--client-clock requires --speed-scale 1");
+        }
+        if (options.client_clock && explicit_manual_tick.value_or(false)) {
+            throw std::runtime_error("--client-clock cannot be combined with --manual-tick");
+        }
+        const bool det_fast = !options.client_clock && options.headless && options.speed_scale > 1.0f;
+        options.unlock_fps = explicit_unlock_fps.value_or(options.client_clock && options.headless);
+        options.skip_audio_middleware =
+            (options.headless && !options.enable_diagnostics)
+                ? explicit_skip_audio.value_or(options.client_clock || det_fast)
+                : false;
+        options.spine_skip =
+            options.headless
+                ? explicit_spine_skip.value_or(
+                      (options.client_clock || det_fast) ? SpineSkipMode::Visual : SpineSkipMode::None)
+                : SpineSkipMode::None;
+        options.fast_gc =
+            options.headless ? explicit_fast_gc.value_or(det_fast) : false;
+        options.manual_tick =
+            det_fast ? explicit_manual_tick.value_or(true) : false;
+        options.manual_tick_budget = explicit_manual_tick_budget.value_or(64u);
     } catch (...) {
         LocalFree(args);
         throw;
