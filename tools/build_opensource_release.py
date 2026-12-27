@@ -37,6 +37,7 @@ ROOT_FILES = {
     "README.en.md",
     "THIRD_PARTY.md",
     "arkrogue.cmd",
+    "arkrogue-setup.cmd",
     "arkrogue-ui.cmd",
     "arkr.cmd",
 }
