@@ -94,10 +94,40 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $sourceParent -Force
           $source = Join-Path $sourceParent "minhook-$($spec.version)"
           "MINHOOK_DIR=$source" >> $env:GITHUB_ENV
+      - name: Read Lua archive lock
+        id: lua
+        shell: pwsh
+        run: |
+          $spec = (Get-Content -Raw -LiteralPath 'src/arkrogue/release/profile.json' | ConvertFrom-Json).lua
+          "sha256=$($spec.source_archive_sha256)" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/arkrogue-lua.tar.gz
+          key: lua-${{ steps.lua.outputs.sha256 }}
+      - name: Fetch and verify Lua source
+        shell: pwsh
+        run: |
+          $spec = (Get-Content -Raw -LiteralPath 'src/arkrogue/release/profile.json' | ConvertFrom-Json).lua
+          $archive = Join-Path $env:RUNNER_TEMP 'arkrogue-lua.tar.gz'
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            Invoke-WebRequest -Uri $spec.source_archive_url -OutFile $archive
+          }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $spec.source_archive_sha256) {
+            throw 'Lua source archive SHA-256 mismatch'
+          }
+          $sourceParent = Join-Path $env:RUNNER_TEMP 'arkrogue-lua'
+          if (Test-Path -LiteralPath $sourceParent) {
+            Remove-Item -LiteralPath $sourceParent -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $sourceParent -Force | Out-Null
+          python -c "import sys, tarfile; tarfile.open(sys.argv[1], 'r:gz').extractall(sys.argv[2], filter='data')" $archive $sourceParent
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to extract Lua source archive' }
+          $source = Join-Path $sourceParent "lua-$($spec.version)"
+          "LUA_DIR=$source" >> $env:GITHUB_ENV
       - name: Build ArkRoguePlayer and check the C++ contract
         shell: pwsh
         run: |
-          powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1 -Python (Get-Command python).Source -MinHookDir $env:MINHOOK_DIR
+          powershell.exe -NoProfile -File ./src/arkrogue/player/native/build.ps1 -Python (Get-Command python).Source -MinHookDir $env:MINHOOK_DIR -LuaDir $env:LUA_DIR
           if ($LASTEXITCODE -ne 0) { throw 'ArkRoguePlayer build or contract check failed' }
           if (-not (Test-Path -LiteralPath '.local/installation/player/ArkRoguePlayer.exe' -PathType Leaf)) {
             throw 'ArkRoguePlayer.exe was not produced'
