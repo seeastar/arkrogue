@@ -1,0 +1,72 @@
+{
+  "schema": "arkrogue-spec-v1",
+  "topic_id": "rogue_6",
+  "stage": "ro6_e_3_7",
+  "squad": null,
+  "relics": [],
+  "defaults": {
+    "elite": "max",
+    "level": "max",
+    "skill_level": 7,
+    "mastery": 3,
+    "module": "max",
+    "trust": 200,
+    "potential": 6
+  },
+  "topic": {
+    "exploration": {
+      "grade": 16,
+      "floor": 3,
+      "region_kind": "normal",
+      "zone_id": "zone_3",
+      "normal_zone_visits": 3
+    }
+  },
+  "box_layout": {
+    "stage_id": "ro6_e_3_7",
+    "boxes": [
+      {
+        "row": 4,
+        "col": 7,
+        "type": "trap_322_shrbox"
+      },
+      {
+        "row": 3,
+        "col": 6,
+        "type": "trap_322_shrbox"
+      }
+    ]
+  },
+  "random_spawns": {
+    "stage_id": "ro6_e_3_7",
+    "selections": {
+      "0:4:g2": "pack:up",
+      "0:6:g2": "pack:up",
+      "0:10:g2": "pack:up",
+      "0:11:g3": "pack:t2"
+    }
+  },
+  "seed": 34567,
+  "operators": [
+    {
+      "id": "char_4027_heyak",
+      "skill": 3,
+      "module": {
+        "id": "uniequip_004_heyak",
+        "level": 3
+      }
+    },
+    {
+      "id": "char_2027_wang",
+      "skill": 2,
+      "module": {
+        "id": "uniequip_002_wang",
+        "level": 3
+      }
+    },
+    {
+      "id": "char_1052_kalts2",
+      "skill": 3
+    }
+  ]
+}

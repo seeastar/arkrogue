@@ -30,7 +30,7 @@ See [Browser Web UI](docs/guide/web-ui.md) for details.
 - **Fine-grained RNG control**: Hand-pick per-fragment random spawns (`random_spawns`), special enemy events, box layouts, random-target relic recipients, and fixed seeds for reproducible testing.
 - **Per-operator stat tuning & live effect estimates**: Customize elite, level, potential, trust, skill mastery, and module level with live base-stat preview; the pre-battle panel automatically estimates dynamic bonuses (such as Chalice, Voucher, and layer/resource-scaled coppers).
 - **Resident stage switching & JSON presets**: Reuse one standalone battle window across successive stages, save local browser presets, and import/export standard `arkrogue-spec-v1` JSON.
-- **CLI & AI / automation integration**: Full CLI workflow, AI Skill authoring, and experimental battle-timeline verification.
+- **CLI, headless acceleration & AI integration**: Full CLI workflow, multi-instance headless execution, embedded Lua 5.4 tactic replay/verification, strategy tasks, and AI Skill authoring.
 
 ## Performance benchmark
 
@@ -91,7 +91,25 @@ Use `./arkrogue.cmd catalog topics` to list available themes and `./arkrogue.cmd
 
 See [Battle configuration](docs/guide/battle-spec.md) · [CLI reference](docs/guide/cli.md) for full details.
 
-For a validated stage, use a [strategy task](docs/guide/cli.md#攻略任务) to compare Lua tactics, inspect events and verify a clear. Start with `./arkr.cmd new pot6 --spec battle.json --goal win --allow delay`. Run `./arkr.cmd try pot6 --script plan.lua --params base.json` to start a battle. Use `./arkr.cmd resume pot6` to inspect progress offline.
+### CLI strategy workflows & Lua tactics
+
+Beyond manual play, the CLI provides an end-to-end toolkit for exploring and verifying single-stage clears:
+
+- **Offline pre-battle analysis**: `brief` (map, waves, and stat panels), `range` (offline tile coverage search), and `calc` (DPS, survival, DP, and skill timing estimates).
+- **Scouting & embedded Lua 5.4 execution**: `scout` records empty-run contact frames; `lua run` executes sandboxed tactic scripts in the native Player and exports human-readable step guides.
+- **Report inspection & verification**: `lua inspect` / `diff` diagnose runs and divergences, `lua sweep` runs concurrent headless parameter sweeps, and `lua verify` checks standard-render and ±N-frame jitter stability.
+- **Strategy task archive**: `new` / `try` / `search` / `show` / `verify` / `export` / `resume` track candidates and evidence per task (`./arkr.cmd resume <task>` works offline).
+
+An AI-generated 3-operator clear example for IS6 Grade-16 emergency `ro6_e_3_7` is included in [examples/ro6-e-3-7-3op-heyak/](examples/ro6-e-3-7-3op-heyak/README.md) (Ho'olheyak + Wang + `char_1052_kalts2`, 0 permanent loss, 0 deaths). Because it manually overrides the dual spike-box layout (`trap_322_shrbox`), it may not be reproducible under the same RNG seed in the official game and is provided solely as an AI workflow demonstration:
+
+~~~powershell
+# High-speed headless replay with report and step guide output
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
+# 1x headed standard-render playback
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --speed-scale 1
+~~~
+
+See [CLI reference · Strategy tasks](docs/guide/cli.md#攻略任务) and [AI Skill guide](skills/arkrogue/SKILL.md) for details.
 
 ## Connect your own tools
 

@@ -30,7 +30,7 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 - **局内随机变量可控**：支持按波次片段手选随机刷怪（`random_spawns`）、特殊敌人事件、宝箱摆放、随机目标藏品受益干员及固定随机种子，便于精准复现打法。
 - **单干员练度微调与实时加成换算**：可独立调整每名干员的精英化、等级、潜能、信赖、技能专精与模组等级并实时预览基础面板；右侧战前确认区自动校验并实时换算动态加成（如金酒之杯、鲍老板的凭证、叠层/资源驱动通宝等）。
 - **常驻窗口热切关与预设互通**：独立战斗窗口一次启动、同进程无限切关；支持浏览器本地预设库及标准 `arkrogue-spec-v1` JSON 导入/导出。
-- **命令行与 AI / 外部工具接入**：提供完整 CLI、本地自动化接口、AI Skill 辅助配队与实验性作战轴验证。
+- **命令行与 AI / 自动化接入**：提供完整 CLI、无头高速与多实例并发、内嵌 Lua 5.4 战术脚本复验、攻略任务归档及 AI Skill 辅助配队与解题。
 
 ## 性能实测参考
 
@@ -91,7 +91,25 @@ ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即�
 
 更多命令与字段说明见 [战斗配置](docs/guide/battle-spec.md) · [命令手册](docs/guide/cli.md)。
 
-已确认单场规格并获准开战后，可用[攻略任务](docs/guide/cli.md#攻略任务)保存 Lua 打法、比较参数、查询战斗事件并复验。便携包和源码都可用 `./arkr.cmd resume pot6` 离线查看已有任务。
+### CLI 攻略研究与 Lua 战术复现
+
+除手动试打外，CLI 还提供完整的单关攻略研究与验证链路：
+
+- **战前离线调研**：`brief`（地图、波次与面板简报）、`range`（离线站位覆盖查询）、`calc`（DPS、生存、费用与技力估算）。
+- **空过侦察与 Lua 控轴**：`scout` 录制空过接敌帧；`lua run` 在原生内嵌 Lua 5.4 沙箱中执行战术脚本并导出可读作业步骤。
+- **战报精查与复验**：`lua inspect` / `diff` 分析战报与分叉，`lua sweep` 多实例并发扫参，`lua verify` 执行标准渲染与 ±N 帧微扰复验。
+- **攻略任务归档**：`new` / `try` / `search` / `show` / `verify` / `export` / `resume` 按任务目录留档比较候选，便携包与源码均可用 `./arkr.cmd resume <任务名>` 离线恢复查看。
+
+仓库附带了一份由 AI 工作流生成的 `ro6_e_3_7`（难 16 紧急「圆石技艺」）三人特解轴示例（[examples/ro6-e-3-7-3op-heyak/](examples/ro6-e-3-7-3op-heyak/README.md)，霍尔海雅 + 望 + 凯尔希·思衡托，0 永久损失、0 阵亡）。该示例手动调整了双刺箱设置，在原游戏相同随机数下可能无法复刻，仅作 AI 工作流效果测试演示：
+
+~~~powershell
+# 无头高速复现并导出战报与作业步骤
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --headless --speed-scale 100 --out .local/ro6-3op-report.json --guide-out .local/ro6-3op-guide.md
+# 有头 1× 标准渲染观看完整打法
+./arkrogue.cmd lua run examples/ro6-e-3-7-3op-heyak/strategy.lua --spec examples/ro6-e-3-7-3op-heyak/spec.json --speed-scale 1
+~~~
+
+完整流程与参数见 [命令手册 · 攻略任务](docs/guide/cli.md#攻略任务) 与 [AI Skill 说明](skills/arkrogue/SKILL.md)。
 
 ## 接入自己的工具
 
