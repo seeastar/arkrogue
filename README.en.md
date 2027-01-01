@@ -1,6 +1,6 @@
 # ArkRogue
 
-ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. Supported themes are IS6 and IS5 (experimental). Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
+ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. Supported themes are IS6, plus IS2, IS3, IS4, and IS5 (experimental). Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
 
 [中文](README.md) · [Web UI](docs/guide/web-ui.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
 
@@ -25,7 +25,7 @@ See [Browser Web UI](docs/guide/web-ui.md) for details.
 
 ## Key features
 
-- **Dual-theme single-battle support**: Full IS6 (Black Forest: difficulty, blackflow/weather, scraps, hunting variants, DLC1) plus experimental IS5 (Sui: grades 0–18, automatic high-grade map swaps, coppers & gilds, all 56 wraths, candle holders, sky zones, and developments).
+- **Five-theme single-battle support**: Full IS6 (Black Forest: difficulty, blackflow/weather, scraps, hunting variants, DLC1) plus experimental IS2 (Mizuki), IS3 (Sami), IS4 (Sarkaz), and IS5 (Sui) covering grades, relic/map hidden-group linkage, theme mechanics, and development trees.
 - **Interactive map preview & variant diff**: Inspect full map tiles, devices, and box positions right in the stage picker, with clear diffs across map variants and high-grade replacements.
 - **Fine-grained RNG control**: Hand-pick per-fragment random spawns (`random_spawns`), special enemy events, box layouts, random-target relic recipients, and fixed seeds for reproducible testing.
 - **Per-operator stat tuning & live effect estimates**: Customize elite, level, potential, trust, skill mastery, and module level with live base-stat preview; the pre-battle panel automatically estimates dynamic bonuses (such as Chalice, Voucher, and layer/resource-scaled coppers).

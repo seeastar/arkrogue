@@ -1027,6 +1027,22 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std:
         if (json.Has(entry, "has_inspiration")) {
             topic.has_inspiration = json.Boolean(entry, "has_inspiration");
         }
+        if (json.Has(entry, "san")) {
+            const auto value = json.Integer(entry, "san", 0);
+            if (value > 100) {
+                throw std::runtime_error("Topic entry san exceeds 100");
+            }
+            topic.san = value;
+        }
+        if (json.Has(entry, "dice_roll")) {
+            for (auto* token : json.Array(entry, "dice_roll", 64)) {
+                const auto value = json.IntegerValue(token, "dice_roll", 1);
+                if (value > 12) {
+                    throw std::runtime_error("Topic entry dice_roll exceeds 12");
+                }
+                topic.dice_roll.push_back(value);
+            }
+        }
         if (json.Has(entry, "scrap_inventory")) {
             auto* inventory = json.Get(entry, "scrap_inventory");
             auto* value = json.Get(inventory, "value");

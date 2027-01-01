@@ -20,6 +20,7 @@
 - [架构](../ARCHITECTURE.md)定义模块职责、依赖和数据目录。
 - [构建与发布](development/build-and-release.md)列出构建、检查和打包流程。
 - [黑流树海规则](development/topics/rogue-6.md)记录规则来源、效果计算与单场转换范围。
+- [水月与深蓝之树规则](development/topics/rogue-2.md)说明波涛迭起、灯火、骰子、排异反应、启示与回响。
 - [探索者的银凇止境规则](development/topics/rogue-3.md)说明挑战自然、坍缩范式、密文板和冰原异变。
 - [萨卡兹的无终奇语规则](development/topics/rogue-4.md)说明历史重构、年代、构想和思维负荷。
 - [岁的界园志异规则](development/topics/rogue-5.md)记录界园单场规则、通宝/岁时与高难换图说明（实验性）。

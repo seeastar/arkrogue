@@ -381,6 +381,27 @@ class EffectsPlanningMixin:
                             }
                         )
                         continue
+                    if key == "char_shared_data":
+                        buff_key = blackboard.get("buff_key", {}).get("valueStr")
+                        if isinstance(buff_key, str) and buff_key:
+                            self.template(buff_key, reason)
+                            self.feature_classifications.append(
+                                {
+                                    "subject": reason,
+                                    "key": key,
+                                    "resource_consumption": "buff_template_key",
+                                    "template_key": buff_key,
+                                }
+                            )
+                        else:
+                            self.feature_classifications.append(
+                                {
+                                    "subject": reason,
+                                    "key": key,
+                                    "resource_consumption": "none_original_missing_buff_key",
+                                }
+                            )
+                        continue
                     if key == "deck_card_buff":
                         self.card_buff_resources(key, blackboard, reason)
                         continue

@@ -114,3 +114,116 @@ def relic_inputs(catalog, *, rules=None, relic_ids=None):
                     entry[field] = value
         result[key] = entry
     return result
+
+
+_EXPLORATION_ONLY_KEYS = frozenset(
+    {
+        "immediate_reward",
+        "immediate_cost",
+        "up_reward",
+        "gain_on_perfect",
+        "force_path_gen",
+        "map_gen_delta",
+        "map_gen_change_zone",
+        "unlock_node",
+        "set_force_reroll_type",
+        "disaster_rate_up",
+        "change_fragment_type_weight",
+        "immediate_reward_on_collection_complete",
+        "ban_buff",
+        "push_message",
+        "scrap_broken_on_use",
+        "battle_fail_protect",
+        "default_boss_set",
+        "change_stage",
+        "set_dynamic_param",
+        "layer_node_in",
+        "layer_meet_node_types",
+        "relic_layer_reward",
+    }
+)
+
+_HIDDEN_GROUP_KEYS = frozenset(
+    {
+        "level_hidden_group_enable",
+        "level_hidden_group_disable",
+    }
+)
+
+_ZONE_OR_NODE_KEYS = frozenset(
+    {
+        "layer_portal_change_layer",
+        "spzone_battle_temp_char",
+        "zone_into_reward",
+    }
+)
+
+RELIC_STATUS_LABELS = {
+    "active": "本场直接生效",
+    "needs_target": "需指定受益干员",
+    "needs_history": "需填写历史层数或资源",
+    "needs_hidden_group": "依赖地图隐藏组",
+    "needs_zone_or_node": "依赖特定区域或节点",
+    "exploration_or_settlement": "仅探索或战后结算",
+    "unverified": "已接入待实测",
+    "unimplemented": "战斗效果未接入",
+}
+
+
+def classify_relic_status(item, relic_meta, rogue, *, stage_details=None):
+    """Classify how a selected relic takes effect in the current single battle."""
+    buffs = item.get("buffs") or ()
+    keys = {b.get("key") for b in buffs if isinstance(b, dict) and b.get("key")}
+    entry = (rogue or {}).get("entry") or {}
+    exploration = (rogue or {}).get("exploration") or {}
+
+    if not keys:
+        return "exploration_or_settlement", RELIC_STATUS_LABELS[
+            "exploration_or_settlement"
+        ]
+
+    # Check if relic only has exploration/settlement keys (or 0-value placeholder).
+    non_explore_keys = keys - _EXPLORATION_ONLY_KEYS
+    if not non_explore_keys:
+        return "exploration_or_settlement", RELIC_STATUS_LABELS[
+            "exploration_or_settlement"
+        ]
+    if non_explore_keys == {"char_attribute_mul"} and all(
+        all((p.get("value") or 0) == 0 for p in (b.get("blackboard") or ()))
+        for b in buffs
+        if b.get("key") == "char_attribute_mul"
+    ):
+        return "exploration_or_settlement", RELIC_STATUS_LABELS[
+            "exploration_or_settlement"
+        ]
+
+    if isinstance(relic_meta, dict):
+        binding = relic_meta.get("binding")
+        if binding:
+            bound_ids = {row.get("id") for row in (entry.get("char_buffs") or ())}
+            if binding not in bound_ids:
+                return "needs_target", RELIC_STATUS_LABELS["needs_target"]
+        if relic_meta.get("random_target"):
+            target_relics = {
+                row.get("relic_id") for row in (entry.get("random_targets") or ())
+            }
+            if item.get("id") not in target_relics:
+                return "needs_target", "随机受益干员（可指定）"
+        if relic_meta.get("zone_into_buff") and "zone_into_visits" not in exploration:
+            return "needs_history", RELIC_STATUS_LABELS["needs_history"]
+        if relic_meta.get("counter") or relic_meta.get("state_driven"):
+            return "needs_history", RELIC_STATUS_LABELS["needs_history"]
+
+    if keys & _ZONE_OR_NODE_KEYS:
+        if "spzone_battle_temp_char" in keys:
+            return "needs_zone_or_node", RELIC_STATUS_LABELS["needs_zone_or_node"]
+        if "layer_portal_change_layer" in keys and not exploration.get("zone_id"):
+            return "needs_zone_or_node", RELIC_STATUS_LABELS["needs_zone_or_node"]
+        if "zone_into_reward" in keys and not exploration.get("zone_id"):
+            return "needs_zone_or_node", RELIC_STATUS_LABELS["needs_zone_or_node"]
+
+    # Pure hidden-group toggle relics (no direct combat stat buff).
+    if non_explore_keys <= _HIDDEN_GROUP_KEYS:
+        return "needs_hidden_group", RELIC_STATUS_LABELS["needs_hidden_group"]
+
+    return "active", RELIC_STATUS_LABELS["active"]

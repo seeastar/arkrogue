@@ -3,7 +3,7 @@
 from importlib import import_module
 
 _catalog_validators = {}
-_GRADE_ZERO_TOPICS = frozenset({"rogue_1", "rogue_2"})
+_GRADE_ZERO_TOPICS = frozenset({"rogue_1"})
 
 
 def ensure_builtin_topics():
@@ -11,6 +11,7 @@ def ensure_builtin_topics():
     import_module(".rogue_5", __name__)
     import_module(".rogue_3", __name__)
     import_module(".rogue_4", __name__)
+    import_module(".rogue_2", __name__)
 
 
 def register_catalog_validator(topic_id, validator):

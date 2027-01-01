@@ -5,7 +5,7 @@ from arkrogue.spec.battle_configuration import catalog_collection
 from collections import Counter, defaultdict, deque
 
 from arkrogue.spec.descriptions import plain, operator_details
-from arkrogue.spec.relic_inputs import relic_inputs
+from arkrogue.spec.relic_inputs import classify_relic_status, relic_inputs
 from arkrogue.spec.topics.registry import get_topic
 
 
@@ -82,12 +82,17 @@ def configuration_summary(configuration, catalog, *, compiled=None):
             if callable(estimate_relic)
             else None
         )
+        effect_status, effect_status_label = classify_relic_status(
+            item, relic_meta, rogue
+        )
         sources.append(
             {
                 "category": "藏品",
                 "id": selected["id"],
                 "name": item["name"],
                 "description": plain(item.get("usage")),
+                "effect_status": effect_status,
+                "effect_status_label": effect_status_label,
                 **(
                     {
                         "layer": selected["layer"],

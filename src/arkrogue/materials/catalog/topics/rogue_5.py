@@ -215,7 +215,12 @@ def extensions(topic):
         k: v
         for k, v in detail["relics"].items()
         if k.startswith(
-            ("rogue_5_copper_buff_", "rogue_5_gild_bat_", "rogue_5_feature_")
+            (
+                "rogue_5_copper_buff_",
+                "rogue_5_gild_bat_",
+                "rogue_5_feature_",
+                "rogue_5_relic_final_7_",
+            )
         )
     }
     return {
@@ -243,10 +248,12 @@ def _is_catalog_stale(payload):
     sel = payload.get("stage_selection") or {}
     entries = sel.get("entries") or {}
     b10b = entries.get("ro5_b_10_b") or {}
+    extra_defs = ext.get("extra_definitions") or {}
     return "copper" in ext and (
         "active_tools" not in ext
         or "device_names" not in ext
         or "copper_items" not in ext
+        or "rogue_5_relic_final_7_a" not in extra_defs
         or "1" not in (sel.get("layers") or {})
         or (bool(b10b) and "variant_label" not in b10b)
     )

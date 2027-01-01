@@ -3,7 +3,7 @@
 
 def extensions(topic, topic_id):
     detail = topic["details"][topic_id]
-    key = {"rogue_1": "rl01", "rogue_2": "rl02"}[topic_id]
+    key = {"rogue_1": "rl01"}[topic_id]
     data = topic["customizeData"][key]
     nodes = data["developments"]
     if not nodes:

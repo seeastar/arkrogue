@@ -12,7 +12,7 @@ from arkrogue.spec.topics.rogue_6.relic_rules import relic_rules as rogue_6_reli
 from arkrogue.spec.topics.rogue_6.stages import (
     ending_relic_hints as rogue_6_ending_relic_hints,
 )
-from arkrogue.spec.topics.stage_view import diff_stage_variants
+from arkrogue.spec.topics.stage_view import diff_emergency_stage, diff_stage_variants
 
 
 class ZoneGrowthTests(unittest.TestCase):
@@ -112,6 +112,129 @@ class StageVariantDiffTests(unittest.TestCase):
             [{"name": "探险者", "count": 1}, {"name": "隐藏装置", "count": 1}],
         )
         self.assertEqual(diff["hidden_groups_added"], ["extra_enemy"])
+
+    def test_diff_emergency_stage_detects_elite_desc_runes_spawns_and_devices(self):
+        waves = [
+            {
+                "fragments": [
+                    {
+                        "actions": [
+                            {"actionType": 0, "key": "e1", "count": 2},
+                            {
+                                "actionType": 0,
+                                "key": "e2",
+                                "count": 3,
+                                "hiddenGroup": "normal_only",
+                            },
+                            {
+                                "actionType": 0,
+                                "key": "e3",
+                                "count": 2,
+                                "hiddenGroup": "elite_only",
+                            },
+                            {
+                                "actionType": 0,
+                                "key": "e1",
+                                "count": 2,
+                                "hiddenGroup": "elite_only",
+                            },
+                            {
+                                "actionType": 0,
+                                "key": "trap_065_normbox",
+                                "count": 1,
+                                "hiddenGroup": "elite_only",
+                            },
+                        ]
+                    }
+                ]
+            }
+        ]
+        runes = [
+            {
+                "key": "level_hidden_group_enable",
+                "difficultyMask": 1,
+                "blackboard": [{"key": "key", "valueStr": "normal_only"}],
+            },
+            {
+                "key": "level_hidden_group_enable",
+                "difficultyMask": 2,
+                "blackboard": [{"key": "key", "valueStr": "elite_only"}],
+            },
+            {
+                "key": "enemy_attribute_mul",
+                "difficultyMask": 2,
+                "blackboard": [
+                    {"key": "max_hp", "value": 1.3},
+                    {"key": "atk", "value": 1.2},
+                ],
+            },
+            {
+                "key": "enemy_attribute_add",
+                "difficultyMask": 2,
+                "blackboard": [
+                    {"key": "enemy", "valueStr": "e3"},
+                    {"key": "magic_resistance", "value": 15},
+                ],
+            },
+            {
+                "key": "level_enemy_replace",
+                "difficultyMask": 2,
+                "blackboard": [
+                    {"key": "key", "valueStr": "e2"},
+                    {"key": "value", "valueStr": "e3"},
+                ],
+            },
+        ]
+        enemies = [
+            {"id": "e1", "name": "恐鱼", "level": 0, "condition": "正常波次"},
+            {"id": "e2", "name": "普通怪", "level": 0, "condition": "条件出场"},
+            {"id": "e3", "name": "精英怪", "level": 0, "condition": "条件出场"},
+        ]
+        normal = {
+            "enemies": enemies,
+            "waves": waves,
+            "geometry": {"runes": runes, "mapData": {"tags": []}},
+            "hidden_groups": {"normal_only": True, "elite_only": False},
+            "stage_devices": [{"id": "trap_1", "name": "补给站", "count": 1}],
+        }
+        emergency = {
+            "enemies": enemies,
+            "waves": waves,
+            "geometry": {"runes": runes, "mapData": {"tags": []}},
+            "hidden_groups": {"normal_only": False, "elite_only": True},
+            "stage_devices": [
+                {"id": "trap_1", "name": "补给站", "count": 1},
+                {"id": "trap_2", "name": "紧急装置", "count": 1},
+            ],
+        }
+        diff = diff_emergency_stage(
+            normal,
+            emergency,
+            elite_desc="附加条件：将会出现更多精英敌人，敌人的攻击力和生命值提升",
+        )
+        self.assertEqual(
+            diff["elite_desc"], "将会出现更多精英敌人，敌人的攻击力和生命值提升"
+        )
+        self.assertEqual(
+            diff["rune_notes"],
+            [
+                "全体敌人：生命 +30%，攻击 +20%",
+                "精英怪：法抗 +15",
+                "敌人替换：普通怪 → 精英怪",
+            ],
+        )
+        self.assertEqual(
+            diff["enemies_added"], [{"id": "e3", "name": "精英怪", "count": 2}]
+        )
+        self.assertEqual(
+            diff["enemies_removed"], [{"id": "e2", "name": "普通怪", "count": 3}]
+        )
+        self.assertEqual(
+            diff["spawn_counts_changed"],
+            [{"id": "e1", "name": "恐鱼", "from_count": 2, "to_count": 4}],
+        )
+        self.assertEqual(diff["devices_added"], [{"name": "紧急装置", "count": 1}])
+        self.assertNotIn("devices_removed", diff)
 
 
 class RelicLayerInferenceTests(unittest.TestCase):

@@ -3697,6 +3697,58 @@ class ResourcePlanningTests(unittest.TestCase):
         self.assertFalse(planner.issues, planner.issues)
         self.assertEqual(len(planner.feature_classifications), len(keys) + 1)
 
+    def test_char_shared_data_routes_buff_key_to_template(self):
+        planner = Planner(
+            {
+                "roguelike": {
+                    "topic_id": "rogue_2",
+                    "relics": [],
+                    "squad": None,
+                    "entry": {
+                        "char_buffs": [
+                            {
+                                "id": "rogue_2_mutation_10",
+                                "features": [
+                                    {
+                                        "key": "char_shared_data",
+                                        "blackboard": [
+                                            {
+                                                "key": "buff_key",
+                                                "valueStr": "rogue_2_enroll_3_auto[core]",
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "key": "char_shared_data",
+                                        "blackboard": [],
+                                    },
+                                ],
+                            }
+                        ]
+                    },
+                },
+                "stage": {"difficulty": 1},
+            },
+            {},
+            None,
+            None,
+            None,
+            Path("unused"),
+            "unused",
+        )
+        visited = []
+        planner.template = lambda key, reason: visited.append((key, reason))
+        plan_fixture_features(planner)
+        self.assertFalse(planner.issues, planner.issues)
+        self.assertEqual(
+            visited,
+            [("rogue_2_enroll_3_auto[core]", "rogue_2_mutation_10.features[0]")],
+        )
+        self.assertEqual(
+            [row["resource_consumption"] for row in planner.feature_classifications],
+            ["buff_template_key", "none_original_missing_buff_key"],
+        )
+
     def test_cost_selected_target_uses_random_target_ability_resources(self):
         planner = Planner(
             {

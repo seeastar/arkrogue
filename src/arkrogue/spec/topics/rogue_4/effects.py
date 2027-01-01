@@ -551,7 +551,7 @@ def compile_effects(
             raise ConfigurationError(
                 f"未知构想消耗效果 {identity}", path="/topic/fragment/active_buffs"
             )
-        if not apply_fragment_buff(row, outer, log):
+        if not apply_fragment_buff(row, outer, log, map_details=map_details):
             log(
                 f"构想消耗 {row.get('name') or identity} 尚未执行",
                 "未接入",

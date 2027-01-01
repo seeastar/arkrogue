@@ -89,6 +89,8 @@ struct TopicEntryInput {
     std::optional<bool> is_fragment_weight_limit;
     std::optional<std::int32_t> fragment_count;
     std::optional<bool> has_inspiration;
+    std::optional<std::int32_t> san;
+    std::vector<std::int32_t> dice_roll;
 };
 
 struct EntryStateInput {

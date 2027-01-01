@@ -80,31 +80,30 @@ class LegacyDevelopmentTests(unittest.TestCase):
         from arkrogue.spec.topics.registry import list_topics
 
         original = list_topics()
-        self.assertIn("rogue_3", {topic.ID for topic in original})
-        with self.assertRaises(ValueError), activate_extension("rogue_3"):
-            self.fail("内置主题不应作为扩展注册")
-        for number in (1, 2):
-            with self.subTest(number=number):
-                with activate_extension(f"rogue_{number}") as topic:
-                    self.assertIn(topic, list_topics())
-                    self.assertEqual(topic.DEFAULT_STAGE_ID, f"ro{number}_n_1_1")
-                    self.assertEqual(topic.describe()["id"], f"rogue_{number}")
-                self.assertEqual(list_topics(), original)
+        for built in ("rogue_2", "rogue_3"):
+            self.assertIn(built, {topic.ID for topic in original})
+            with self.assertRaises(ValueError), activate_extension(built):
+                self.fail("内置主题不应作为扩展注册")
+        with activate_extension("rogue_1") as topic:
+            self.assertIn(topic, list_topics())
+            self.assertEqual(topic.DEFAULT_STAGE_ID, "ro1_n_1_1")
+            self.assertEqual(topic.describe()["id"], "rogue_1")
+        self.assertEqual(list_topics(), original)
 
-    def test_water_uses_direct_nodes_and_accepts_one_predecessor(self):
+    def test_phantom_uses_direct_nodes_and_accepts_one_predecessor(self):
         data = {
-            "details": {"rogue_2": {"detailConst": {"needAllFrontNode": False}}},
-            "customizeData": {"rl02": {"developments": self.nodes}},
+            "details": {"rogue_1": {"detailConst": {"needAllFrontNode": False}}},
+            "customizeData": {"rl01": {"developments": self.nodes}},
         }
-        tree = extensions(data, "rogue_2")["exploration"]
-        effects = development_effects(tree, ["attack", "second"], source="rl02")
+        tree = extensions(data, "rogue_1")["exploration"]
+        effects = development_effects(tree, ["attack", "second"], source="rl01")
         self.assertEqual(effects["outer_buffs"][0]["blackboard"][0]["value"], 0.03)
         self.assertEqual(
             effects["provenance"][0]["source"],
-            "roguelike_topic_table.customizeData.rl02.developments",
+            "roguelike_topic_table.customizeData.rl01.developments",
         )
         with self.assertRaises(ConfigurationError):
-            development_effects(tree, ["second"], source="rl02")
+            development_effects(tree, ["second"], source="rl01")
 
     def test_undocumented_nodes_are_reported_without_inventing_bonuses(self):
         self.nodes["attack"]["buffDisplayInfo"] = None
@@ -121,7 +120,7 @@ class GradeZeroItemTests(unittest.TestCase):
         from arkrogue.spec.topics.extensions import activate_extension
         from tests.cli.test_spec_adapter import fixture_spec, rules_catalog
 
-        topic = self.enterContext(activate_extension("rogue_2"))
+        topic = self.enterContext(activate_extension("rogue_1"))
         self.catalog = rules_catalog()
         data = self.catalog.data
         data["topic_id"] = topic.ID
@@ -212,7 +211,7 @@ class GradeZeroItemTests(unittest.TestCase):
     def test_spawn_actions_come_from_selected_map_variant(self):
         from arkrogue.spec.compiler import compile_spec
 
-        stage_id = "ro2_n_1_1"
+        stage_id = "ro1_n_1_1"
         self.catalog.data["stages"][stage_id]["levelReplaceIds"] = ["fixture/alternate"]
         maps = {
             stage_id + "@1": {

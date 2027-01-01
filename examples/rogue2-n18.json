@@ -1,0 +1,31 @@
+{
+  "schema": "arkrogue-spec-v1",
+  "topic_id": "rogue_2",
+  "stage": "ro2_n_1_1",
+  "operators": [
+    "芬",
+    "克洛丝"
+  ],
+  "topic": {
+    "exploration": {
+      "grade": 18,
+      "normal_zone_visits": 1,
+      "developments": [
+        "rogue_2_outbuff_1",
+        "rogue_2_outbuff_2",
+        "rogue_2_outbuff_17"
+      ]
+    },
+    "battle_dice": "rogue_2_dice_battle1",
+    "dice_roll": [
+      6
+    ],
+    "variations": [
+      "rogue_2_variation_2"
+    ],
+    "squad_buffs": [
+      "rogue_2_virtue_5"
+    ],
+    "active_tool": "rogue_2_active_tool_1"
+  }
+}

@@ -520,14 +520,15 @@ class ArkRogue:
                 candidate = same_diff or any_orig
                 if candidate and candidate != stage:
                     base_stage_id = candidate
+            preview_builder = (
+                getattr(topic, "stage_summary", None)
+                if getattr(topic, "supports_stage_preview", False)
+                else None
+            )
+            current_for_diff = None
             if base_stage_id:
                 from arkrogue.spec.topics.stage_view import diff_stage_variants
 
-                preview_builder = (
-                    getattr(topic, "stage_summary", None)
-                    if getattr(topic, "supports_stage_preview", False)
-                    else None
-                )
                 current_for_diff = (
                     details
                     if "devices" in details and "waves" in details
@@ -549,6 +550,63 @@ class ArkRogue:
                 variant_diff = diff_stage_variants(base_details, current_for_diff)
                 if variant_diff:
                     result["variant_diff"] = variant_diff
+            if entry.get("difficulty") == "emergency":
+                from arkrogue.spec.topics.stage_view import diff_emergency_stage
+
+                raw_stage_id = stage.partition("@")[0]
+                stage_row = (data.get("stages") or {}).get(raw_stage_id) or {}
+                elite_desc = stage_row.get("eliteDesc")
+                group = (
+                    data["stage_selection"]["groups"].get(entry.get("group_id")) or {}
+                )
+                options = group.get("options") or ()
+                normal_opt = next(
+                    (
+                        opt["stage_id"]
+                        for opt in options
+                        if (opt.get("difficulty") or "normal") == "normal"
+                        and opt.get("variant") == entry.get("variant")
+                    ),
+                    None,
+                ) or next(
+                    (
+                        opt["stage_id"]
+                        for opt in options
+                        if (opt.get("difficulty") or "normal") == "normal"
+                    ),
+                    None,
+                )
+                normal_details = None
+                if normal_opt and normal_opt != raw_stage_id:
+                    normal_target = (
+                        f"{normal_opt}@{variant}" if separator else normal_opt
+                    )
+                    if current_for_diff is None:
+                        current_for_diff = (
+                            details
+                            if "waves" in details and "geometry" in details
+                            else self._catalogs.stage_details(
+                                version,
+                                catalog,
+                                stage,
+                                read_only=True,
+                                build_preview=preview_builder,
+                            )
+                        )
+                    normal_details = self._catalogs.stage_details(
+                        version,
+                        catalog,
+                        normal_target,
+                        read_only=True,
+                        build_preview=preview_builder,
+                    )
+                emergency_diff = diff_emergency_stage(
+                    normal_details,
+                    current_for_diff if normal_details is not None else details,
+                    elite_desc=elite_desc,
+                )
+                if emergency_diff:
+                    result["emergency_diff"] = emergency_diff
             response = (
                 {**result, "details": details}
                 if full

@@ -452,3 +452,134 @@ class BriefPanelTests(unittest.TestCase):
         self.assertEqual(op["skill"]["sp_type_name"], "time")
         self.assertEqual(op["skill"]["max_charges"], 1)
         self.assertIn("6发弹药", op["skill"]["description"])
+
+    def test_char_attribute_final_scaler_positive_factor_and_negative_delta(self):
+        entry = {
+            "name": "芬",
+            "profession": 1,
+            "subProfessionId": "pioneer",
+            "position": 1,
+            "max_levels": {"0": 55},
+            "max_potential": 6,
+            "phases": [
+                {
+                    "attributesKeyFrames": [
+                        {
+                            "level": 1,
+                            "data": {
+                                "maxHp": 1000,
+                                "atk": 300,
+                                "def": 200,
+                                "magicResistance": 0,
+                                "cost": 10,
+                                "blockCnt": 2,
+                                "attackSpeed": 100,
+                                "baseAttackTime": 1.0,
+                                "respawnTime": 70,
+                            },
+                        }
+                    ]
+                }
+            ],
+            "favorKeyFrames": [],
+            "potentialRanks": [],
+            "talents": [],
+        }
+        catalog = SimpleNamespace(
+            data={
+                "operators": {"char_123_fang": entry},
+                "skills": {},
+                "favor": {"by_percent": {"0": {"battle_phase": 0}}},
+                "relics": {
+                    "r_pos": {
+                        "buffs": [
+                            {
+                                "key": "char_attribute_final_scaler",
+                                "blackboard": [{"key": "respawn_time", "value": 1.5}],
+                            }
+                        ]
+                    },
+                    "r_neg": {
+                        "buffs": [
+                            {
+                                "key": "char_attribute_final_scaler",
+                                "blackboard": [{"key": "respawn_time", "value": -0.5}],
+                            }
+                        ]
+                    },
+                },
+            }
+        )
+        base_snapshot = {
+            "stage": {"id": "s1", "difficulty": 1},
+            "operators": [
+                {
+                    "id": "char_123_fang",
+                    "template_id": None,
+                    "phase": 0,
+                    "level": 1,
+                    "potential_rank": 0,
+                    "favor_battle_phase": 0,
+                    "skill_id": None,
+                    "skill_level": 1,
+                    "module": None,
+                }
+            ],
+        }
+        details = {"geometry": {}, "enemies": []}
+
+        # 正值系数 0.5 直接作为倍率（如「血肉畸变」-50%）。
+        mut_snap = {
+            **base_snapshot,
+            "roguelike": {
+                "entry": {
+                    "char_buffs": [
+                        {
+                            "id": "rogue_2_mutation_4",
+                            "operators": ["char_123_fang"],
+                            "features": [
+                                {
+                                    "key": "char_attribute_final_scaler",
+                                    "blackboard": [
+                                        {"key": "max_hp", "value": 0.5},
+                                        {"key": "atk", "value": 0.5},
+                                        {"key": "def", "value": 0.5},
+                                        {"key": "cost", "value": 0.5},
+                                        {"key": "respawn_time", "value": 0.5},
+                                    ],
+                                }
+                            ],
+                        }
+                    ]
+                }
+            },
+        }
+        op_mut = build_panels(mut_snap, details, catalog)["operators"][0]
+        self.assertEqual(
+            (
+                op_mut["hp"],
+                op_mut["atk"],
+                op_mut["def"],
+                op_mut["cost"],
+                op_mut["respawn_time"],
+            ),
+            (500.0, 150.0, 100.0, 5.0, 35.0),
+        )
+
+        # 正值系数 1.5 直接作为倍率（如「祭日之契」再部署时间 +50%）；负值 -0.5 按 1 + value。
+        pos_snap = {
+            **base_snapshot,
+            "roguelike": {"relics": [{"id": "r_pos", "layer": 1}]},
+        }
+        self.assertEqual(
+            build_panels(pos_snap, details, catalog)["operators"][0]["respawn_time"],
+            105.0,
+        )
+        neg_snap = {
+            **base_snapshot,
+            "roguelike": {"relics": [{"id": "r_neg", "layer": 1}]},
+        }
+        self.assertEqual(
+            build_panels(neg_snap, details, catalog)["operators"][0]["respawn_time"],
+            35.0,
+        )

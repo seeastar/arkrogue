@@ -21,7 +21,11 @@ SCHEMA = group(
     chaos=IDS,
     variations=IDS,
     totem_effects=IDS,
-    temporary_operators={"type": "array", "items": IDENTIFIER, "maxItems": 1},
+    temporary_operators={
+        "type": "array",
+        "items": {"oneOf": [IDENTIFIER, {"type": "object"}]},
+        "maxItems": 1,
+    },
     developments=IDS,
     development_override=group(
         attack_percent=NON_NEGATIVE,

@@ -113,6 +113,16 @@
         if (topic.has_inspiration) {
             runtime->SetField(meta, "hasInspiration", *topic.has_inspiration);
         }
+        if (topic.san) {
+            runtime->SetField(meta, "san", *topic.san);
+        }
+        if (!topic.dice_roll.empty()) {
+            auto* rolls = runtime->GetField<Object*>(meta, "diceRoll");
+            for (const auto value : topic.dice_roll) {
+                std::int32_t roll = value;
+                Call(rolls, "Add", {&roll});
+            }
+        }
         if (!topic.fragment_carry_operator_indices.empty()) {
             auto* carried = runtime->GetField<Object*>(meta, "fragmentCarryCharUniqueList");
             for (const auto operator_index : topic.fragment_carry_operator_indices) {

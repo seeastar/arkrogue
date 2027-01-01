@@ -22,6 +22,16 @@ GATES = {
 }
 REFERENCE = "https://prts.wiki/index.php?title=岁的界园志异&oldid=458419"
 _ATTR_LABELS = {"atk": "攻击", "def": "防御", "max_hp": "生命"}
+BUXI_RELIC_ID = "rogue_5_relic_final_10"
+RESCUE_CAR_RELIC_ID = "rogue_5_relic_explore_4"
+_BUXI_ZONE_BUFFS = (
+    (3, "rogue_5_relic_final_7_a", -0.1, "第 3 层·云瓦亭"),
+    (4, "rogue_5_relic_final_7_b", -0.1, "第 4 层·汝吾门"),
+    (5, "rogue_5_relic_final_7_c", -0.1, "第 5 层·见字祠"),
+    (6, "rogue_5_relic_final_7_d", -0.1, "第 6 层·始末陵"),
+    (7, "rogue_5_relic_final_7_e", -0.1, "第 7 层·明灭顶"),
+    (8, "rogue_5_relic_final_7_f", -0.5, "第 8 层·来去处"),
+)
 _META_LABELS = {
     "zone_type": "区域类型",
     "sp_zone_node_type": "残识节点类型",
@@ -29,6 +39,7 @@ _META_LABELS = {
     "battle_fail_display": "失败结算展示",
     "extra_buffs": "通宝附加效果",
     "candle_holders": "伺烛客",
+    "temporary_operators": "临时支援干员",
     "enemy_hp_ratios": "敌人初始生命比例",
 }
 
@@ -448,7 +459,64 @@ def difficulty(grade, visits, sky, outer, log):
     outer.extend(traps)
 
 
-def compile_effects(ext, options, operators, squad, data, changes, stage_id):
+def _zone_floor(zone_id):
+    if not isinstance(zone_id, str) or zone_id.startswith("zone_sky_"):
+        return None
+    parts = zone_id.split("_")
+    if len(parts) >= 2 and parts[0] == "zone" and parts[1].isdigit():
+        return int(parts[1])
+    return None
+
+
+def _apply_buxi_zone_debuffs(relics, zone, sky, ext, extras, outer, log):
+    held = {row.get("id") for row in (relics or ()) if isinstance(row, dict)}
+    if BUXI_RELIC_ID not in held or sky:
+        return
+    floor = _zone_floor(zone)
+    if floor is None or floor < 3:
+        return
+    existing_ids = {item["id"] for item in extras}
+    extra_defs = ext.get("extra_definitions") or {}
+    applied_pct = 0
+    for min_floor, buff_id, delta, _ in _BUXI_ZONE_BUFFS:
+        if floor < min_floor:
+            break
+        if buff_id in existing_ids:
+            applied_pct += round(abs(delta) * 100)
+            continue
+        if buff_id in extra_defs:
+            extras.append({"id": buff_id, "layer": 1})
+            existing_ids.add(buff_id)
+        else:
+            outer.append(
+                _global(
+                    "rogue_5_character_in_candle_holder_common_buff",
+                    max_hp=delta,
+                    atk=delta,
+                    node="BAT",
+                )
+            )
+            outer.append(
+                _global(
+                    "rogue_5_host_in_candle_holder_common_buff",
+                    max_hp=delta,
+                    atk=delta,
+                    node="BAT",
+                    **{"selector.profession": "token"},
+                )
+            )
+        applied_pct += round(abs(delta) * 100)
+    if applied_pct:
+        log(
+            f"「不息」非残识逐层减益（第 {floor} 层）：伺烛客及召唤物攻击与生命合计 −{applied_pct}%",
+            origin="original_definition",
+            kind="buxi_debuff",
+        )
+
+
+def compile_effects(
+    ext, options, operators, squad, data, changes, stage_id, *, relics=()
+):
     exp = options.get("exploration") or {}
     grade = exp.get("grade", 0)
     zone = exp.get("zone_id")
@@ -505,6 +573,7 @@ def compile_effects(ext, options, operators, squad, data, changes, stage_id):
             "特殊节点的历史状态和原版结算条件尚未完整接入",
             "未接入",
             "original_definition",
+            kind="special_stage",
         )
     if zone and not sky and "zone_type" not in meta:
         meta["zone_type"] = "NORMAL"
@@ -516,11 +585,15 @@ def compile_effects(ext, options, operators, squad, data, changes, stage_id):
     difficulty(grade, exp.get("normal_zone_visits"), sky, outer, log)
     squad = growth(ext, exp, grade, squad, data, outer, log)
     extras = extra_effects(ext, options)
+    _apply_buxi_zone_debuffs(relics, zone, sky, ext, extras, outer, log)
     if extras:
         meta["extra_buffs"] = extras
         extra_labels = _extra_effect_labels(ext)
         for item in extras:
-            label = extra_labels.get(item["id"], item["id"])
+            bid = item["id"]
+            if bid.startswith("rogue_5_relic_final_7_"):
+                continue
+            label = extra_labels.get(bid, bid)
             log(
                 f"附加效果：{label} ×{item['layer']}",
                 origin="original_definition",

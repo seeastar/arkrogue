@@ -4,9 +4,15 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parseDiceRollInput, rogue2Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-2.js";
 import { rogue3Renderer, selectChaos } from "../../src/arkrogue/ui/static/components/topics/rogue-3.js";
 import { rogue4Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-4.js";
-import { boxTileChoice, resolveEffectiveVariant, resolveMapDisplay } from "../../src/arkrogue/ui/static/components/stage-picker.js";
+import {
+  boxTileChoice,
+  formatEmergencyDiffLines,
+  resolveEffectiveVariant,
+  resolveMapDisplay,
+} from "../../src/arkrogue/ui/static/components/stage-picker.js";
 import {
   buildSpec,
   createEmptyState,
@@ -482,13 +488,22 @@ test("resolveSessionBannerUpdate handles resident process exit", () => {
   );
 });
 
+const ROGUE_2_DESCRIPTOR = {
+  id: "rogue_2",
+  ui: {
+    entry_defaults: null,
+    operator_flags: [],
+    preserve_empty_arrays: ["exploration/developments", "squad_buffs", "variations", "dice_roll"],
+  },
+};
+
 const ROGUE_3_DESCRIPTOR = {
   id: "rogue_3",
   ui: { entry_defaults: null, operator_flags: [], preserve_empty_arrays: ["chaos"] },
 };
 
 test("tactical tools round-trip as a single selection in each supported topic", () => {
-  for (const descriptor of [ROGUE_3_DESCRIPTOR, ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
+  for (const descriptor of [ROGUE_2_DESCRIPTOR, ROGUE_3_DESCRIPTOR, ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
     const state = createEmptyState(descriptor.id, descriptor);
     const tool = descriptor.id + "_active_tool_2";
     state.topic.active_tool = tool;
@@ -565,4 +580,253 @@ test("map tiles cycle through all mutually exclusive box types and back to empty
     selected = next;
   }
   assert.equal(boxTileChoice([boxes[0]], () => true).next, undefined);
+});
+
+test("rogue_2 round-trips mode, san, dice, squad buffs, variations and migrates developments", () => {
+  const topic = {
+    mode: "normal",
+    exploration: { grade: 10, normal_zone_visits: 2, developments: ["parent"] },
+    san: 70,
+    dice_roll: [4, 6],
+    battle_dice: "rogue_2_dice_battle1",
+    squad_buffs: ["rogue_2_virtue_5"],
+    variations: ["rogue_2_variation_2"],
+    active_tool: "rogue_2_active_tool_1",
+  };
+  const form = loadSpecIntoState({
+    schema: "arkrogue-spec-v1", topic_id: "rogue_2", stage: "ro2_n_1_1",
+    operators: ["芬"], topic,
+  }, ROGUE_2_DESCRIPTOR);
+  assert.deepEqual(buildSpec(form, ROGUE_2_DESCRIPTOR).topic, topic);
+
+  form.topic.san = 95;
+  rogue2Renderer.onGradeChange({}, form);
+  assert.equal(form.topic.san, 95);
+
+  assert.deepEqual(parseDiceRollInput("4, 6, 99, abc", 6), {
+    nums: [4, 6],
+    invalid: ["99", "abc"],
+    maxFaces: 6,
+  });
+
+  const legacy = loadSpecIntoState({
+    topic_id: "rogue_2", stage: "ro2_n_1_1", operators: ["芬"],
+    topic: { developments: ["parent"] },
+  }, ROGUE_2_DESCRIPTOR);
+  rogue2Renderer.onImport(legacy);
+  assert.deepEqual(buildSpec(legacy, ROGUE_2_DESCRIPTOR).topic, { exploration: { developments: ["parent"] } });
+});
+
+test("rogue_2 isolates dice_roll invalid draft state per form instance", () => {
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.attrs = {};
+      this.children = [];
+      this.listeners = {};
+      this.className = "";
+      this.textContent = "";
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    append(...nodes) { this.children.push(...nodes); }
+  }
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => text,
+  };
+  try {
+    const field = { path: "/topic/dice_roll", label: "骰子点数序列", description: "" };
+    const extensions = {
+      exploration: {
+        dice_battle_relics: [{ id: "rogue_2_dice_battle1", face_count: 6 }],
+      },
+    };
+    const formA = createEmptyState("rogue_2", ROGUE_2_DESCRIPTOR);
+    formA.topic.battle_dice = "rogue_2_dice_battle1";
+    const renderedA = rogue2Renderer.renderField({
+      field,
+      currentValue: undefined,
+      sourceRows: null,
+      extensions,
+      form: formA,
+      onFormChange: () => {},
+    });
+    const inputA = renderedA.children.find((c) => c.tag === "input");
+    inputA.listeners.change({ target: { value: "4, 99" } });
+    assert.deepEqual(formA.topic.dice_roll, [4]);
+
+    // 同一表单重渲染保留非法草稿文本。
+    const rerenderedA = rogue2Renderer.renderField({
+      field,
+      currentValue: formA.topic.dice_roll,
+      sourceRows: null,
+      extensions,
+      form: formA,
+      onFormChange: () => {},
+    });
+    assert.equal(rerenderedA.children.find((c) => c.tag === "input").attrs.value, "4, 99");
+    assert.equal(rerenderedA.children.find((c) => c.tag === "small").className, "field-error");
+
+    // 切换主题再切回新建的表单 B 不应残留 formA 的非法草稿。
+    const formB = createEmptyState("rogue_2", ROGUE_2_DESCRIPTOR);
+    const renderedB = rogue2Renderer.renderField({
+      field,
+      currentValue: undefined,
+      sourceRows: null,
+      extensions,
+      form: formB,
+      onFormChange: () => {},
+    });
+    assert.equal(renderedB.children.find((c) => c.tag === "input").attrs.value, "");
+    assert.equal(renderedB.children.find((c) => c.tag === "small").className, "");
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+});
+
+test("rogue_2 renders squad_buffs and variations with inline effect descriptions", () => {
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.attrs = {};
+      this.children = [];
+      this.listeners = {};
+      this.className = "";
+      this.textContent = "";
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    append(...nodes) { this.children.push(...nodes); }
+  }
+  const collectTexts = (node) => {
+    if (node == null) return [];
+    if (typeof node === "string") return [node];
+    return [
+      ...(node.textContent ? [node.textContent] : []),
+      ...node.children.flatMap(collectTexts),
+    ];
+  };
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => text,
+  };
+  try {
+    const form = createEmptyState("rogue_2", ROGUE_2_DESCRIPTOR);
+    const rendered = rogue2Renderer.renderField({
+      field: { path: "/topic/squad_buffs", label: "启示", description: "" },
+      currentValue: ["rogue_2_virtue_1"],
+      sourceRows: [
+        {
+          id: "rogue_2_virtue_1",
+          name: "乌萨斯的怒号",
+          description: "战斗开始后30秒内，所有敌人攻击力-30%，移动速度-30%",
+          battle_effect: true,
+        },
+        {
+          id: "rogue_2_virtue_3",
+          name: "哥伦比亚的创想",
+          description: "下次战斗结束时额外获得70点指挥等级经验（仅触发一次）",
+          battle_effect: false,
+        },
+      ],
+      extensions: {},
+      form,
+      onFormChange: () => {},
+    });
+    const texts = collectTexts(rendered);
+    assert.ok(texts.includes("乌萨斯的怒号"));
+    assert.ok(texts.includes("战斗开始后30秒内，所有敌人攻击力-30%，移动速度-30%"));
+    assert.ok(texts.includes("仅探索"));
+    assert.ok(texts.includes("下次战斗结束时额外获得70点指挥等级经验（仅触发一次）"));
+
+    const extensions = {
+      exploration: {
+        san_ranges: [
+          { sanMax: 100, description: "通明：无负面效果" },
+          { sanMax: 99, description: "摇曳：部分事件变化" },
+          { sanMax: 49, description: "暗淡：战斗压力上升" },
+          { sanMax: 0, description: "寂灭：极端状态" },
+        ],
+        dice_battle_relics: [
+          {
+            id: "rogue_2_dice_battle1",
+            name: "六面战斗骰子",
+            face_count: 6,
+            description: "部署后投掷骰子触发效果",
+          },
+        ],
+      },
+    };
+    form.topic.exploration = { ...(form.topic.exploration || {}), grade: 10 };
+    const sanDefault = rogue2Renderer.renderField({
+      field: { path: "/topic/san", label: "灯火值", description: "灯火说明" },
+      currentValue: undefined,
+      sourceRows: [],
+      extensions,
+      form,
+      onFormChange: () => {},
+    });
+    assert.ok(
+      collectTexts(sanDefault).some((t) =>
+        t.includes("当前生效：灯火 70（默认） · 摇曳：部分事件变化")
+      )
+    );
+
+    const diceField = rogue2Renderer.renderField({
+      field: { path: "/topic/battle_dice", label: "战斗骰子", description: "骰子说明" },
+      currentValue: "rogue_2_dice_battle1",
+      sourceRows: extensions.exploration.dice_battle_relics,
+      extensions,
+      form,
+      onFormChange: () => {},
+    });
+    assert.ok(
+      collectTexts(diceField).some((t) => t.includes("6 面 · 部署后投掷骰子触发效果"))
+    );
+
+    const rollWithoutDice = rogue2Renderer.renderField({
+      field: { path: "/topic/dice_roll", label: "骰子点数序列", description: "" },
+      currentValue: [3, 5],
+      sourceRows: [],
+      extensions,
+      form,
+      onFormChange: () => {},
+    });
+    assert.ok(
+      collectTexts(rollWithoutDice).some((t) => t.includes("未选择战斗骰子"))
+    );
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+});
+
+test("formatEmergencyDiffLines formats elite_desc, runes, spawns, and devices", () => {
+  const lines = formatEmergencyDiffLines({
+    elite_desc: "敌人的攻击力、防御力和生命值提升",
+    rune_notes: ["全体敌人：生命 +30%，攻击 +20%"],
+    enemies_added: [{ id: "e3", name: "精英怪", count: 2 }],
+    enemies_removed: [{ id: "e2", name: "普通怪", count: 1 }],
+    spawn_counts_changed: [{ id: "e1", name: "恐鱼", from_count: 2, to_count: 4 }],
+    devices_added: [{ name: "紧急装置", count: 1 }],
+  });
+  assert.deepEqual(lines, [
+    { label: "附加条件", text: "敌人的攻击力、防御力和生命值提升", strong: true },
+    { label: "紧急词条", text: "全体敌人：生命 +30%，攻击 +20%" },
+    { label: "新增出怪", text: "精英怪 ×2" },
+    { label: "移除出怪", text: "普通怪" },
+    { label: "出怪数量变化", text: "恐鱼（2→4）" },
+    { label: "新增装置", text: "紧急装置" },
+  ]);
+  assert.deepEqual(formatEmergencyDiffLines(null), []);
 });

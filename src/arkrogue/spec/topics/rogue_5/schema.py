@@ -38,6 +38,11 @@ SCHEMA = group(
         fail_protect={"type": "boolean"},
         battle_fail_display={"enum": ["NORMAL", "FAIL_R5_SKY"]},
     ),
+    temporary_operators={
+        "type": "array",
+        "items": {"oneOf": [IDENTIFIER, {"type": "object"}]},
+        "maxItems": 1,
+    },
     enemy_hp_ratios={
         "type": "array",
         "maxItems": 2048,

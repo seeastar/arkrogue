@@ -282,6 +282,19 @@ function buildPreBattleCard(validation, form, stages, topicDescriptor) {
         metaParts.push("当前未生效");
       }
 
+      const statusBadge =
+        eff.effect_status && eff.effect_status !== "active" && eff.effect_status_label
+          ? el("span", {
+              className: `badge ${
+                eff.effect_status === "exploration_or_settlement" ||
+                eff.effect_status === "unimplemented"
+                  ? ""
+                  : "badge-warn"
+              }`,
+              text: eff.effect_status_label,
+            })
+          : null;
+
       effectList.append(
         el(
           "div",
@@ -293,7 +306,8 @@ function buildPreBattleCard(validation, form, stages, topicDescriptor) {
               className: `badge ${inactive ? "" : "badge-info"}`,
               text: eff.category || "加成",
             }),
-            el("span", { className: "effect-name", text: eff.name || "" })
+            el("span", { className: "effect-name", text: eff.name || "" }),
+            statusBadge
           ),
           eff.description
             ? el("div", { className: "effect-desc", text: eff.description })

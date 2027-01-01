@@ -21,8 +21,17 @@ from ..stage_view import stage_summary as stage_summary
 from ..box_layout import compile_boxes
 from .disasters import _disaster_group
 from .effects import battle_relics, check_carrier_count, compile_effects, resolve_relics
-from .fragments import _SETTLEMENT_FRAGMENTS
+from .fragments import _HIDDEN_GROUPS as _FRAGMENT_HIDDEN_GROUPS, _SETTLEMENT_FRAGMENTS
 from .schema import SCHEMA
+from .stages import (
+    ENDING_FINAL_IDS,
+    RELIC_STAGE_RULES,
+    ending_relic_hints,
+    exclusive_relic_groups,
+    required_relics_for_stage,
+    resolve_relic_stage,
+)
+from ..relic_stage_links import exclusive_group_warning, stage_rule_warnings
 
 relic_estimated_effect = estimate_relic_effect
 
@@ -312,6 +321,22 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
     )
 
     relics, changes = resolve_relics(relics, ext, grade, data)
+    sid = resolve_relic_stage(data, sid, relics)
+    row = stages[sid]
+    levels = [row["levelId"], *(row.get("levelReplaceIds") or [])]
+    if explicit_variant is not None:
+        if not 0 <= explicit_variant < len(levels):
+            raise ConfigurationError(
+                "该关卡没有所选地图变体", path="roguelike.topic_options.variant"
+            )
+        variant = explicit_variant
+    else:
+        variant = len(levels) - 1
+    details = (
+        (lambda key: stage_details(f"{key}@{variant}" if variant else key))
+        if stage_details is not None
+        else None
+    )
     entry = shared.compile_entry_state(
         battle_entry(
             rogue.get("entry", shared.empty_entry_state()), configuration, catalog
@@ -354,9 +379,16 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
     )
     if "stage_selection" in configuration:
         stage["selection"] = configuration["stage_selection"]
-    needs_map = grade >= 13 or any(
-        _disaster_group(key) == "rogue_4_disaster_1"
-        for key in options.get("disasters", [])
+    needs_map = (
+        grade >= 13
+        or any(
+            _disaster_group(key) == "rogue_4_disaster_1"
+            for key in options.get("disasters", [])
+        )
+        or any(
+            key in _FRAGMENT_HIDDEN_GROUPS
+            for key in (options.get("fragment") or {}).get("active_buffs") or ()
+        )
     )
     effects, meta, squad = compile_effects(
         ext,
@@ -428,8 +460,76 @@ def validate_compiled(spec, compiled, diagnostics):
         diagnostics.add("/entry/hp", "当前生命不能超过生命上限")
 
 
+def _relic_uses_carry_operators(relic_row):
+    for buff in (relic_row or {}).get("buffs") or ():
+        if buff.get("key") != "global_buff_normal":
+            continue
+        for pair in buff.get("blackboard") or ():
+            val = pair.get("valueStr") or ""
+            if "fragment_carry_char" in val:
+                return True
+    return False
+
+
 def effect_warnings(spec, catalog, config, compiled):
-    return []
+    warnings = []
+    frozen = compiled[0]
+    relics = frozen["roguelike"].get("relics") or ()
+    held_ids = {row.get("id") for row in relics if isinstance(row, dict)}
+    actual_stage = (frozen.get("stage") or {}).get("id")
+    if actual_stage and config.get("stage_selection"):
+        requested_stage = resolve_stage_selection(
+            catalog.data, config["stage_selection"]
+        )["stage_id"]
+        warnings.extend(
+            stage_rule_warnings(
+                requested_stage,
+                actual_stage,
+                relics,
+                catalog.data,
+                RELIC_STAGE_RULES,
+            )
+        )
+    final_conflict = exclusive_group_warning(
+        held_ids,
+        catalog.data,
+        relic_ids=ENDING_FINAL_IDS,
+        code="cli.rogue_4_final_series_multiple",
+        message_template=(
+            "同时携带了多件终结系列藏品（{names}）；原版按阶段迭代持有，"
+            "同时携带会叠加重复属性并可能同时开启普通与强化波次，请确认是否刻意实验。"
+        ),
+    )
+    if final_conflict:
+        warnings.append(final_conflict)
+
+    relics_table = catalog_collection(catalog.data, "relics")
+    carry_relic_names = [
+        (relics_table.get(rid) or {}).get("name") or rid
+        for rid in held_ids
+        if _relic_uses_carry_operators(relics_table.get(rid))
+    ]
+    carriers = (frozen["roguelike"].get("topic_entry") or {}).get(
+        "fragment_carry_operator_indices"
+    )
+    if carry_relic_names and not carriers:
+        names = "、".join(f"「{n}」" for n in carry_relic_names)
+        warnings.append(
+            issue(
+                "/topic/fragment/carry_operators",
+                "cli.rogue_4_carry_operators_missing",
+                f"已携带依赖负荷干员的藏品（{names}），但未指定负荷干员，相关减益本场不会命中任何干员。",
+            )
+        )
+    elif carriers and not carry_relic_names:
+        warnings.append(
+            issue(
+                "/topic/fragment/carry_operators",
+                "cli.rogue_4_carry_operators_unused",
+                "已指定负荷干员，但当前未携带依赖负荷干员的关联藏品（如「未叙魔王残片」）。",
+            )
+        )
+    return warnings
 
 
 def effect_hints(spec, catalog, config, compiled, details):
@@ -439,6 +539,7 @@ def effect_hints(spec, catalog, config, compiled, details):
         "portal_relics": "/topic/exploration/zone_id",
         "exploration_only": "/topic/exploration/developments",
         "map_trigger": "/topic/disasters",
+        "fragment_map_trigger": "/topic/fragment/active_buffs",
     }
     return [
         issue(paths[row["kind"]], "cli." + row["kind"], row["rule"])
@@ -449,7 +550,6 @@ def effect_hints(spec, catalog, config, compiled, details):
 
 def stage_hints(catalog, selection, details):
     from arkrogue.spec.random_spawns import analyze_stage_spawns, has_wave_actions
-    from .stages import ending_relic_hints
 
     if has_wave_actions(details):
         special_count = len(analyze_stage_spawns(details)["special_event_ids"])
@@ -465,9 +565,12 @@ def stage_hints(catalog, selection, details):
         special_enemy_event_count=special_count,
     )
     stage_id = resolve_stage_selection(catalog, selection)["stage_id"]
-    ending_hints = ending_relic_hints(catalog, stage_id)
+    ending_hints = ending_relic_hints(catalog, stage_id, details=details)
     if ending_hints:
         hints["ending_relic_hints"] = ending_hints
+    groups = exclusive_relic_groups(catalog, stage_id)
+    if groups:
+        hints["exclusive_relic_groups"] = groups
     return hints
 
 
@@ -598,6 +701,12 @@ def brief_global_modifiers(
 
 
 def catalog_rows(kind, catalog):
+    if kind == "stages":
+        rows = []
+        for entry in common_rows("stages", catalog):
+            req = required_relics_for_stage(catalog.data, entry["stage_id"])
+            rows.append({**entry, "required_relics": req} if req else entry)
+        return rows
     if kind == "squads":
         band_refs = (
             catalog.data.get("extensions", {})

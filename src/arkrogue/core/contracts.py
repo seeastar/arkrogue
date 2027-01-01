@@ -74,6 +74,9 @@ BOX_TYPES = {
     "trap_757_skzbox": "宝箱",
     "trap_758_skzmbx": "停滞巧械",
     "trap_759_skzwyx": "垂死羽兽",
+    "trap_065_normbox": "宝箱",
+    "trap_066_rarebox": "尖刺宝箱",
+    "trap_068_badbox": "箱形恐鱼",
 }
 
 SPECIAL_ENEMIES = frozenset(

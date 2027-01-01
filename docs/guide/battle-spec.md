@@ -2,6 +2,7 @@
 
 `arkrogue-spec-v1` 是 ArkRogue 的自包含单场集成战略配置 JSON 格式。机器校验定义见 [battle-spec.schema.json](../../schemas/cli/battle-spec.schema.json)，完整可运行示例见 [examples/](../../examples)。
 
+主题 2 请参阅[水月单场规则](../development/topics/rogue-2.md)和[难度 18 示例](../../examples/rogue2-n18.json)。
 主题 3 请参阅[银凇单场规则](../development/topics/rogue-3.md)和[难度 15 示例](../../examples/rogue3-n15-chaos.json)。
 
 主题 4 请参阅[萨卡兹参数与支持范围](../development/topics/rogue-4.md)和[单场示例](../../examples/rogue4-normal.json)。
@@ -112,7 +113,7 @@
 
 ### 战术道具
 
-银凇、萨卡兹、界园和黑流树海可在战前选择一件战术道具，省略 `topic.active_tool` 表示不携带。通过 `arkrogue catalog exploration --topic rogue_5 --json` 查看界园的 `active_tools` 列表。若旧目录缺少此列表，运行 `arkrogue setup` 从已固定材料重新生成目录。
+水月、银凇、萨卡兹、界园和黑流树海可在战前选择一件战术道具，省略 `topic.active_tool` 表示不携带。通过 `arkrogue catalog exploration --topic rogue_5 --json` 查看界园的 `active_tools` 列表。若旧目录缺少此列表，运行 `arkrogue setup` 从已固定材料重新生成目录。
 
 例如在界园的 `topic` 中填写 `"active_tool": "rogue_5_active_tool_2"`，战斗开始时获得三枚地雷。更换道具时替换编号。只能填写当前主题的一个编号，不能指定层数或张数。旧规格不填写该字段时保持原有行为。
 
@@ -156,13 +157,17 @@
 
 `topic.fragment.carry_operators` 最多指定 3 名参战干员。普通规格与冻结输入超限都会被拒绝。导入旧规格后可自行取消多选的干员，再生成战斗输入。历史重构「土石遗骨」仅影响探索，勾选后不会改变 `topic.fragment.count`。详见[萨卡兹单场规则](../development/topics/rogue-4.md)和[规格示例](../../examples/rogue4-normal.json)。
 
+### 主题 2（水月与深蓝之树）
+
+支持波涛迭起 0 至 18（`mode: "normal"`）和浪静风平（`mode: "casual"`，自动应用静音小队）。波涛迭起难度 1 起填写 `topic.exploration.normal_zone_visits`。可用 `topic.san`、`topic.battle_dice`、`topic.dice_roll`、`topic.squad_buffs`、`topic.variations` 和公共 `entry.char_buffs`（排异反应/进化）指定本场状态。见[水月单场规则](../development/topics/rogue-2.md)和[普通关示例](../../examples/rogue2-normal.json)。
+
 ### 主题 3（探索者的银凇止境）
 
 普通模式支持挑战自然 0 至 15。难度 5 起填写 `topic.exploration.normal_zone_visits`。可用 `topic.chaos`、`topic.variations`、`topic.totem_effects` 和 `topic.temporary_operators` 指定本场状态。见[银凇单场规则](../development/topics/rogue-3.md)和[普通关示例](../../examples/rogue3-normal.json)。
 
-### 主题 1–2（`rogue_1` 至 `rogue_2`，难度 0 扩展）
+### 主题 1（`rogue_1`，难度 0 扩展）
 
-通过 `--extension rogue_1|rogue_2` 启用前两个主题时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)、[水月](../../examples/rogue2-normal.json)。
+通过 `--extension rogue_1` 启用傀影时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)。
 
 | 字段 | 类型 | 缺省行为 | 说明 |
 | --- | --- | --- | --- |

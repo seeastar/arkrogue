@@ -1,6 +1,7 @@
 """Translate Sarkaz consumable fragment buffs (F_01..F_31) into battle effects."""
 
 from ..effects import CHAR_PROFESSIONS, _global, _record
+from ..relic_stage_links import stage_hidden_groups
 
 _SETTLEMENT_FRAGMENTS = frozenset(
     {
@@ -20,7 +21,15 @@ _HIDDEN_GROUPS = {
 }
 
 
-def apply_fragment_buff(row, outer, log):
+_HIDDEN_GROUP_LABELS = {
+    "hidden_door": "门",
+    "box_1": "1 个迷珍飞械",
+    "box_3": "3 个迷珍飞械",
+    "hidden_window": "窗",
+}
+
+
+def apply_fragment_buff(row, outer, log, *, map_details=None):
     identity = row["id"]
     name = row.get("name") or identity
     desc = row.get("desc") or ""
@@ -31,7 +40,19 @@ def apply_fragment_buff(row, outer, log):
         return True
 
     if identity in _HIDDEN_GROUPS:
-        outer.append(_record("level_hidden_group_enable", key=_HIDDEN_GROUPS[identity]))
+        group_key = _HIDDEN_GROUPS[identity]
+        if map_details is not None:
+            available = stage_hidden_groups(map_details)
+            if group_key not in available:
+                target_label = _HIDDEN_GROUP_LABELS.get(group_key, group_key)
+                log(
+                    f"{label}（当前地图版本缺少对应隐藏组 {group_key}，{target_label}不会出现）",
+                    "不适用",
+                    "original_definition",
+                    kind="fragment_map_trigger",
+                )
+                return True
+        outer.append(_record("level_hidden_group_enable", key=group_key))
     elif identity == "rogue_4_fragment_F_01":
         outer.append(_global("damage_block[stack]"))
     elif identity == "rogue_4_fragment_F_02":

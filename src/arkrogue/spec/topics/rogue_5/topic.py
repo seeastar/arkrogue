@@ -6,7 +6,8 @@ from arkrogue.spec.battle_configuration import (
     ConfigurationError,
     catalog_collection,
 )
-from arkrogue.spec.compiler import _operators, resolve_stage, resolve_name
+from arkrogue.spec.compiler import _operator, _operators, resolve_stage, resolve_name
+from arkrogue.spec.diagnostics import issue
 from arkrogue.spec.operator_pool import battle_entry
 from arkrogue.spec.stage_selection import resolve_stage_selection
 from arkrogue.spec.catalog_views import catalog_rows as common_rows
@@ -17,7 +18,22 @@ from ..selection import _selections, _entry_targets
 from ..stage_view import stage_summary as stage_summary
 from ..box_layout import compile_boxes
 from .schema import SCHEMA
-from .effects import compile_effects, resolve_relics
+from .effects import (
+    BUXI_RELIC_ID,
+    RESCUE_CAR_RELIC_ID,
+    compile_effects,
+    resolve_relics,
+)
+from .stages import (
+    RELIC_STAGE_RULES,
+    STOP_CHANGE_NOTES,
+    SUI_BODY_RELIC_IDS,
+    ending_relic_hints,
+    exclusive_relic_groups,
+    required_relics_for_stage,
+    resolve_relic_stage,
+)
+from ..relic_stage_links import exclusive_group_warning, stage_rule_warnings
 
 relic_estimated_effect = estimate_relic_effect
 
@@ -174,6 +190,13 @@ def describe():
         ),
         ("/topic/variant", "地图版本", "关卡", None, "手动指定同关卡的替换地图序号。"),
         ("/topic/candle/holders", "伺烛客", "干员", None, "已燃烛的参战干员。"),
+        (
+            "/topic/temporary_operators",
+            "残识支援干员",
+            "干员",
+            None,
+            "携带「罗德岛应急救援车」进入岁兽残识时，指定 1 名临时支援干员（支持 ID 或练度对象）。",
+        ),
     )
     return dict(
         id=ID,
@@ -204,6 +227,7 @@ def describe():
                 "exploration/developments",
                 "candle/holders",
                 "copper/active_effects",
+                "temporary_operators",
             ],
             "operator_flags": [
                 {
@@ -350,6 +374,17 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
     )
 
     relics, changes = resolve_relics(relics, ext, grade, data)
+    sid = resolve_relic_stage(data, sid, relics)
+    row = stages[sid]
+    levels = [row["levelId"], *(row.get("levelReplaceIds") or [])]
+    variant, auto_variant = select_level_variant(
+        sid, grade, levels, options.get("variant")
+    )
+    details = (
+        (lambda key: stage_details(f"{key}@{variant}" if variant else key))
+        if stage_details is not None
+        else None
+    )
     entry = shared.compile_entry_state(
         battle_entry(
             rogue.get("entry", shared.empty_entry_state()), configuration, catalog
@@ -396,8 +431,21 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
     if "stage_selection" in configuration:
         stage["selection"] = configuration["stage_selection"]
     effects, meta, squad = compile_effects(
-        ext, options, operators, squad, data, changes, sid
+        ext, options, operators, squad, data, changes, sid, relics=relics
     )
+    temporary = options.get("temporary_operators") or []
+    if temporary:
+        resolved = []
+        for i, entry_spec in enumerate(temporary):
+            path = f"/topic/temporary_operators/{i}"
+            raw_op = {"id": entry_spec} if isinstance(entry_spec, str) else entry_spec
+            try:
+                selected = _operator(raw_op, {}, catalog, i, ID)
+            except ConfigurationError as error:
+                raise ConfigurationError(str(error), path=path) from error
+            operator = shared.operator_input(selected, catalog, path)
+            resolved.append(dict(operator, player_instance_id=len(operators) + i + 1))
+        meta["temporary_operators"] = resolved
     squad_names = catalog_collection(data, "squads")
     relic_names = catalog_collection(data, "relics")
     for kind_tag, item in (
@@ -447,16 +495,108 @@ def validate_compiled(spec, compiled, diagnostics):
 
 
 def effect_warnings(spec, catalog, config, compiled):
-    return []
+    warnings = []
+    frozen = compiled[0]
+    rogue = frozen["roguelike"]
+    relics = rogue.get("relics") or ()
+    held_ids = {row.get("id") for row in relics if isinstance(row, dict)}
+    actual_stage = (frozen.get("stage") or {}).get("id")
+    if actual_stage and config.get("stage_selection"):
+        requested_stage = resolve_stage_selection(
+            catalog.data, config["stage_selection"]
+        )["stage_id"]
+        warnings.extend(
+            stage_rule_warnings(
+                requested_stage,
+                actual_stage,
+                relics,
+                catalog.data,
+                RELIC_STAGE_RULES,
+            )
+        )
+    sui_body_conflict = exclusive_group_warning(
+        held_ids,
+        catalog.data,
+        relic_ids=SUI_BODY_RELIC_IDS,
+        code="cli.rogue_5_sui_body_relics_multiple",
+        message_template=(
+            "同时携带了 {names}；原版中二选一，同时携带时「墨化残碑」会关闭岁躯袭击隐藏波次。"
+        ),
+    )
+    if sui_body_conflict:
+        warnings.append(sui_body_conflict)
+
+    topic_entry = rogue.get("topic_entry") or {}
+    exploration = rogue.get("exploration") or {}
+    is_sky = topic_entry.get("sp_zone_node_type") == "SKY" or str(
+        exploration.get("zone_id") or ""
+    ).startswith("zone_sky_")
+    if (
+        BUXI_RELIC_ID in held_ids
+        and not is_sky
+        and not exploration.get("zone_id")
+        and not any(
+            str(item.get("id") or "").startswith("rogue_5_relic_final_7_")
+            for item in (topic_entry.get("extra_buffs") or ())
+        )
+    ):
+        warnings.append(
+            issue(
+                "/topic/exploration/zone_id",
+                "cli.rogue_5_buxi_zone_missing",
+                "已携带「不息」但未指定当前区域；非岁兽残识作战中伺烛客的逐层减益（第 3–8 层）需结合当前区域计算。",
+            )
+        )
+    temp_ops = topic_entry.get("temporary_operators") or []
+    if temp_ops and (RESCUE_CAR_RELIC_ID not in held_ids or not is_sky):
+        warnings.append(
+            issue(
+                "/topic/temporary_operators",
+                "cli.rogue_5_temp_op_condition_mismatch",
+                "「罗德岛应急救援车」临时支援干员原版仅在携带该藏品且进入岁兽残识时生效；当前已保留配置供实验。",
+            )
+        )
+    return warnings
 
 
 def effect_hints(spec, catalog, config, compiled, details):
-    return []
+    hints = []
+    frozen = compiled[0]
+    rogue = frozen["roguelike"]
+    held_ids = {
+        row.get("id") for row in (rogue.get("relics") or ()) if isinstance(row, dict)
+    }
+    topic_entry = rogue.get("topic_entry") or {}
+    exploration = rogue.get("exploration") or {}
+    is_sky = topic_entry.get("sp_zone_node_type") == "SKY" or str(
+        exploration.get("zone_id") or ""
+    ).startswith("zone_sky_")
+
+    for row in compiled[1]["rules"]:
+        if row.get("kind") == "special_stage":
+            hints.append(issue("/stage", "cli.special_stage", row["rule"]))
+    stage_id = frozen["stage"]["id"]
+    if stage_id in STOP_CHANGE_NOTES:
+        hints.append(
+            issue("/stage", "cli.rogue_5_stop_change_note", STOP_CHANGE_NOTES[stage_id])
+        )
+    if (
+        RESCUE_CAR_RELIC_ID in held_ids
+        and is_sky
+        and not (topic_entry.get("temporary_operators") or ())
+    ):
+        hints.append(
+            issue(
+                "/topic/temporary_operators",
+                "cli.rogue_5_rescue_car_temp_op",
+                "已携带「罗德岛应急救援车」并处于岁兽残识，可通过 topic.temporary_operators 指定 1 名支援精英干员。",
+            )
+        )
+    return hints
 
 
 def stage_hints(catalog, selection, details):
     from arkrogue.spec.random_spawns import analyze_stage_spawns, has_wave_actions
-    from .stages import ending_relic_hints
 
     if has_wave_actions(details):
         special_count = len(analyze_stage_spawns(details)["special_event_ids"])
@@ -475,6 +615,9 @@ def stage_hints(catalog, selection, details):
     ending_hints = ending_relic_hints(catalog, stage_id)
     if ending_hints:
         hints["ending_relic_hints"] = ending_hints
+    groups = exclusive_relic_groups(catalog, details)
+    if groups:
+        hints["exclusive_relic_groups"] = groups
     return hints
 
 
@@ -547,7 +690,9 @@ def summarize(configuration, catalog, compiled, sources):
         extra_defs = ext.get("extra_definitions") or {}
         for item in extras:
             bid = item["id"]
-            if bid in ext.get("active_tools", {}):
+            if bid in ext.get("active_tools", {}) or bid.startswith(
+                "rogue_5_relic_final_7_"
+            ):
                 continue
             layer = item.get("layer", 1)
             info = display_meta.get(
@@ -717,8 +862,6 @@ def _build_zones(zones_table):
 
 def catalog_rows(kind, catalog):
     if kind == "stages":
-        from .stages import required_relics_for_stage
-
         rows = []
         for entry in common_rows("stages", catalog):
             extra = {}

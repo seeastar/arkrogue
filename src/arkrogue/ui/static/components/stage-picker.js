@@ -301,6 +301,103 @@ function buildExclusiveGroupNumbers(boxCandidates) {
   return new Map(groupKeys.map((key, idx) => [key, idx + 1]));
 }
 
+export function formatEmergencyDiffLines(emergencyDiff) {
+  if (!emergencyDiff || typeof emergencyDiff !== "object") return [];
+  const lines = [];
+  if (emergencyDiff.elite_desc) {
+    lines.push({ label: "附加条件", text: emergencyDiff.elite_desc, strong: true });
+  }
+  if (Array.isArray(emergencyDiff.rune_notes) && emergencyDiff.rune_notes.length > 0) {
+    lines.push({
+      label: "紧急词条",
+      text: emergencyDiff.rune_notes.join("；"),
+    });
+  }
+  if (emergencyDiff.terrain_changed) {
+    lines.push({ label: "地形", text: "与普通作战存在地块布局差异" });
+  }
+  if (
+    Array.isArray(emergencyDiff.enemies_added) &&
+    emergencyDiff.enemies_added.length > 0
+  ) {
+    const items = emergencyDiff.enemies_added
+      .map((e) => (e.count > 1 ? `${e.name || e.id} ×${e.count}` : e.name || e.id))
+      .join("、");
+    lines.push({ label: "新增出怪", text: items });
+  }
+  if (
+    Array.isArray(emergencyDiff.enemies_removed) &&
+    emergencyDiff.enemies_removed.length > 0
+  ) {
+    const items = emergencyDiff.enemies_removed
+      .map((e) => (e.count > 1 ? `${e.name || e.id} ×${e.count}` : e.name || e.id))
+      .join("、");
+    lines.push({ label: "移除出怪", text: items });
+  }
+  if (
+    Array.isArray(emergencyDiff.enemies_changed) &&
+    emergencyDiff.enemies_changed.length > 0
+  ) {
+    const items = emergencyDiff.enemies_changed
+      .map((e) =>
+        e.from_level !== e.to_level
+          ? `${e.name || e.id}（Lv.${e.from_level ?? "?"}→${e.to_level ?? "?"}）`
+          : `${e.name || e.id}（属性/条件调整）`
+      )
+      .join("、");
+    lines.push({ label: "调整敌人", text: items });
+  }
+  if (
+    Array.isArray(emergencyDiff.spawn_counts_changed) &&
+    emergencyDiff.spawn_counts_changed.length > 0
+  ) {
+    const items = emergencyDiff.spawn_counts_changed
+      .map((e) => `${e.name || e.id}（${e.from_count}→${e.to_count}）`)
+      .join("、");
+    lines.push({ label: "出怪数量变化", text: items });
+  }
+  if (
+    Array.isArray(emergencyDiff.devices_added) &&
+    emergencyDiff.devices_added.length > 0
+  ) {
+    const items = emergencyDiff.devices_added
+      .map((d) => (d.count > 1 ? `${d.name} ×${d.count}` : d.name))
+      .join("、");
+    lines.push({ label: "新增装置", text: items });
+  }
+  if (
+    Array.isArray(emergencyDiff.devices_removed) &&
+    emergencyDiff.devices_removed.length > 0
+  ) {
+    const items = emergencyDiff.devices_removed
+      .map((d) => (d.count > 1 ? `${d.name} ×${d.count}` : d.name))
+      .join("、");
+    lines.push({ label: "移除装置", text: items });
+  }
+  return lines;
+}
+
+export function renderEmergencyDiffBox(emergencyDiff) {
+  const lines = formatEmergencyDiffLines(emergencyDiff);
+  if (lines.length === 0) return null;
+  return el(
+    "div",
+    { className: "emergency-diff-box", style: "margin-top:8px;" },
+    el("div", {
+      className: "emergency-diff-title",
+      text: "紧急作战差异（对比普通作战）",
+    }),
+    ...lines.map((line) =>
+      el(
+        "div",
+        { className: line.strong ? "emergency-diff-lead" : "emergency-diff-row" },
+        el("span", { className: "emergency-diff-label", text: `${line.label}：` }),
+        el("span", { text: line.text })
+      )
+    )
+  );
+}
+
 function renderVariantDiffBox(variantDiff) {
   if (!variantDiff || typeof variantDiff !== "object") return null;
   const rows = [];
@@ -395,6 +492,7 @@ function renderMiniMap(
     candByPos.get(posKey).push(cand);
   }
   const hasSpawnHighlights = Boolean(highlightPositions && highlightPositions.size > 0);
+  const hasHoleTiles = grid.some((line) => String(line || "").includes("H"));
 
   const mapGrid = el("div", {
     className: "mini-map-grid",
@@ -470,6 +568,16 @@ function renderMiniMap(
       el("span", { className: "map-legend-swatch map-tile-W" }),
       "高台"
     ),
+    ...(hasHoleTiles
+      ? [
+          el(
+            "span",
+            { className: "map-legend-item" },
+            el("span", { className: "map-legend-swatch map-tile-H" }),
+            "地穴"
+          ),
+        ]
+      : []),
     ...(boxCandidates && boxCandidates.length > 0
       ? [
           el(
@@ -657,11 +765,29 @@ function renderStageDetails(ui, ctx) {
     }
   }
 
+  const exclusiveGroups = Array.isArray(stageDetail?.hints?.exclusive_relic_groups)
+    ? stageDetail.hints.exclusive_relic_groups
+    : [];
   const explorerRelics = stageDetail?.hints?.explorer_relics || [];
-  if (explorerRelics.length > 0) {
+  const normalizedExclusiveGroups =
+    exclusiveGroups.length > 0
+      ? exclusiveGroups
+      : explorerRelics.length > 0
+        ? [
+            {
+              id: "explorer_relics",
+              title: "探险者结局藏品",
+              note: "该 DLC1 改版图包含探险者隐藏装置，默认不开启；以下结局藏品可三选一切换（不强制携带即可开战）：",
+              options: explorerRelics,
+            },
+          ]
+        : [];
+  for (const group of normalizedExclusiveGroups) {
+    const groupOptions = Array.isArray(group?.options) ? group.options : [];
+    if (groupOptions.length === 0) continue;
     const heldSet = new Set(form.relics.map((r) => r.id));
-    const exclusiveTokens = explorerRelics.flatMap((r) => [r.id, r.name].filter(Boolean));
-    const anyHeld = explorerRelics.some((r) => heldSet.has(r.id) || heldSet.has(r.name));
+    const exclusiveTokens = groupOptions.flatMap((r) => [r.id, r.name].filter(Boolean));
+    const anyHeld = groupOptions.some((r) => heldSet.has(r.id) || heldSet.has(r.name));
     const selectExclusive = (targetId) => {
       if (onSelectExclusiveRelic) {
         onSelectExclusiveRelic(targetId, exclusiveTokens);
@@ -669,7 +795,7 @@ function renderStageDetails(ui, ctx) {
         onAddRelicById(targetId);
       }
     };
-    const rows = explorerRelics.map((relic) => {
+    const rows = groupOptions.map((relic) => {
       const held = heldSet.has(relic.id) || heldSet.has(relic.name);
       return el(
         "div",
@@ -712,9 +838,10 @@ function renderStageDetails(ui, ctx) {
           className: "info-note",
           style: "margin-top:8px;",
         },
-        el("div", {
-          text: "该 DLC1 改版图包含探险者隐藏装置，默认不开启；以下结局藏品可三选一切换（不强制携带即可开战）：",
-        }),
+        group.title
+          ? el("div", { style: "font-weight:600;", text: group.title })
+          : null,
+        group.note ? el("div", { text: group.note }) : null,
         ...rows
       )
     );
@@ -840,6 +967,11 @@ function renderStageDetails(ui, ctx) {
           : null
       )
     );
+  }
+
+  const emergencyDiffBox = renderEmergencyDiffBox(stageDetail?.emergency_diff);
+  if (emergencyDiffBox) {
+    bindingNotices.unshift(emergencyDiffBox);
   }
 
   if (modeChecks.length > 0 || bindingNotices.length > 0) {

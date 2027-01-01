@@ -287,13 +287,13 @@ def _effect_warnings(spec, catalog, config, compiled):
                     )
                 )
                 break
+    held_ids = {
+        row.get("id")
+        for row in (compiled[0]["roguelike"].get("relics") or ())
+        if isinstance(row, dict)
+    }
     held_explorer = [
-        relic_id
-        for relic_id, _, _ in EXPLORER_RELIC_SPECS
-        if any(
-            row.get("id") == relic_id
-            for row in (compiled[0]["roguelike"].get("relics") or ())
-        )
+        relic_id for relic_id, _, _ in EXPLORER_RELIC_SPECS if relic_id in held_ids
     ]
     if len(held_explorer) > 1:
         relics_table = catalog_collection(catalog.data, "relics")
@@ -305,6 +305,24 @@ def _effect_warnings(spec, catalog, config, compiled):
                 "/relics",
                 "cli.dlc1_explorer_relics_multiple",
                 f"同时携带了多个探险者结局藏品（{names}）；按原版机制通常三选一，若包含「祭日之契」则会关闭探险者隐藏装置。",
+            )
+        )
+    if actual_stage in ("ro6_b_5", "ro6_b_5_b") and not (
+        held_ids & {"rogue_6_relic_final_1", "rogue_6_relic_final_2"}
+    ):
+        warnings.append(
+            issue(
+                "/relics",
+                "cli.rogue_6_sandbox_relic_missing",
+                "原版进入结局二首领关至少持有「沙盘α」或「沙盘β」其一；当前未携带，已按配置保留。",
+            )
+        )
+    if actual_stage == "ro6_b_5_b" and "rogue_6_relic_final_8" not in held_ids:
+        warnings.append(
+            issue(
+                "/relics",
+                "cli.rogue_6_unstable_constant_relic_missing",
+                "原版进入「失恒常量」（ro6_b_5_b）需持有「祭日之契」；当前未携带，已按配置保留。",
             )
         )
     if not exploration.get("in_weather"):
@@ -424,6 +442,14 @@ def stage_hints(catalog, selection, details):
     explorer_relics = explorer_relic_options(catalog, details)
     if explorer_relics:
         hints["explorer_relics"] = explorer_relics
+        hints["exclusive_relic_groups"] = [
+            {
+                "id": "rogue_6_dlc1_explorer",
+                "title": "探险者结局藏品（DLC1 改版图三选一）",
+                "note": "该 DLC1 改版图包含探险者隐藏装置，默认不开启；以下结局藏品可三选一切换（不强制携带即可开战）：",
+                "options": explorer_relics,
+            }
+        ]
     stage_id = resolve_stage_selection(catalog, selection)["stage_id"]
     ending_hints = ending_relic_hints(catalog, stage_id)
     if ending_hints:

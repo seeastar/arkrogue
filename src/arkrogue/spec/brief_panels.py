@@ -709,7 +709,7 @@ def _apply(base, identity, modifiers):
             elif operation == "mul":
                 mul_map[field] += value
             elif operation == "final_scaler":
-                final_map[field] *= 1 + value
+                final_map[field] *= value if value > 0 else 1 + value
             else:
                 add_map[field] += value
     stage1 = _apply_stage(base, *stages[1], round_ints=(side == "char"))

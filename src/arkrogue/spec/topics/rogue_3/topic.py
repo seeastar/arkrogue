@@ -270,10 +270,11 @@ def expand(configuration, catalog, *, stage_details, allow_unknown_zone_visits=F
         )
     if temporary:
         resolved = []
-        for i, name in enumerate(temporary):
+        for i, entry_spec in enumerate(temporary):
             path = f"/topic/temporary_operators/{i}"
+            raw_op = {"id": entry_spec} if isinstance(entry_spec, str) else entry_spec
             try:
-                selected = _operator({"id": name}, {}, catalog, i, ID)
+                selected = _operator(raw_op, {}, catalog, i, ID)
             except ConfigurationError as error:
                 raise ConfigurationError(str(error), path=path) from error
             operator = shared.operator_input(selected, catalog, path)
@@ -410,7 +411,13 @@ def catalog_rows(kind, catalog):
                 id=k,
                 battle_effect=k in TOTEM_NAMES and k != "node_effect_B_E1_a",
                 name=TOTEM_NAMES.get(k, k + "（仅探索）"),
-                description=k,
+                group="_".join(k.split("_")[:-1]) if "_" in k else k,
+                kind="synergy" if k.endswith(("_b", "_c")) else "base",
+                description=(
+                    f"{k}（协语附加效果，可与同色基础密文板组合）"
+                    if k.endswith(("_b", "_c"))
+                    else f"{k}（基础密文板效果）"
+                ),
             )
             for k, v in ext["totem_effects"].items()
         ],
