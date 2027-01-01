@@ -2,14 +2,27 @@
   "schema": "arkrogue-spec-v1",
   "topic_id": "rogue_4",
   "stage": "ro4_n_1_1",
+  "seed": 1,
   "operators": [
-    "芬",
-    "克洛丝"
+    {
+      "id": "维什戴尔",
+      "skill": 3
+    }
   ],
   "topic": {
-    "developments": [
-      "rogue_4_outbuff_1",
-      "rogue_4_outbuff_3"
-    ]
+    "exploration": {
+      "grade": 9,
+      "zone_id": "zone_3",
+      "normal_zone_visits": 3,
+      "developments": []
+    },
+    "disasters": [],
+    "fragment": {
+      "carry_operators": [],
+      "is_weight_limit": false,
+      "count": 0,
+      "has_inspiration": false,
+      "active_buffs": []
+    }
   }
 }

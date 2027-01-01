@@ -14,7 +14,7 @@ from arkrogue.core.layout import logical_path, os_path
 from arkrogue.materials.verification import file_identity
 
 
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 # Older previews omitted the identities of fixed special enemies.
 _STAGE_PREVIEW_VERSION = 11
 _COLLECTIONS = frozenset(
@@ -179,6 +179,9 @@ def _summary(field, row):
         }
     if field == "modules":
         summary = {key: row[key] for key in _MODULE_FIELDS if key in row}
+        summary["raw"] = {
+            "isSpecialEquip": (row.get("raw") or {}).get("isSpecialEquip")
+        }
         phases = (row.get("battle_data") or {}).get("phases") or []
         if phases:
             search_phases = []

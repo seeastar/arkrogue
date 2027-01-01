@@ -134,6 +134,16 @@ def _battle_masters(row, operator, catalog, topic_id, path):
     return masters
 
 
+def resolve_potential(row, defaults, operator, catalog):
+    if row.get("potential") is not None:
+        return row["potential"]
+    value = defaults.get("potential", operator["potential"])
+    if type(value) is not int:
+        raise ValueError("潜能参数无效")
+    base = catalog_collection(catalog.data, "operators")[operator["id"]]
+    return min(value, base["max_potential"])
+
+
 def _operator(row, defaults, catalog, index, topic_id):
     path = f"/operators/{index}"
     key = resolve_name(
@@ -155,7 +165,7 @@ def _operator(row, defaults, catalog, index, topic_id):
     operator.update(
         phase=phase,
         level=limit if level == "max" else level,
-        potential=growth.get("potential", operator["potential"]),
+        potential=resolve_potential(row, defaults, operator, catalog),
         trust=growth.get("trust", operator["trust"]),
     )
     if entry["skills"]:
@@ -397,7 +407,7 @@ def _operators(spec, catalog, diagnostics):
                 diagnostics.add(path + "/id", "重复配置同一基础干员或其模板")
             seen.add(key)
             battle_operators.append(frozen)
-        for field in ("skill_level", "mastery"):
+        for field in ("skill_level", "mastery", "potential"):
             if (
                 field in defaults
                 and field not in row

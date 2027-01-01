@@ -411,6 +411,7 @@ function renderSquadRegion() {
   renderSquadBuilder(document.getElementById("squadBuilder"), {
     topicDescriptor: appState.topicDescriptor,
     operatorsCatalog: appState.catalogs.operators,
+    catalogExtensions: appState.catalogs.extensions,
     filterText: appState.filters.operator,
     form: appState.form,
     operatorAttributes: appState.operatorAttributes,
@@ -649,9 +650,16 @@ function scheduleOperatorAttributes(immediate = false) {
 function applyDefaultDevelopments(form, extensions) {
   const rows = extensions?.exploration?.developments;
   if (!Array.isArray(rows) || rows.length === 0) return;
+  const gradeNum = Number(form.topic?.exploration?.grade ?? 0);
   const ids = [
     ...new Set(
       rows
+        .filter((row) => {
+          if (row && typeof row === "object" && row.enable_grade != null) {
+            return gradeNum >= Number(row.enable_grade);
+          }
+          return true;
+        })
         .map((row) =>
           typeof row === "string" || typeof row === "number"
             ? String(row)
@@ -793,6 +801,7 @@ function resetAllFilters() {
   appState.filters.scrap = "";
   appState.filters.charBuff = "";
   appState.filters.copper = "";
+  appState.filters.fragmentBuffs = "";
 }
 
 async function fetchTopicSnapshot(topicId) {

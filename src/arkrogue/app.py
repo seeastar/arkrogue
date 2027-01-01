@@ -707,8 +707,9 @@ class ArkRogue:
                 catalog = self._catalogs.catalog_common(version)
             else:
                 topic_id = snapshot["roguelike"]["topic_id"]
+                topic = get_topic(topic_id)
                 catalog = self._catalogs.catalog(
-                    version, topic_id=get_topic(topic_id).ID, read_only=True
+                    version, topic_id=topic.ID, read_only=True
                 )
         except (FileNotFoundError, DomainError) as error:
             return validation_result(
@@ -738,6 +739,12 @@ class ArkRogue:
                 )
         if mismatches:
             return validation_result(mismatches)
+        if not normal:
+            validate_entry = getattr(topic, "validate_frozen_entry", None)
+            if validate_entry:
+                errors = validate_entry(snapshot["roguelike"], catalog)
+                if errors:
+                    return validation_result(errors)
         return validation_result(
             summary={
                 "stage": snapshot["stage"],
@@ -1760,7 +1767,7 @@ def _preview_single_operator(row, defaults, catalog):
         ConfigurationError,
         catalog_collection,
     )
-    from arkrogue.spec.compiler import _unlocked, resolve_name
+    from arkrogue.spec.compiler import _unlocked, resolve_name, resolve_potential
     from arkrogue.spec.descriptions import operator_details
     from arkrogue.spec.operator_profiles import default_operator, entry_for
 
@@ -1807,11 +1814,7 @@ def _preview_single_operator(row, defaults, catalog):
         else:
             raise ValueError("等级参数无效")
 
-        potential = (
-            row["potential"]
-            if row.get("potential") is not None
-            else defaults.get("potential", base["potential"])
-        )
+        potential = resolve_potential(row, defaults, base, catalog)
         if type(potential) is not int:
             raise ValueError("潜能参数无效")
 

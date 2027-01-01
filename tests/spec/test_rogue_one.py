@@ -80,7 +80,7 @@ class LegacyDevelopmentTests(unittest.TestCase):
         from arkrogue.spec.topics.registry import list_topics
 
         original = list_topics()
-        for number in range(1, 5):
+        for number in range(1, 4):
             with self.subTest(number=number):
                 with activate_extension(f"rogue_{number}") as topic:
                     self.assertIn(topic, list_topics())
@@ -89,7 +89,9 @@ class LegacyDevelopmentTests(unittest.TestCase):
                 self.assertEqual(list_topics(), original)
 
     def test_sarkaz_uses_nested_nodes_and_accepts_one_predecessor(self):
-        from arkrogue.materials.catalog.topic_extractors import extract_topic_extensions
+        from arkrogue.materials.catalog.topics.grade_zero import (
+            extensions as grade_zero_extensions,
+        )
 
         data = {
             "details": {"rogue_4": {"detailConst": {"needAllFrontNode": False}}},
@@ -97,7 +99,7 @@ class LegacyDevelopmentTests(unittest.TestCase):
                 "rl04": {"commonDevelopment": {"developments": self.nodes}}
             },
         }
-        tree = extract_topic_extensions("rogue_4", data)["exploration"]
+        tree = grade_zero_extensions(data, "rogue_4")["exploration"]
         effects = development_effects(tree, ["attack", "second"], source="rl04")
         self.assertEqual(effects["outer_buffs"][0]["blackboard"][0]["value"], 0.03)
         self.assertEqual(

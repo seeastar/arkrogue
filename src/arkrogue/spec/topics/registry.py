@@ -23,6 +23,7 @@ class TopicDefinition(Protocol):
     catalog_rows: Callable
     stage_summary: Callable
     # Optional extensions read via getattr(..., default):
+    # validate_frozen_entry: Callable[..., list[dict]]
     # battle_master_chars: frozenset[str]
     # brief_resource_fields: Mapping[str, str]
     # brief_global_modifiers: Callable[..., list[tuple] | None]
@@ -41,11 +42,12 @@ def _ensure_builtin_topics():
     try:
         from .rogue_6 import topic as rogue_6_topic
         from .rogue_5 import topic as rogue_5_topic
+        from .rogue_4 import topic as rogue_4_topic
     except Exception:
         _builtins_loaded = False
         raise
 
-    for builtin in (rogue_6_topic, rogue_5_topic):
+    for builtin in (rogue_6_topic, rogue_5_topic, rogue_4_topic):
         _topics.setdefault(builtin.ID, builtin)
 
 

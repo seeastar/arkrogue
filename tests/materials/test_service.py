@@ -47,7 +47,7 @@ def installation(state, directory, identity):
     raw = (state / "materials" / directory / "manifest.json").read_bytes()
     root = state / "catalog" / directory
     common_catalog(root, identity["version_id"], raw)
-    for topic in ("rogue_5", "rogue_6"):
+    for topic in ("rogue_4", "rogue_5", "rogue_6"):
         topic_catalog(root, topic, identity["version_id"], raw)
 
 

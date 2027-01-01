@@ -179,7 +179,9 @@ def _resource_amount(rogue, res_key, catalog=None):
     entry = rogue.get("entry") or {}
     amount = rogue.get(field)
     if amount is None:
-        amount = entry.get(field) or 0
+        amount = entry.get(field)
+    if amount is None:
+        amount = (rogue.get("topic_entry") or {}).get(field) or 0
     return int(amount)
 
 
@@ -582,6 +584,18 @@ def _modifiers(rogue, catalog, skipped, bound_random_targets=()):
                 "layer_char_attribute_mul",
                 "enemy_attribute_add",
             ):
+                cond_key = stats.pop("condition_key", None)
+                cond_val = stats.pop("condition_value", None)
+                if cond_key is not None:
+                    if cond_key == "FULLSTOMACH" and cond_val in ("true", "false"):
+                        has_inspiration = bool(
+                            (rogue.get("topic_entry") or {}).get("has_inspiration")
+                        )
+                        if has_inspiration != (cond_val == "true"):
+                            continue
+                    else:
+                        skipped.add((source, key))
+                        continue
                 side = "enemy" if key.startswith("enemy_") else "char"
                 res_key = stats.pop("stack_by_res", None)
                 res_step = stats.pop("stack_by_res_cnt", None)

@@ -1006,6 +1006,27 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std:
         if (json.Has(entry, "sp_zone_node_type")) topic.sp_zone_node_type = json.Text(entry, "sp_zone_node_type");
         if (json.Has(entry, "battle_fail_display")) topic.battle_fail_display = json.Text(entry, "battle_fail_display");
         if (json.Has(entry, "fail_protect")) topic.fail_protect = json.Boolean(entry, "fail_protect");
+        if (json.Has(entry, "fragment_carry_operator_indices")) {
+            std::set<std::size_t> seen;
+            for (auto* token : json.Array(entry, "fragment_carry_operator_indices")) {
+                const auto index = static_cast<std::size_t>(
+                    json.IntegerValue(token, "fragment_carry_operator_indices", 0));
+                if (index >= result.operators.size() || !seen.insert(index).second) {
+                    throw std::runtime_error(
+                        "Topic entry fragment_carry_operator_indices is out of bounds or repeated");
+                }
+                topic.fragment_carry_operator_indices.push_back(index);
+            }
+        }
+        if (json.Has(entry, "is_fragment_weight_limit")) {
+            topic.is_fragment_weight_limit = json.Boolean(entry, "is_fragment_weight_limit");
+        }
+        if (json.Has(entry, "fragment_count")) {
+            topic.fragment_count = json.Integer(entry, "fragment_count", 0);
+        }
+        if (json.Has(entry, "has_inspiration")) {
+            topic.has_inspiration = json.Boolean(entry, "has_inspiration");
+        }
         if (json.Has(entry, "scrap_inventory")) {
             auto* inventory = json.Get(entry, "scrap_inventory");
             auto* value = json.Get(inventory, "value");

@@ -104,6 +104,22 @@
             runtime->SetField(meta, "battleFailDisplay", Enum("Torappu", "RoguelikeBattleFailDisplay", topic.battle_fail_display));
         }
         if (topic.fail_protect) runtime->SetField(meta, "isFailProtect", *topic.fail_protect);
+        if (topic.is_fragment_weight_limit) {
+            runtime->SetField(meta, "isFragmentWeightLimit", *topic.is_fragment_weight_limit);
+        }
+        if (topic.fragment_count) {
+            runtime->SetField(meta, "fragmentCount", *topic.fragment_count);
+        }
+        if (topic.has_inspiration) {
+            runtime->SetField(meta, "hasInspiration", *topic.has_inspiration);
+        }
+        if (!topic.fragment_carry_operator_indices.empty()) {
+            auto* carried = runtime->GetField<Object*>(meta, "fragmentCarryCharUniqueList");
+            for (const auto operator_index : topic.fragment_carry_operator_indices) {
+                auto uid = OperatorUniqueId(operator_index, player);
+                Call(carried, "Add", {&uid});
+            }
+        }
         if (!topic.candle_holders.empty()) {
             auto* holders = runtime->GetField<Object*>(meta, "hasCandleHolderBuffCharDict");
             std::map<std::string, std::int32_t> counts;

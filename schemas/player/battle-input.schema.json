@@ -599,6 +599,27 @@
                 "NORMAL",
                 "FAIL_R5_SKY"
               ]
+            },
+            "fragment_carry_operator_indices": {
+              "description": "Zero-based roster indices of operators carrying a fragment.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "is_fragment_weight_limit": {
+              "type": "boolean"
+            },
+            "fragment_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "has_inspiration": {
+              "type": "boolean"
             }
           }
         },

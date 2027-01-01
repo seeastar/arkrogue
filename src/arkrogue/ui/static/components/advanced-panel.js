@@ -81,7 +81,9 @@ function renderTopicField(
                 ? ` · 实托邦：${g.weather_phase}`
                 : g.wrath_phase
                   ? ` · 岁时：${g.wrath_phase}`
-                  : "";
+                  : g.disaster_phase
+                    ? ` · 年代：${g.disaster_phase}`
+                    : "";
               return el("option", {
                 value: String(g.grade),
                 selected: currentValue != null && Number(currentValue) === Number(g.grade),
@@ -92,16 +94,36 @@ function renderTopicField(
         )
       ),
       selectedGrade
-        ? el("div", {
-            className: "info-note",
-            text: `${gradePrefix} ${selectedGrade.grade}${
-              selectedGrade.weather_phase
-                ? `（实托邦阶段：${selectedGrade.weather_phase}）`
-                : selectedGrade.wrath_phase
-                  ? `（岁时阶段：${selectedGrade.wrath_phase}）`
-                  : ""
-            }${selectedGrade.description ? `：${selectedGrade.description}` : "：无额外特殊规则词条（具体敌方数值修正见右侧进场前状态确认）。"}`,
-          })
+        ? (() => {
+            const tags = [];
+            if (selectedGrade.weather_phase) {
+              tags.push(`实托邦阶段：${selectedGrade.weather_phase}`);
+            } else if (selectedGrade.wrath_phase) {
+              tags.push(`岁时阶段：${selectedGrade.wrath_phase}`);
+            } else if (selectedGrade.disaster_phase) {
+              tags.push(`年代阶段：${selectedGrade.disaster_phase}`);
+            }
+            if (selectedGrade.overweight_tier) {
+              tags.push(`思维负担：${selectedGrade.overweight_tier}`);
+            }
+            if (selectedGrade.relic_dev_level) {
+              tags.push(`多元奇物：${selectedGrade.relic_dev_level}`);
+            }
+            const tagText = tags.length > 0 ? `（${tags.join(" · ")}）` : "";
+            const extraDesc =
+              Array.isArray(selectedGrade.buff_desc) && selectedGrade.buff_desc.length > 0
+                ? `｜${selectedGrade.buff_desc.join("；")}`
+                : "";
+            const body = selectedGrade.description
+              ? `：${selectedGrade.description}${extraDesc}`
+              : extraDesc
+                ? `：${extraDesc.slice(1)}`
+                : "：无额外特殊规则词条（具体敌方数值修正见右侧进场前状态确认）。";
+            return el("div", {
+              className: "info-note",
+              text: `${gradePrefix} ${selectedGrade.grade}${tagText}${body}`,
+            });
+          })()
         : null
     );
   }
@@ -110,7 +132,17 @@ function renderTopicField(
   if (schema.type === "array" && sourceRows) {
     const selected = Array.isArray(currentValue) ? currentValue : [];
     const allowSelectAll = field.path === "/topic/exploration/developments";
-    const allValues = sourceRows.map((row) => optionValueAndLabel(row)[0]);
+    const currentGrade = Number(
+      getCurrentGradeMeta(extensions, form)?.grade ?? form.topic?.exploration?.grade ?? 0
+    );
+    const allValues = sourceRows
+      .filter(
+        (row) =>
+          !allowSelectAll ||
+          row?.enable_grade == null ||
+          currentGrade >= Number(row.enable_grade)
+      )
+      .map((row) => optionValueAndLabel(row)[0]);
 
     const header = el(
       "div",
@@ -155,16 +187,23 @@ function renderTopicField(
         sourceRows.map((row) => {
           const [val, label] = optionValueAndLabel(row);
           const checked = selected.includes(val);
+          const gateLocked =
+            row?.enable_grade != null && currentGrade < Number(row.enable_grade);
+          const displayLabel =
+            row?.enable_grade != null ? `${label}（难度≥${row.enable_grade}）` : label;
           const frontTip =
             Array.isArray(row.front_names) && row.front_names.length > 0
               ? `前置：${row.front_names.join(" / ")}`
               : "";
-          const tip = [row.description, frontTip].filter(Boolean).join(" · ") || label;
+          const gateTip = gateLocked ? "当前难度未达门槛，战斗中不生效" : "";
+          const tip =
+            [row.description, frontTip, gateTip].filter(Boolean).join(" · ") || displayLabel;
           return el(
             "label",
             {
               className: "chip check-row",
               title: tip,
+              style: gateLocked ? "opacity: 0.65;" : "",
             },
             el("input", {
               type: "checkbox",
@@ -177,7 +216,7 @@ function renderTopicField(
                 onFormChange();
               },
             }),
-            el("span", { text: label })
+            el("span", { text: displayLabel })
           );
         })
       )

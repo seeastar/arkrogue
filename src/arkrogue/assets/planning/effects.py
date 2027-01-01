@@ -541,8 +541,19 @@ class EffectsPlanningMixin:
                         elif (
                             value
                             and key == "enemy_skill_blackboard_assign"
-                            and blackboard["skill_name"]["valueStr"]
-                            == "SummonBranchEnemy"
+                            and (
+                                blackboard["skill_name"]["valueStr"]
+                                == "SummonBranchEnemy"
+                                or (
+                                    blackboard["skill_name"]["valueStr"]
+                                    == "SpawnToken_S2"
+                                    and blackboard.get("selector.enemy", {}).get(
+                                        "valueStr"
+                                    )
+                                    == "enemy_2082_skzdd"
+                                    and value == "spawn_skzddd_hard"
+                                )
+                            )
                             and blackboard["key"]["valueStr"] == "branch_id"
                         ):
                             level = self.level_data or {}

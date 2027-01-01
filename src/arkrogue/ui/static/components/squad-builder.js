@@ -41,6 +41,7 @@ function formatDefaultLevel(val) {
 }
 
 function formatDefaultModule(val) {
+  if (val?.id) return `${val.id} ${val.level}级`;
   return val === "max" ? "自动最高常规模组" : "不装备";
 }
 
@@ -106,28 +107,41 @@ function renderAttributesBarContent(barEl, entry) {
   }
 }
 
-function describeEffectiveOperator(op, defaults, activeMeta) {
+function inheritedGrowth(op, defaults, activeMeta) {
   const effElite = getEffectiveElite(op, defaults, activeMeta);
   const maxLv = resolveMaxLevelForElite(activeMeta?.max_levels, effElite) ?? 90;
   const rawLv = op.level === "" || op.level == null ? defaults.level : op.level;
   const effNumLv = rawLv === "max" || rawLv == null || rawLv === "" ? maxLv : Number(rawLv);
-  const effLv = rawLv === "max" || rawLv == null || rawLv === "" ? `${maxLv}级(满)` : `${rawLv}级`;
-
   const skills = activeMeta?.skills || [];
   const chosenSkillIdx = op.skill || skills[0]?.index;
   const chosenSkill = skills.find((s) => s.index === Number(chosenSkillIdx));
+  const unlocked = (chosenSkill?.mastery_unlock_conditions || []).filter(
+    (cond) => effElite > cond.phase || (effElite === cond.phase && effNumLv >= cond.level)
+  );
+  return {
+    effElite, effNumLv, rawLv, chosenSkill,
+    skillLevel: Math.min(defaults.skill_level || 7, chosenSkill?.max_skill_level ?? 1),
+    mastery: Math.min(defaults.mastery || 0, chosenSkill?.max_mastery ?? 0, unlocked.length),
+    potential: Math.min(defaults.potential || 1, activeMeta?.max_potential ?? 6),
+    trust: defaults.trust === "" ? 200 : defaults.trust ?? 200,
+  };
+}
+
+function describeEffectiveOperator(op, defaults, activeMeta, growth) {
+  const { effElite, effNumLv, rawLv, chosenSkill } = growth;
+  const effLv = rawLv === "max" || rawLv == null || rawLv === "" ? `${effNumLv}级(满)` : `${rawLv}级`;
   const skillText = chosenSkill ? `${chosenSkill.index}技能·${chosenSkill.name}` : "无主动技能";
 
   const effSkillLv =
-    op.skill_level === "" || op.skill_level == null ? defaults.skill_level ?? 7 : op.skill_level;
+    op.skill_level === "" || op.skill_level == null ? growth.skillLevel : op.skill_level;
   const effMastery =
-    op.mastery === "" || op.mastery == null ? defaults.mastery ?? 0 : op.mastery;
+    op.mastery === "" || op.mastery == null ? growth.mastery : op.mastery;
   const effPot =
-    op.potential === "" || op.potential == null ? defaults.potential ?? 1 : op.potential;
+    op.potential === "" || op.potential == null ? growth.potential : op.potential;
   const effTrust =
-    op.trust === "" || op.trust == null ? defaults.trust ?? 200 : op.trust;
+    op.trust === "" || op.trust == null ? growth.trust : op.trust;
 
-  const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false);
+  const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false && !m.is_special);
   const resolveAutoModuleText = () => {
     const unlocked = modules.some(
       (m) =>
@@ -140,12 +154,7 @@ function describeEffectiveOperator(op, defaults, activeMeta) {
     return "无可用模组（等级未解锁）";
   };
 
-  let modText =
-    op.moduleMode === "default"
-      ? defaults.module === "max"
-        ? resolveAutoModuleText()
-        : "不装备"
-      : formatDefaultModule(defaults.module);
+  let modText = defaults.module === "max" ? resolveAutoModuleText() : formatDefaultModule(defaults.module);
   if (op.moduleMode === "none") modText = "无模组";
   else if (op.moduleMode === "max") modText = resolveAutoModuleText();
   else if (op.moduleMode === "custom" && op.moduleId) {
@@ -195,6 +204,13 @@ function renderDefaultsAndSelected(ui, ctx) {
   const flagDefs = Array.isArray(topicDescriptor?.ui?.operator_flags)
     ? topicDescriptor.ui.operator_flags
     : [];
+  const flagCounts = new Map();
+  for (const flag of flagDefs) {
+    const limit = ctx.catalogExtensions?.exploration?.fragment_consts?.[flag.limit_constant];
+    if (!Number.isInteger(limit)) continue;
+    const count = form.operators.filter((op) => op.flags?.[flag.key]).length;
+    flagCounts.set(flag, { count, limit });
+  }
   const defaults = form.defaults;
   const defaultLevelIsMax = defaults.level === "max" || defaults.level === "" || defaults.level == null;
 
@@ -313,10 +329,11 @@ function renderDefaultsAndSelected(ui, ctx) {
             [
               ["none", "不装备"],
               ["max", "自动最高常规模组"],
+              ...(defaults.module?.id ? [["custom", formatDefaultModule(defaults.module)]] : []),
             ].map(([v, label]) =>
               el("option", {
                 value: v,
-                selected: (defaults.module === "max" ? "max" : "none") === v,
+                selected: (defaults.module?.id ? "custom" : defaults.module || "none") === v,
                 text: label,
               })
             )
@@ -371,7 +388,8 @@ function renderDefaultsAndSelected(ui, ctx) {
     const modules = (activeMeta?.modules || []).filter((m) => m.selectable !== false);
     const templates = baseMeta?.templates || [];
     const maxElite = resolveMaxElite(activeMeta?.max_levels);
-    const effElite = getEffectiveElite(op, defaults, activeMeta);
+    const growth = inheritedGrowth(op, defaults, activeMeta);
+    const { effElite } = growth;
     const opLevelIsMax = op.level === "max";
 
     const attrBar = el("div", {
@@ -414,13 +432,17 @@ function renderDefaultsAndSelected(ui, ctx) {
               el("input", {
                 type: "checkbox",
                 checked: Boolean(op.flags?.[flag.key]),
+                disabled: !op.flags?.[flag.key] && flagCounts.has(flag) &&
+                  flagCounts.get(flag).count >= flagCounts.get(flag).limit,
                 onChange: (e) => {
                   if (!op.flags || typeof op.flags !== "object") op.flags = {};
                   op.flags[flag.key] = e.target.checked;
                   onFormChange();
                 },
               }),
-              el("span", { text: flag.label })
+              el("span", { text: flagCounts.has(flag)
+                ? `${flag.label} ${flagCounts.get(flag).count}/${flagCounts.get(flag).limit}`
+                : flag.label })
             )
           ),
           el("button", {
@@ -439,7 +461,7 @@ function renderDefaultsAndSelected(ui, ctx) {
       ),
       el("div", {
         className: "op-effective-summary",
-        text: describeEffectiveOperator(op, defaults, activeMeta),
+        text: describeEffectiveOperator(op, defaults, activeMeta, growth),
       }),
       attrBar
     );
@@ -604,7 +626,7 @@ function renderDefaultsAndSelected(ui, ctx) {
           type: "number",
           min: 1,
           max: 7,
-          placeholder: `默认（${defaults.skill_level ?? 7}级）`,
+          placeholder: `默认（${growth.skillLevel}级）`,
           value: op.skill_level ?? "",
           onChange: (e) => {
             op.skill_level = e.target.value === "" ? "" : Number(e.target.value);
@@ -620,7 +642,7 @@ function renderDefaultsAndSelected(ui, ctx) {
           type: "number",
           min: 0,
           max: 3,
-          placeholder: `默认（专${defaults.mastery ?? 0}）`,
+          placeholder: `默认（专${growth.mastery}）`,
           value: op.mastery ?? "",
           onChange: (e) => {
             op.mastery = e.target.value === "" ? "" : Number(e.target.value);
@@ -636,7 +658,7 @@ function renderDefaultsAndSelected(ui, ctx) {
           type: "number",
           min: 1,
           max: activeMeta?.max_potential || 6,
-          placeholder: `默认（潜${defaults.potential ?? 1}）`,
+          placeholder: `默认（潜${growth.potential}）`,
           value: op.potential ?? "",
           onChange: (e) => {
             op.potential = e.target.value === "" ? "" : Number(e.target.value);
@@ -652,7 +674,7 @@ function renderDefaultsAndSelected(ui, ctx) {
           type: "number",
           min: 0,
           max: 200,
-          placeholder: `默认（${defaults.trust ?? 200}%）`,
+          placeholder: `默认（${growth.trust}%）`,
           value: op.trust ?? "",
           onChange: (e) => {
             op.trust = e.target.value === "" ? "" : Number(e.target.value);

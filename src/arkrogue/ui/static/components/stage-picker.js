@@ -25,6 +25,14 @@ export function resolveEffectiveVariant(stage, topic) {
   return resolved;
 }
 
+function autoVariantLabel(stage) {
+  const rules = stage.auto_variant_rules || [];
+  return rules.length === 1 && rules[0].min_grade === 0 &&
+    rules[0].variant === stage.level_variants.length - 1
+    ? "自动选择最新地图"
+    : "按难度自动";
+}
+
 export function resolveMapDisplay(stage, topic, validation) {
   if (!stage) return null;
   const levels = stage.level_variants || [];
@@ -37,7 +45,7 @@ export function resolveMapDisplay(stage, topic, validation) {
     if (typeof summary.variant === "number") variant = summary.variant;
   }
   const kindLabel = formatLevelVariantName(levelId, variant);
-  const modeLabel = manual ? "手动指定" : "按难度自动";
+  const modeLabel = manual ? "手动指定" : autoVariantLabel(stage);
   return `${kindLabel}（${modeLabel}）`;
 }
 
@@ -487,6 +495,7 @@ function renderMiniMap(
 function renderStageDetails(ui, ctx) {
   clear(ui.detailBox);
   const {
+    topicDescriptor,
     stages,
     relicsCatalog,
     selectedStageId,
@@ -802,7 +811,7 @@ function renderStageDetails(ui, ctx) {
             },
           },
           [
-            ["auto", "按难度自动", "未手动指定时按当前难度规则自动决定"],
+            ["auto", autoVariantLabel(currentEntry), "按当前主题的规则自动选择地图"],
             ...currentEntry.level_variants.map((level, i) => [
               String(i),
               formatLevelVariantName(level, i),

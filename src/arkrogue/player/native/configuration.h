@@ -85,6 +85,10 @@ struct TopicEntryInput {
     std::optional<bool> fail_protect;
     std::optional<ScrapInventoryInput> scrap_inventory;
     std::string wind_direction;
+    std::vector<std::size_t> fragment_carry_operator_indices;
+    std::optional<bool> is_fragment_weight_limit;
+    std::optional<std::int32_t> fragment_count;
+    std::optional<bool> has_inspiration;
 };
 
 struct EntryStateInput {

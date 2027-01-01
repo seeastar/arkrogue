@@ -585,6 +585,16 @@ class UiServerTests(unittest.TestCase):
             self.assertEqual(res_override["attributes"]["atk"], 675)
             self.assertNotIn("issue", res_override["attributes"])
 
+            catalog.data["operators"]["char_test"]["max_potential"] = 1
+            inherited = _preview_single_operator(
+                {"id": "char_test"}, {**defaults, "potential": 6}, catalog
+            )
+            self.assertEqual(inherited["attributes"], res_default["attributes"])
+            explicit = _preview_single_operator(
+                {"id": "char_test", "potential": 6}, defaults, catalog
+            )
+            self.assertIn("issue", explicit["attributes"])
+
             res_bad_lv = _preview_single_operator(
                 {"id": "char_test", "level": 999}, defaults, catalog
             )

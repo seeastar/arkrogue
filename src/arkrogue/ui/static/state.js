@@ -73,10 +73,10 @@ export function createEmptyState(topicId = "", descriptor = null) {
       elite: "max",
       level: "max",
       skill_level: 7,
-      mastery: 0,
-      module: null,
+      mastery: 3,
+      module: "max",
       trust: 200,
-      potential: 1,
+      potential: 6,
     },
     operators: [],
     emergencyCounts: {},
@@ -183,6 +183,8 @@ export function buildSpec(form, descriptor = null) {
     defaults.module = "max";
   } else if (form.defaults.module === 0) {
     defaults.module = 0;
+  } else if (form.defaults.module && typeof form.defaults.module === "object") {
+    defaults.module = { ...form.defaults.module };
   }
   if (form.defaults.trust !== "" && form.defaults.trust != null) {
     defaults.trust = Number(form.defaults.trust);
@@ -355,17 +357,17 @@ export function loadSpecIntoState(rawSpec, descriptor = null) {
     state.stageId = rawSpec.stage.id || "";
   }
 
-  if (rawSpec.defaults && typeof rawSpec.defaults === "object") {
-    state.defaults = {
-      elite: rawSpec.defaults.elite ?? "max",
-      level: rawSpec.defaults.level ?? "max",
-      skill_level: rawSpec.defaults.skill_level ?? 7,
-      mastery: rawSpec.defaults.mastery ?? 0,
-      module: rawSpec.defaults.module ?? null,
-      trust: rawSpec.defaults.trust ?? 200,
-      potential: rawSpec.defaults.potential ?? 1,
-    };
-  }
+  // 导入时按规格补齐缺省练度，避免改变已有编队。
+  const defaults = rawSpec.defaults ?? {};
+  state.defaults = {
+    elite: defaults.elite ?? "max",
+    level: defaults.level ?? "max",
+    skill_level: defaults.skill_level ?? 7,
+    mastery: defaults.mastery ?? 0,
+    module: defaults.module ?? null,
+    trust: defaults.trust ?? 200,
+    potential: defaults.potential ?? 1,
+  };
 
   const flagDefs = Array.isArray(descriptor?.ui?.operator_flags)
     ? descriptor.ui.operator_flags

@@ -82,6 +82,18 @@ def _module_search_text(module):
     return " ".join(descriptions), " ".join(boards)
 
 
+def _module_summary(module):
+    return {
+        "id": module["id"],
+        "name": module["name"],
+        "unlock_phase": module["unlock_phase"],
+        "unlock_level": module["unlock_level"],
+        "max_level": module["max_level"],
+        "selectable": module["selectable"],
+        "is_special": bool((module.get("raw") or {}).get("isSpecialEquip")),
+    }
+
+
 def operator_rows(data, *, query=None, profession=None, position=None):
     projection = getattr(data, "operator_projection", None)
     if projection is not None:
@@ -112,18 +124,7 @@ def operator_rows(data, *, query=None, profession=None, position=None):
                 if (skill_id := skill["skillId"]) in skills
             ],
             "modules": [
-                {
-                    field: data["modules"][module_id][field]
-                    for field in (
-                        "id",
-                        "name",
-                        "unlock_phase",
-                        "unlock_level",
-                        "max_level",
-                        "selectable",
-                    )
-                }
-                for module_id in row["module_ids"]
+                _module_summary(data["modules"][mid]) for mid in row["module_ids"]
             ],
         }
 

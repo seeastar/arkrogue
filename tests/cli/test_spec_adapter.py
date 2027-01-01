@@ -166,6 +166,22 @@ def rules_catalog():
 
 
 class SpecTests(unittest.TestCase):
+    def test_only_inherited_potential_is_capped(self):
+        catalog = fixture_catalog()
+        catalog.data["operators"]["fixture_operator"]["max_potential"] = 1
+        spec = fixture_spec()
+        spec["defaults"] = {"potential": 6}
+        result = inspect_spec(spec, catalog)
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertEqual(result["battle_input"]["operators"][0]["potential_rank"], 0)
+        self.assertEqual(result["summary"]["operators"][0]["potential"], 1)
+        self.assertEqual(result["warnings"][0]["path"], "/operators/0/potential")
+
+        spec["operators"][0]["potential"] = 6
+        result = inspect_spec(spec, catalog)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["errors"][0]["path"], "/operators/0/potential")
+
     def test_chinese_names_and_overrides_freeze_without_mutating_spec(self):
         spec = fixture_spec()
         original = copy.deepcopy(spec)

@@ -3954,6 +3954,27 @@ class ResourcePlanningTests(unittest.TestCase):
                         "缺少召唤分支：dyjsww_summon_hard", planner.issues[0]["reason"]
                     )
 
+    def test_sarkaz_shield_requires_the_selected_map_branch(self):
+        from arkrogue.spec.topics.effects import enemy_blackboard
+
+        branch = "spawn_skzddd_hard"
+        feature = enemy_blackboard(
+            "enemy_2082_skzdd", "branch_id", branch, skill="SpawnToken_S2"
+        )
+        for available in (False, True):
+            planner = Planner({}, {}, None, None, None, Path("unused"), "unused")
+            planner.level_data = {
+                "branches": {branch: {"phases": []}} if available else {}
+            }
+            planner.features([{"id": "entry", "features": [feature]}])
+            if available:
+                self.assertFalse(planner.issues)
+                self.assertEqual(
+                    planner.feature_classifications[0]["target_branch"], branch
+                )
+            else:
+                self.assertIn("缺少召唤分支", planner.issues[0]["reason"])
+
     def test_enemy_blackboard_override_missing_required_keys_is_noop(self):
         records = [
             {

@@ -104,7 +104,7 @@ arkr storage --budget-mib 2048 --apply
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `--state <目录>` | 路径 | 见“数据目录” | 指定材料、缓存、运行目录和归档根目录，可放在子命令前或后 |
-| `--extension <主题>` | 枚举 | 无 | 为本次命令按需启用集成战略主题 1–4 扩展（`rogue_1`、`rogue_2`、`rogue_3`、`rogue_4`），须放在子命令前；首次使用时自动从固定材料构建对应主题目录 |
+| `--extension <主题>` | 枚举 | 无 | 为本次命令按需启用集成战略主题 1–3 扩展（`rogue_1`、`rogue_2`、`rogue_3`），须放在子命令前；首次使用时自动从固定材料构建对应主题目录 |
 
 ### 1. `setup` — 初始化客户端材料与运行环境
 
@@ -137,7 +137,7 @@ arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validat
 
 `status` 显示数据目录、启用的材料、Unity 运行时、已注册与已构建主题和常驻会话。它可以在初始化前运行。
 
-`catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。主题 5 和主题 6 均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
+`catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。主题 4、主题 5 和主题 6 均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
 
 `catalog operator token_10057_svash2_eagle3 --json` 可直接查询召唤物的最高阶段满级基础属性、天赋和技能。`catalog operator` 查询干员时和 `brief --roster-options` 都会列出关联的 `tokens`。部署目标是原表提示，部署位标志缺失时 `consumes_deploy_limit` 为 `null`。技能的 `can_manual_stop` 表示描述中是否明确提到可手动停止，`ammo_count` 提供能从技能参数识别的弹药数。实战以手牌、技能状态和部署检查为准。
 
@@ -396,16 +396,15 @@ arkrogue normal <关卡标识或编号> --op <干员[:技能序号]> [--op ...] 
 - **`stages`**：`--mode normal`（默认）读取已签名 `stage_table` 与资源索引，输出各状态计数（`indexed`、`story`、`special_mode`、`missing_level_id`、`missing_level_index`）。`--hard` 沿原表 `hardStagedId` 查找突袭变体；`--preview` 校验签名并返回地图网格、敌人与隐藏组预览。`--mode roguelike` 列出全部肉鸽主题的注册状态与地图索引计数，加 `--list` 可查看基础地图与替换地图。
 - **`normal`**：从公共目录编译干员编队，以原版默认战斗模式启动普通或突袭单场练习；支持 `--lua` 自动部署并校验 `.lua.json` 战报，支持 `--headless`、`--client-clock` / `--deterministic`、`--speed-scale`、`--runtime-config` 等全部运行参数。
 
-### 12. 集成战略主题 1–4 扩展（`--extension`）
+### 12. 集成战略主题 1–3 扩展（`--extension`）
 
-在子命令前指定 `--extension rogue_1|rogue_2|rogue_3|rogue_4` 即可按需启用前四个主题（傀影、水月、银凇、萨卡兹）的普通模式难度 0 单场战斗，配合 `catalog`、`validate`、`draft`、`run`、`serve`、`start`、`lua` 使用：
+在子命令前指定 `--extension rogue_1|rogue_2|rogue_3` 即可按需启用前三个主题（傀影、水月、银凇）的普通模式难度 0 单场战斗，配合 `catalog`、`validate`、`draft`、`run`、`serve`、`start`、`lua` 使用：
 
 ```powershell
 arkrogue --extension rogue_1 validate examples/rogue1-normal.json --json
-arkrogue --extension rogue_4 run examples/rogue4-normal.json --headless
 ```
 
-主题 1–4 的成长节点、覆盖值、替换地图、分队/藏品与随机出怪配置详见[单场规格参数](battle-spec.md)。
+`rogue_4`（萨卡兹的无终奇语）已作为内置主题直接支持，详见[萨卡兹的无终奇语单场规则](../development/topics/rogue-4.md)。主题 1–3 的成长节点、覆盖值、替换地图、分队/藏品与随机出怪配置详见[单场规格参数](battle-spec.md)。
 
 ## 输出与排查
 

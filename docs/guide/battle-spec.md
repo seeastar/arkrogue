@@ -2,6 +2,8 @@
 
 `arkrogue-spec-v1` 是 ArkRogue 的自包含单场集成战略配置 JSON 格式。机器校验定义见 [battle-spec.schema.json](../../schemas/cli/battle-spec.schema.json)，完整可运行示例见 [examples/](../../examples)。
 
+主题 4 请参阅[萨卡兹参数与支持范围](../development/topics/rogue-4.md)和[单场示例](../../examples/rogue4-normal.json)。
+
 主题 5 使用同一套公共配置。请参阅[界园参数与支持范围](../development/topics/rogue-5.md)和[难度 9 示例](../../examples/rogue5-normal.json)。
 
 ---
@@ -78,10 +80,12 @@
 | `trust` | `defaults` / `operators[]` | 否 | 整数 `0`–`200` | `200` | 信赖百分比 |
 | `potential` | `defaults` / `operators[]` | 否 | 整数 `1`–`6` | `1` | 潜能等级 |
 
-### 覆盖与夹紧规则
+界面新建编队或切换主题时，默认使用最高精英阶段、满级、技能 7 级、专精 3、信赖 200、潜能 6 和自动最高常规模组。导入规格时，省略的字段沿用上表默认值。特限模组需要手动指定。
+
+### 覆盖与上限规则
 
 1. **优先级**：`arkrogue run` 命令行覆盖参数（`--level` / `--mastery` / `--module` / `--trust`）> `operators[]` 单干员字段 > `defaults` 全局默认 > 干员默认练度。
-2. 来自 `defaults` 的 `skill_level` 与 `mastery` 超过本场可用上限时，会降至实际可用值并发出警告。单干员显式填写的数值超限时会阻断开战。
+2. 从 `defaults` 继承的 `skill_level`、`mastery` 和 `potential` 超过干员可用上限时，会降至实际可用值并发出警告。单干员显式填写的数值超限时会阻断开战。
 3. **`module` 三种写法**：
    - `0` 或 `null`：关闭模组；
    - `"max"`：自动选取目录中第一个满足当前精英化与等级解锁条件的常规模组，并设为最高等级（无符合条件模组时退回无模组）；
@@ -134,9 +138,17 @@
 
 主题 6 的区域累计、藏品与零件入场效果见[黑流树海规则](../development/topics/rogue-6.md)。
 
-### 主题 1–4（`rogue_1` 至 `rogue_4`，难度 0 扩展）
+### 主题 4（萨卡兹的无终奇语）
 
-通过 `--extension rogue_1|rogue_2|rogue_3|rogue_4` 启用前四个主题时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)、[水月](../../examples/rogue2-normal.json)、[银凇](../../examples/rogue3-normal.json)、[萨卡兹](../../examples/rogue4-normal.json)。
+`rogue_4` 支持常规行动难度 0 至 18。省略 `topic.variant` 时默认使用最新替换图，填 `0` 可指定原图。宝箱位置、天灾年代的额外年代之刺和构想召唤取决于所选地图。
+
+携带诡谲断章专属藏品时须填写 `topic.exploration.zone_id`。普通区域只计入「论断」层数，断章区域还会启用专属效果。切换区域时保留规格中的完整藏品列表。
+
+`topic.fragment.carry_operators` 最多指定 3 名参战干员。普通规格与冻结输入超限都会被拒绝。导入旧规格后可自行取消多选的干员，再生成战斗输入。历史重构「土石遗骨」仅影响探索，勾选后不会改变 `topic.fragment.count`。详见[萨卡兹单场规则](../development/topics/rogue-4.md)和[规格示例](../../examples/rogue4-normal.json)。
+
+### 主题 1–3（`rogue_1` 至 `rogue_3`，难度 0 扩展）
+
+通过 `--extension rogue_1|rogue_2|rogue_3` 启用前三个主题时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)、[水月](../../examples/rogue2-normal.json)、[银凇](../../examples/rogue3-normal.json)。
 
 | 字段 | 类型 | 缺省行为 | 说明 |
 | --- | --- | --- | --- |
@@ -144,7 +156,7 @@
 | `topic.development_override` | 对象 | 不覆盖 | 逐项替换成长节点合计值，允许键为 `attack_percent`、`defense_percent`、`hp_percent`、`deployment_slots`（均为非负整数）；未指定字段沿用原表重建结果 |
 | `topic.variant` | 非负整数 | `0` | 地图变体序号：`0` 使用基础地图，`1` 起按原表 `levelReplaceIds` 顺序选择替换地图，越界时战前报错 |
 
-主题 1–4 同样支持顶层 `squad`、`relics`（编号或唯一中文名）、`entry.random_targets`、`entry.char_buffs`、`entry.initial_cost`、`entry.hp/max_hp/shield/gold/remain_population`，以及按所选地图变体验证的 `special_enemies` 与 `random_spawns`。暂不支持 `box_layout` 与 `emergency_operators`。
+主题 1–3 同样支持顶层 `squad`、`relics`（编号或唯一中文名）、`entry.random_targets`、`entry.char_buffs`、`entry.initial_cost`、`entry.hp/max_hp/shield/gold/remain_population`，以及按所选地图变体验证的 `special_enemies` 与 `random_spawns`。暂不支持 `box_layout` 与 `emergency_operators`。
 
 ---
 
