@@ -14,14 +14,7 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "battle_input": {
-      "oneOf": [
-        {
-          "$ref": "../player/battle-input.schema.json"
-        },
-        {
-          "$ref": "../player/normal-battle-input.schema.json"
-        }
-      ]
+      "type": "object"
     },
     "resource_plan": {
       "$ref": "../assets/plan.schema.json"

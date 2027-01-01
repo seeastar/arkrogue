@@ -1,8 +1,6 @@
 # Player v1 契约
 
-请求和响应使用 UTF-8。冻结输入绑定材料版本、目录和来源清单的 SHA-256。`run --frozen` 与 `start --frozen` 使用相同的材料核对和资源准备流程。[规格定义](../../schemas/cli/battle-spec.schema.json) · [冻结输入](../../schemas/player/battle-input.schema.json) · [普通关卡冻结输入](../../schemas/player/normal-battle-input.schema.json) · [示例负载](../../schemas/player/examples.json)
-
-普通关卡单场战斗使用 `arkplayer-normal-battle-input-v1`（[normal-battle-input.schema.json](../../schemas/player/normal-battle-input.schema.json)），仅携带 `stage`（含 `difficulty` 与 `diff_group`）、`operators`、`seed` 及可选 `rune_packages`，不含 `roguelike` 与 `stage.node_type`。`catalog_sha256` 绑定公共目录摘要，原生 Player 以原版 `GameModeMeta.DEFAULT` 启动，跳过肉鸽表加载与肉鸽界面插件。
+请求和响应使用 UTF-8。冻结输入绑定材料版本、目录和来源清单的 SHA-256。`run --frozen` 与 `start --frozen` 使用相同的材料核对和资源准备流程。[规格定义](../../schemas/cli/battle-spec.schema.json) · [冻结输入](../../schemas/player/battle-input.schema.json) · [示例负载](../../schemas/player/examples.json)
 
 冻结输入的 `roguelike.topic_id` 由主题注册表选择，原生 Player 加载原版主题表时按编号核对。`roguelike.entry` 保存通用入场状态。`roguelike.topic_entry` 可省略，或按需提供零件库存、风向、临时干员、敌人生命比例和主题外层效果。零件库存的估值可为 `null`，原生 Player 仅在给定具体数值时覆盖估值。主题 6 编译器会校验使用估值的藏品或分队。
 
@@ -25,5 +23,7 @@
 [空过侦察启动请求](../../schemas/player/scout-start.schema.json)通过现有 `start` 提交准备记录路径和位置采样间隔，采集器只在该场生效。[Lua 战术脚本启动请求](../../schemas/player/lua-session-start.schema.json)同样通过现有 `start` 提交准备记录路径与脚本路径/SHA-256，在 Native Lua 5.4 沙箱内按逻辑帧执行并在归档旁输出 `.lua.json` 战报。`lua_script.params_json` 可选，值为最多 32 KiB 的 UTF-8 JSON 对象字符串。脚本提前中止沿用会话结束流程，归档保留 `user_ended`，Lua 战报通过 `outcome=aborted` 和 `aborted.frame/reason` 区分脚本早停。普通启动、作战轴与回放的请求格式不变。
 
 资源增量接入核对当前库存、材料与文件身份。终局记录保留本场输入的身份，作战记录保存原版操作日志及回放所需状态，狭路相逢的作战记录包含选敌确认帧。[资源请求](../../schemas/assets/request.schema.json) · [资源计划](../../schemas/assets/plan.schema.json) · [资源清单](../../schemas/player/prepared-resources.schema.json) · [资源增量](../../schemas/player/resource-delta.schema.json) · [会话启动](../../schemas/player/session-start.schema.json) · [会话结果](../../schemas/player/session-result.schema.json) · [作战记录](../../schemas/player/operation-record.schema.json)
+
+[回放启动请求](../../schemas/player/replay-start.schema.json)沿用 `start` 提交本机准备记录的绝对路径、主题、关卡、原版操作日志和可选的选敌确认帧。Player 核对主题与关卡后，使用日志中的随机种子启动代理指挥；狭路相逢必须提供 `duel_confirmation.frame`，其他关卡须省略 `duel_confirmation`。有头手操自然结算后，Player 在会话结果文件名后追加 `.ops.json` 保存操作记录，供宿主按会话编号合成[便携回放包](../../schemas/cli/replay-bundle.schema.json)。操作记录捕获失败会写入启动日志，不影响会话结果归档与格式。
 
 命令和 Python 客户端用法见[自动化](automation.md)。

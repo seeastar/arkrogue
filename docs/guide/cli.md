@@ -215,7 +215,27 @@ arkrogue run (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --op
 arkrogue run --stage ro6_n_1_2 --op 维什戴尔:3
 ```
 
-### 5. `serve` — 启动常驻 Player 等待多场提交
+### 5. `replay` — 保存、导出与回放
+
+有窗口的手操作战在胜利或失败后自动保存最近 5 场，位于当前数据目录的 `records/replays/auto/`。手动结束、无头运行、侦察、Lua、作战轴和回放不会占用名额。永久记录位于 `records/replays/saved/`，不随自动记录清理。可在 [Web UI](web-ui.md) 重命名、删除或下载记录。
+
+```powershell
+arkrogue replay --list --json
+arkrogue replay --save --name 圆石技艺练习
+arkrogue replay --latest --axis
+arkrogue replay --id <记录编号> --guide-out battle.axis.md
+arkrogue replay battle.replay.json --dry-run --json
+arkrogue replay battle.replay.json
+arkrogue replay --latest --pid 1234
+```
+
+省略来源默认使用最近的自动记录。`--id` 使用列表中的完整编号。`--save` 可以指定自动记录编号，也可以直接提供外部回放文件。`--axis` 打印 Markdown，`--guide-out` 将操作轴导出到指定文件。两项都可以离线使用，日常保存只生成一个 [回放包](../../schemas/cli/replay-bundle.schema.json)。
+
+跨机时复制 `.replay.json`，目标机需要准备相应主题材料。先用 `--dry-run` 预检。带规格的记录会以固化种子在本机重新编译，仅含冻结输入的记录要求材料身份一致。直接回放会打开单场窗口，指定 `--pid` 则提交给同主题的空闲常驻窗口。扩展主题需要在命令前加 `--extension rogue_1`。
+
+原版代理回放部署、撤退、技能和狭路相逢选敌确认，不重放暂停、倍速与视角。操作时间是战斗逻辑时间，表中帧号按每秒 30 帧估算。同一时间戳的连续操作会标注提醒。同帧多次操作或暂停切卡可能改变顺序或延后一帧，热更新差异也可能改变结果。
+
+### 6. `serve` — 启动常驻 Player 等待多场提交
 
 ```powershell
 arkrogue serve [--detach [--count N]] [--topic <主题编号>] [--spec <spec.json> | --frozen <battle-input.json>] [--headless | --review-result] [--speed-scale <倍率>]
@@ -241,7 +261,7 @@ arkrogue serve [--detach [--count N]] [--topic <主题编号>] [--spec <spec.jso
 
 常驻 Player 在启动时绑定主题。同一主题可以连续换关。已构建多个主题时，启动空闲会话用 `--topic` 选定主题。
 
-### 6. `start` — 向常驻 Player 提交下一场战斗
+### 7. `start` — 向常驻 Player 提交下一场战斗
 
 ```powershell
 arkrogue start (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --op <干员[:技能]>) [--pid <PID>] [--strict] [--dry-run] [--json]
@@ -256,7 +276,7 @@ arkrogue start (<spec.json> | --frozen <battle-input.json> | --stage <关卡> --
 | `--dry-run` | 否 | 开关 | 只校验输入，可省略 `--pid` |
 | `--json` | 否 | 开关 | 空跑或校验拒绝时，以 JSON 输出完整报告 |
 
-### 7. `session` — 管理托管会话生命周期
+### 8. `session` — 管理托管会话生命周期
 
 ```powershell
 arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
@@ -272,7 +292,7 @@ arkrogue session [--pid <PID>] <status | end | restart | quit> [--json]
 | `--json` | 输出 JSON（`session` 默认即输出 JSON） |
 
 
-### 8. `brief` 与 `scout` — 战前简报与空过侦察
+### 9. `brief` 与 `scout` — 战前简报与空过侦察
 
 ```powershell
 arkrogue brief ro6_n_1_2 --json
@@ -323,7 +343,7 @@ arkrogue calc skill .local/brief.json --op <干员> --deploy-at 10 --waves 18-21
 
 费用事件接受 JSON 数组或文件，如 `[{"type":"deploy","id":"桃金娘","at":0}]`。时间单位为秒。战术计算基于面板估算，动态增益、弹药消耗和实际索敌需要在战斗中核实。
 
-### 9. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
+### 10. `lua` — Native 内嵌 Lua 5.4 战术脚本与复验
 
 ```powershell
 arkrogue lua run strategy.lua --spec examples/rogue6-normal.json --headless --out .local/lua-report.json --guide-out .local/guide.md
@@ -377,24 +397,13 @@ arkrogue lua verify .local/report.json --spec .local/spec.json --standard-render
 
 `lua verify --mode replay` 默认按执行轴回放。`lua verify report.json --frozen input.json --mode script` 用原脚本和原参数动态复跑，可搭配 `--seeds`。动态微扰给每次操作增加 0 到 N 帧延迟，暂停批次仅在入口延迟一次。定帧微扰遇到费用、冷却或部署上限导致的未就绪时最多等待 2N 帧。可用 `--script solve.lua --params "@params.json"` 指定原文件。脚本或参数与已有摘要不符时停止。复验汇总分别报告总尝试数、完整胜败局数、胜局数、零损失胜局数、动作错误数与不完整局数。通过率以所有尝试为分母，要求完整胜利且没有动作或断言错误，同种子无微扰复验还要求动作与关键终局状态一致。
 
-### 10. `ui` — 本地 Web 界面
+### 11. `ui` — 本地 Web 界面
 
 ```powershell
 arkrogue ui [--host 127.0.0.1] [--port 0] [--no-browser]
 ```
 
 启动本地回环 Web 服务用于浏览目录、配置单场规格与开战。`--host` 仅限本机回环地址（默认 `127.0.0.1`），`--port` 默认 `0`（自动分配空闲端口），`--no-browser` 启动服务但不自动打开系统浏览器。
-
-### 11. `stages` 与 `normal` — 普通关卡查询与单场运行
-
-```powershell
-arkrogue stages [--mode normal|roguelike] [--list]
-arkrogue stages <关卡标识或编号> [--hard] [--preview]
-arkrogue normal <关卡标识或编号> --op <干员[:技能序号]> [--op ...] [--hard] [--seed 0] [--lua <脚本>] [--headless]
-```
-
-- **`stages`**：`--mode normal`（默认）读取已签名 `stage_table` 与资源索引，输出各状态计数（`indexed`、`story`、`special_mode`、`missing_level_id`、`missing_level_index`）。`--hard` 沿原表 `hardStagedId` 查找突袭变体；`--preview` 校验签名并返回地图网格、敌人与隐藏组预览。`--mode roguelike` 列出全部肉鸽主题的注册状态与地图索引计数，加 `--list` 可查看基础地图与替换地图。
-- **`normal`**：从公共目录编译干员编队，以原版默认战斗模式启动普通或突袭单场练习；支持 `--lua` 自动部署并校验 `.lua.json` 战报，支持 `--headless`、`--client-clock` / `--deterministic`、`--speed-scale`、`--runtime-config` 等全部运行参数。
 
 ### 12. 集成战略主题 1 扩展（`--extension`）
 

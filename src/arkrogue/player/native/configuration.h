@@ -153,6 +153,13 @@ struct OperationRecordContext {
     bool use_record = false;
 };
 
+struct ReplaySessionContext {
+    std::string topic_id;
+    std::string stage_id;
+    std::string journal_json;
+    std::optional<std::uint32_t> duel_confirmation_frame;
+};
+
 struct TemporaryOperatorInput {
     OperatorInput character;
     std::int32_t player_instance_id;
@@ -213,6 +220,7 @@ struct BattleConfiguration {
     std::optional<GeneratedEffectsInput> generated_effects;
     std::optional<std::vector<PackedRuneInput>> rune_packages;
     std::optional<OperationRecordContext> operation_record;
+    std::optional<ReplaySessionContext> replay;
     unsigned scout_interval = 0;
     std::optional<LuaScriptContext> lua_script;
     std::optional<AxisSessionContext> axis;

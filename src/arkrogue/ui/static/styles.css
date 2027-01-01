@@ -130,6 +130,7 @@ code {
 
 .topbar-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1069,6 +1070,74 @@ dialog {
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+
+#replayDialog {
+  width: min(940px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+}
+
+#replayDialog[aria-busy="true"] button:not(.btn-icon) {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+#replayDialog h2 {
+  font-size: 15px;
+  margin: 18px 0 8px;
+}
+
+.replay-notice,
+.replay-guide blockquote {
+  margin: 0;
+  border-left: 3px solid var(--warn);
+  padding: 8px 12px;
+  background: var(--warn-soft);
+}
+
+.replay-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.replay-item .muted {
+  margin-top: 5px;
+}
+
+.replay-guide p {
+  margin: 8px 0;
+}
+
+.replay-guide .replay-detail {
+  margin: 4px 0 4px 18px;
+}
+
+.replay-table {
+  overflow-x: auto;
+}
+
+.replay-table table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-table th,
+.replay-table td {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  min-width: 4em;
+}
+
+.replay-table th {
+  background: var(--bg-subtle);
 }
 
 dialog:modal {

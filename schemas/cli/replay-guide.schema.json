@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["setup", "steps"],
+  "$defs": {
+    "section": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "operator": {
+      "type": "object",
+      "required": ["id", "name", "training", "potential_trust", "skill", "module", "notes"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "training": {"type": "string"},
+        "potential_trust": {"type": "string"},
+        "skill": {"type": "string"},
+        "module": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    },
+    "relic": {
+      "type": "object",
+      "required": ["name", "description"],
+      "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"}
+      }
+    }
+  },
+  "properties": {
+    "setup": {
+      "type": "object",
+      "required": [
+        "stage", "difficulty", "variant", "seed", "duel_confirmation_frame",
+        "squad", "relics", "operators", "entry", "topic_sections", "stage_overrides"
+      ],
+      "properties": {
+        "stage": {
+          "type": "object",
+          "properties": {"difficulty": {"type": "integer"}}
+        },
+        "grade": {"type": ["integer", "null"]},
+        "difficulty": {"type": "string"},
+        "variant": {"type": "string"},
+        "seed": {"type": "integer"},
+        "duel_confirmation_frame": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295},
+        "squad": {"type": "string"},
+        "relics": {"type": "array", "items": {"$ref": "#/$defs/relic"}},
+        "operators": {"type": "array", "items": {"$ref": "#/$defs/operator"}},
+        "entry": {"$ref": "#/$defs/section"},
+        "topic_sections": {"$ref": "#/$defs/section"},
+        "stage_overrides": {"$ref": "#/$defs/section"}
+      }
+    },
+    "steps": {
+      "type": "array",
+      "maxItems": 16384,
+      "items": {
+        "type": "object",
+        "required": [
+          "index", "timestamp", "clock", "approx_frame", "action", "char_id",
+          "target_name", "row", "col", "direction", "extra_info", "same_timestamp_as_prev"
+        ],
+        "properties": {
+          "index": {"type": "integer", "minimum": 1},
+          "timestamp": {"type": "number", "minimum": 0},
+          "clock": {"type": "string"},
+          "approx_frame": {"type": "integer", "minimum": 0},
+          "action": {"type": "string"},
+          "char_id": {"type": "string"},
+          "target_name": {"type": "string"},
+          "row": {"type": "integer"},
+          "col": {"type": "integer"},
+          "direction": {"type": "string"},
+          "extra_info": {"type": ["string", "null"]},
+          "same_timestamp_as_prev": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

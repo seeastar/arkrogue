@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import copy
 import hashlib
+import json
 import threading
 import time
 from pathlib import Path
@@ -842,15 +843,27 @@ class ArkRogue:
             battle_input=snapshot,
         )
 
-    def _frozen(self, request):
+    def _validated_request(self, request):
         result = self.validate_request(request)
         if not result["valid"]:
             first = result["errors"][0]
             raise DomainError(first["message"], code=first["code"], path=first["path"])
-        return result["battle_input"]
+        return result
+
+    def _frozen(self, request):
+        return self._validated_request(request)["battle_input"]
 
     def _start(
-        self, host, resources, version, request, topic_id, *, axis=None, **caches
+        self,
+        host,
+        resources,
+        version,
+        request,
+        topic_id,
+        *,
+        axis=None,
+        captures=None,
+        **caches,
     ):
         from arkrogue.assets.planning.mode_spec import battle_resource_mode
         from arkrogue.core.battle_wire import encode_battle_input
@@ -873,12 +886,22 @@ class ArkRogue:
             )
             host.forget_preparations([record])
             host.connect(record, self.progress, input_key=input_key)
+        if request.get("replay") is not None:
+            return host.start(record, replay=request["replay"])
         if request.get("lua_script") is not None:
             return host.start(record, lua_script=request["lua_script"])
         if request.get("scout_interval") is not None:
             return host.start(record, scout_interval=request["scout_interval"])
         if axis is None:
-            return host.start(record)
+            accepted = host.start(record)
+            if captures is not None and "roguelike" in frozen:
+                original = (
+                    request["value"]
+                    if request["kind"] == "spec"
+                    else request.get("source_spec")
+                )
+                captures[accepted["session"]] = (frozen, original)
+            return accepted
         from arkrogue.core.wire_ids import INPUT_FILE_LIMIT
         from arkrogue.player.axis import load_axis_json
 
@@ -1522,11 +1545,20 @@ class ArkRogue:
 
         self._run(request, publish=dispatch, resident=False, **flags)
 
-    def run(self, spec=None, *, frozen=None, publish=None, pause=False, **flags):
+    def run(
+        self,
+        spec=None,
+        *,
+        frozen=None,
+        source_spec=None,
+        publish=None,
+        pause=False,
+        **flags,
+    ):
         if pause and not flags.get("control"):
             raise ValueError("--pause-on-start 需要 --enable-control")
         self._run(
-            _battle_request(spec, frozen),
+            {**_battle_request(spec, frozen), "source_spec": source_spec},
             publish=publish,
             resident=False,
             pause=pause,
@@ -1541,9 +1573,152 @@ class ArkRogue:
         )
         self._run(request, publish=publish, resident=True, topic_id=topic_id, **flags)
 
-    def start(self, spec=None, *, frozen=None, pid=None):
+    def start(self, spec=None, *, frozen=None, pid=None, source_spec=None):
         snapshot = self._frozen(_battle_request(spec, frozen))
-        return self.session("start", pid=pid, kind="frozen", value=snapshot)
+        source = spec if spec is not None else source_spec
+        return self.session(
+            "start",
+            pid=pid,
+            kind="frozen",
+            value=snapshot,
+            **({"source_spec": source} if source is not None else {}),
+        )
+
+    def _archive_replay(self, path, frozen, spec):
+        from arkrogue.core.layout import os_path
+        from arkrogue.player.replay_bundle import make_replay_bundle, save_auto_replay
+        from arkrogue.replay_context import build_session_guide
+
+        ops = os_path(str(path) + ".ops.json")
+        if not ops.is_file():
+            return
+        outcome = json.loads(os_path(path).read_bytes())["outcome"]
+        if outcome not in ("win", "lose"):
+            return
+        replay = json.loads(ops.read_bytes())
+        if spec is not None:
+            spec = dict(spec, seed=frozen["roguelike"]["seed"])
+        result = self._validated_request(
+            _battle_request(spec, None if spec else frozen)
+        )
+        guide = build_session_guide(
+            self, replay, spec=spec, frozen=frozen, summary=result["summary"]
+        )
+        bundle = make_replay_bundle(
+            replay,
+            frozen=frozen,
+            spec=spec,
+            guide=guide,
+            topic_name=self._topic(frozen["roguelike"]["topic_id"]).NAME,
+            outcome=outcome,
+            profile=self._version().adapter_profile,
+        )
+        return save_auto_replay(self.state, bundle)
+
+    def list_replays(self):
+        from arkrogue.player.replay_bundle import list_replays
+
+        return list_replays(self.state)
+
+    def get_replay(self, bucket, replay_id=None):
+        from arkrogue.player.replay_bundle import load_replay
+
+        return load_replay(self.state, bucket, replay_id)
+
+    def save_permanent_replay(self, bundle, *, name=None):
+        from arkrogue.player.replay_bundle import save_permanent_replay
+
+        return save_permanent_replay(self.state, bundle, name=name)
+
+    def promote_auto_replay(self, auto_id=None, *, name=None):
+        from arkrogue.player.replay_bundle import promote_auto_replay
+
+        return promote_auto_replay(self.state, auto_id, name=name)
+
+    def rename_permanent_replay(self, replay_id, name):
+        from arkrogue.player.replay_bundle import rename_permanent_replay
+
+        return rename_permanent_replay(self.state, replay_id, name)
+
+    def delete_replay(self, bucket, replay_id):
+        from arkrogue.player.replay_bundle import delete_replay
+
+        return delete_replay(self.state, bucket, replay_id)
+
+    def render_replay_guide(self, bundle):
+        from arkrogue.player.replay_bundle import (
+            validate_replay_bundle,
+            format_guide_filename,
+        )
+        from arkrogue.player.replay_guide import (
+            build_replay_guide,
+            render_replay_guide_markdown,
+        )
+
+        validate_replay_bundle(bundle)
+        if "guide" not in bundle:
+            try:
+                guide = build_replay_guide(
+                    bundle["replay"], spec=bundle["spec"], frozen=bundle["frozen"]
+                )
+            except (KeyError, TypeError, AttributeError, IndexError) as error:
+                raise ValueError(
+                    "回放配置无法还原操作轴，请核对主题选项和编队"
+                ) from error
+            bundle = dict(bundle, guide=guide)
+        return dict(
+            guide=bundle["guide"],
+            markdown=render_replay_guide_markdown(bundle),
+            filename=format_guide_filename(bundle),
+        )
+
+    def _compile_replay(self, bundle):
+        from arkrogue.player.replay_bundle import (
+            validate_replay_bundle,
+            check_replay_compatibility,
+        )
+
+        validate_replay_bundle(bundle)
+        result = self._validated_request(
+            _battle_request(bundle["spec"], bundle["frozen"])
+        )
+        frozen = result["battle_input"]
+        warnings = check_replay_compatibility(bundle, frozen, self._version())
+        return frozen, result["summary"], warnings
+
+    def inspect_replay(self, bundle):
+        from arkrogue.replay_context import build_session_guide
+
+        frozen, summary, warnings = self._compile_replay(bundle)
+        if "guide" not in bundle:
+            spec = bundle["spec"]
+            guide = build_session_guide(
+                self,
+                bundle["replay"],
+                spec=spec,
+                frozen=frozen,
+                summary=summary,
+            )
+            bundle = dict(bundle, guide=guide)
+        return dict(self.render_replay_guide(bundle), warnings=warnings)
+
+    def start_replay(self, bundle, *, pid=None):
+        frozen, _, warnings = self._compile_replay(bundle)
+        result = self.session(
+            "start", pid=pid, kind="frozen", value=frozen, replay=bundle["replay"]
+        )
+        return dict(result, warnings=warnings)
+
+    def run_replay(self, bundle, *, publish=None, **flags):
+        frozen, _, warnings = self._compile_replay(bundle)
+        for warning in warnings:
+            self.progress(warning)
+        self._run(
+            dict(kind="frozen", value=frozen, replay=bundle["replay"]),
+            publish=publish,
+            resident=False,
+            **flags,
+        )
 
     def session(self, action="status", *, pid=None, all_sessions=False, **data):
         if all_sessions:
@@ -1650,6 +1825,8 @@ class ArkRogue:
                 if topic_id is not None and topic_id != actual_topic:
                     raise ValueError("指定主题与战斗输入的主题不一致")
                 topic_id = actual_topic
+                if request["kind"] == "spec":
+                    request = {**request, "source_spec": request["value"]}
                 if request["kind"] != "normal":
                     request = {**request, "kind": "frozen", "value": frozen}
             elif topic_id != NORMAL_MODE:
@@ -1678,6 +1855,10 @@ class ArkRogue:
                             )
                         axis["identity"]["pid"] = host.snapshot()["pid"]
 
+                    captures = (
+                        {} if not flags.get("headless") and batch is None else None
+                    )
+
                     def start(value):
                         return self._start(
                             host,
@@ -1686,6 +1867,7 @@ class ArkRogue:
                             value,
                             topic_id,
                             axis=axis,
+                            captures=captures,
                             **caches,
                         )
 
@@ -1712,6 +1894,7 @@ class ArkRogue:
                                 publish,
                                 pause=pause,
                                 review=flags.get("review", False),
+                                captures=captures,
                                 battle_timeout=battle_timeout,
                             )
                         except BaseException:
@@ -1751,6 +1934,7 @@ class ArkRogue:
         *,
         pause,
         review,
+        captures=None,
         battle_timeout=None,
     ):
         from arkrogue.player.protocol import PlayerState
@@ -1768,6 +1952,21 @@ class ArkRogue:
         while not endpoint.closing:
             status = host.refresh(confirm_failure=not review)
             current = status["state"]
+            if endpoint.restart_from is not None:
+                previous = endpoint.restart_from
+                endpoint.restart_from = None
+                if captures and previous in captures:
+                    captures[previous + 1] = captures[previous]
+                if not resident:
+                    session = previous + 1
+            if captures and status.get("last_record"):
+                archived = status.get("last_record_session")
+                if archived in captures:
+                    frozen, source = captures.pop(archived)
+                    try:
+                        self._archive_replay(status["last_record"], frozen, source)
+                    except Exception as error:
+                        self.progress(f"战斗已归档，自动保存回放失败：{error}")
             if current == PlayerState.Failed or (current == "stopped" and not resident):
                 raise host.failure(
                     status.get("request_error") or "Player 在归档前停止",

@@ -37,12 +37,55 @@ def validator(name):
 
 
 def validate(name, value, *, code="contract.invalid"):
-    error = next(validator(name).iter_errors(value), None)
+    _validate(validator(name), value, code)
+
+
+def _validate(contract, value, code):
+    error = next(contract.iter_errors(value), None)
     if error is not None:
         path = "/" + "/".join(str(part) for part in error.absolute_path)
         raise DomainError(
             f"{path}：{error.message}", code=code, path=path, phase="contract"
         )
+
+
+@lru_cache(maxsize=1)
+def _normal_contract():
+    from arkrogue.core.wire_ids import NORMAL_BATTLE_INPUT_SCHEMA
+
+    battle = validator("player/battle-input.schema.json")
+    stage = {key: {"type": "string"} for key in ("id", "name", "code", "level_id")}
+    stage["difficulty"] = {"type": "integer", "enum": [0, 1, 2, 4, 8, 15]}
+    stage["diff_group"] = {"type": "integer", "enum": [0, 1, 2, 4, 7]}
+    shared = (
+        "material_version",
+        "source_manifest_sha256",
+        "catalog_sha256",
+        "config_sha256",
+        "operators",
+        "rune_packages",
+    )
+    properties = {
+        key: {"$ref": f"{battle.schema['$id']}#/properties/{key}"} for key in shared
+    }
+    properties.update(
+        schema={"const": NORMAL_BATTLE_INPUT_SCHEMA},
+        stage={
+            "type": "object",
+            "properties": stage,
+            "required": list(stage),
+            "additionalProperties": False,
+        },
+        seed={"type": "integer", "minimum": 0, "maximum": 2147483647},
+    )
+    return battle.evolve(
+        schema={
+            "type": "object",
+            "properties": properties,
+            "required": [key for key in properties if key != "rune_packages"],
+            "additionalProperties": False,
+        }
+    )
 
 
 def validate_battle_input(value):
@@ -51,13 +94,10 @@ def validate_battle_input(value):
     normal = (
         isinstance(value, dict) and value.get("schema") == NORMAL_BATTLE_INPUT_SCHEMA
     )
-    validate(
-        "player/normal-battle-input.schema.json"
-        if normal
-        else "player/battle-input.schema.json",
-        value,
-        code="configuration.frozen_input_invalid",
+    contract = (
+        _normal_contract() if normal else validator("player/battle-input.schema.json")
     )
+    _validate(contract, value, "configuration.frozen_input_invalid")
 
 
 BOX_TYPES = {

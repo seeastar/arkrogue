@@ -138,8 +138,8 @@ class _StubService:
             ]
         }
 
-    def start(self, spec=None, *, frozen=None, pid=None):
-        self.calls.append(("start", frozen, pid))
+    def start(self, spec=None, *, frozen=None, pid=None, source_spec=None):
+        self.calls.append(("start", frozen, pid, source_spec))
         return {"result": "accepted", "session": 7}
 
     def session(self, action="status", *, pid=None, **data):
@@ -320,6 +320,15 @@ class UiServerTests(unittest.TestCase):
         payload = json.loads(raw)
         self.assertFalse(payload["rejected"])
         self.assertEqual(payload["accepted"]["session"], 7)
+        self.assertEqual(
+            self.service.calls[-1],
+            (
+                "start",
+                self.service.validation_result["battle_input"],
+                4321,
+                {"stage": "ro6_n_1_2"},
+            ),
+        )
 
     def test_operator_attributes_route_validates_and_forwards(self):
         status, _, _ = self._request(
@@ -692,7 +701,7 @@ class UiServerTests(unittest.TestCase):
         started = threading.Event()
         release = threading.Event()
 
-        def blocking_start(spec=None, *, frozen=None, pid=None):
+        def blocking_start(spec=None, *, frozen=None, pid=None, source_spec=None):
             started.set()
             release.wait(timeout=5)
             return {"result": "accepted", "session": 9}

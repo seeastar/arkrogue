@@ -95,6 +95,21 @@ class NormalBattleTests(TestCase):
             ValidatedConfiguration.from_frozen(
                 {**first, "stage": {**first["stage"], "diff_group": 3}}
             )
+        for field, value in (
+            ("stage", {**first["stage"], "difficulty": 3}),
+            ("stage", {**first["stage"], "node_type": 1}),
+            ("seed", 2**31),
+            ("config_sha256", "invalid"),
+            ("operators", []),
+            ("rune_packages", [{}]),
+        ):
+            with (
+                self.subTest(field=field, value=value),
+                self.assertRaises(DomainError) as error,
+            ):
+                ValidatedConfiguration.from_frozen({**first, field: value})
+            self.assertEqual(error.exception.code, "configuration.frozen_input_invalid")
+            self.assertTrue(error.exception.path.startswith(f"/{field}"))
         for invalid in (
             replace(stage, hard_predefined=True),
             replace(stage, level_indexed=False),
@@ -105,22 +120,26 @@ class NormalBattleTests(TestCase):
         with self.assertRaises(ValueError):
             build(stage, -1)
 
-    def test_cli_parses_stages_normal_and_extension_flags(self):
+    def test_cli_frozen_inputs_and_extension_flags(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
         from arkrogue.cli.app import _parser
+        from arkrogue.core.contracts import SCHEMAS
 
         parser = _parser()
-        args = parser.parse_args(
-            ["normal", "main_01-07", "--op", "维什戴尔:3", "--hard", "--headless"]
+        for command in ("normal", "stages"):
+            with self.subTest(command=command), redirect_stderr(StringIO()):
+                self.assertNotIn(command, parser.format_help())
+                with self.assertRaises(SystemExit):
+                    parser.parse_args([command])
+        self.assertFalse((SCHEMAS / "player/normal-battle-input.schema.json").exists())
+        for command in ("run", "start", "serve"):
+            args = parser.parse_args([command, "--frozen", "input.json"])
+            self.assertEqual(args.frozen.name, "input.json")
+        self.assertEqual(
+            parser.parse_args(["serve", "--topic", "normal"]).topic, "normal"
         )
-        self.assertEqual(args.command, "normal")
-        self.assertEqual(args.identifier, "main_01-07")
-        self.assertTrue(args.hard)
-        self.assertTrue(args.headless)
-
-        args = parser.parse_args(["stages", "--mode", "roguelike", "--list"])
-        self.assertEqual(args.command, "stages")
-        self.assertEqual(args.mode, "roguelike")
-        self.assertTrue(args.list)
 
         args = parser.parse_args(
             ["--extension", "rogue_1", "validate", "examples/rogue1-normal.json"]

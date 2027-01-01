@@ -6,6 +6,7 @@ inline constexpr int PlayerProtocolVersion = 1;
 inline constexpr unsigned int PlayerInputFileLimit = 1048576;
 inline constexpr std::string_view BattleInputSchema = "arkrogue-battle-input-v1";
 inline constexpr std::string_view NormalBattleInputSchema = "arkplayer-normal-battle-input-v1";
+inline constexpr std::string_view ReplayStartSchema = "arkrogue-replay-start-v1";
 inline constexpr std::string_view PlayerObservationSchema = "arkrogue-observation-v1";
 inline constexpr std::string_view PlayerDevChannelSchema = "arkrogue-dev-v1";
 inline constexpr std::string_view PreparedResourcesSchema = "arkrogue-prepared-resources-v1";

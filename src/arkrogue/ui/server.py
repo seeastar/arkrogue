@@ -137,14 +137,14 @@ class _UiRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _read_json_body(self):
+    def _read_json_body(self, limit=INPUT_FILE_LIMIT):
         raw_length = self.headers.get("Content-Length", "0")
         if not raw_length.isdecimal():
             raise ValueError("请求体长度无效")
         length = int(raw_length)
         if length == 0:
             return {}
-        if length > INPUT_FILE_LIMIT:
+        if length > limit:
             raise ValueError("请求体超出大小上限")
         raw = self.rfile.read(length)
         try:
@@ -187,6 +187,22 @@ class _UiRequestHandler(BaseHTTPRequestHandler):
 
         controller = self.server.controller
         try:
+            if path == "/api/replays" or path.startswith("/api/replays/"):
+                if not self._check_token():
+                    return
+                segments = path.split("/")[3:]
+                match segments:
+                    case []:
+                        result = controller.list_replays()
+                    case [bucket, replay_id] | [bucket, replay_id, "guide"]:
+                        result = controller.get_replay(
+                            bucket, unquote(replay_id), guide=len(segments) == 3
+                        )
+                    case _:
+                        self._send_json(404, {"error": "未知回放路径"})
+                        return
+                self._send_json(200, result)
+                return
             if path == "/api/status":
                 self._send_json(200, controller.status())
                 return
@@ -237,6 +253,12 @@ class _UiRequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         controller = self.server.controller
         try:
+            if path.startswith("/api/replays/"):
+                # A portable package also includes the spec and expanded guide.
+                payload = self._read_json_body(16 * INPUT_FILE_LIMIT)
+                action = path.removeprefix("/api/replays/")
+                self._send_json(200, controller.replay_action(action, payload))
+                return
             payload = self._read_json_body()
             if path == "/api/validate":
                 self._send_json(200, controller.validate_spec(payload))

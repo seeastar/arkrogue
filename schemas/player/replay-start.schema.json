@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "arkrogue-replay-start-v1" },
+    "prepared": { "type": "string", "minLength": 1 },
+    "topic_id": { "type": "string", "minLength": 1 },
+    "stage_id": { "type": "string", "minLength": 1 },
+    "journal": { "$ref": "operation-record.schema.json#/properties/journal" },
+    "duel_confirmation": { "$ref": "operation-record.schema.json#/properties/duel_confirmation" }
+  },
+  "required": ["schema", "prepared", "topic_id", "stage_id", "journal"]
+}

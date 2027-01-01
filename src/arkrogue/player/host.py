@@ -648,7 +648,7 @@ class PlayerHost:
 
     def _clear_start(self):
         if self._start_path:
-            self._start_path.unlink(missing_ok=True)
+            os_path(self._start_path).unlink(missing_ok=True)
             self._start_path = None
 
     def _new_start(self, kind):
@@ -668,6 +668,7 @@ class PlayerHost:
         axis=None,
         scout_interval=None,
         lua_script=None,
+        replay=None,
         checkpoint=lambda: None,
     ):
         with self._lock:
@@ -681,7 +682,27 @@ class PlayerHost:
                 raise ValueError("开战必须提供完整单场准备记录")
             self._clear_start()
             path = record
-            if lua_script is not None:
+            if replay is not None:
+                from arkrogue.core.contracts import validate
+                from arkrogue.core.wire_ids import REPLAY_START_SCHEMA
+
+                if (
+                    run is not None
+                    or use_record
+                    or any(x is not None for x in (axis, scout_interval, lua_script))
+                ):
+                    raise ValueError("回放不能与其他启动模式混用")
+                payload = {
+                    **copy.deepcopy(replay),
+                    "schema": REPLAY_START_SCHEMA,
+                    "prepared": str(record),
+                }
+                validate("player/replay-start.schema.json", payload)
+                for key in ("operationNames", "directionNames"):
+                    payload["journal"]["metadata"].pop(key, None)
+                path = self._new_start("replay")
+                atomic_json(path, payload, compact=True)
+            elif lua_script is not None:
                 if (
                     run is not None
                     or use_record

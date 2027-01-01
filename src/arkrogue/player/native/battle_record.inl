@@ -95,7 +95,14 @@ std::string RecordValueJson(Object* value) {
     return runtime->ReadString(Keep(Token(nullptr, native::MethodId::SerializeJson, {value})));
 }
 
-std::string ProjectRecordJournal(Object* source, const std::optional<DuelConfirmation>& confirmation = {}) {
+bool ShouldAutoCaptureOperations() const {
+    return !headless && !configuration.normal && !configuration.lua_script &&
+        !configuration.scout_interval && !configuration.axis && !configuration.replay &&
+        !configuration.operation_record;
+}
+
+std::string ProjectRecordJournal(Object* source, const std::optional<DuelConfirmation>& confirmation = {},
+                                 bool include_names = false) {
     auto* logs = RecordField(source, "logs");
     RecordKind(logs, "Array");
     const auto count = ReadBox<std::int32_t>(*runtime, Call(logs, "get_Count"));
@@ -154,8 +161,26 @@ std::string ProjectRecordJournal(Object* source, const std::optional<DuelConfirm
     RecordNumber(metadata, "standardPlayTime");
     RecordInteger(metadata, "gameResult", 0, std::numeric_limits<std::int32_t>::max());
     RecordInteger(metadata, "remainingLifePoint", 0, std::numeric_limits<std::int32_t>::max());
+    auto metadata_json = RecordValueJson(metadata);
+    if (include_names) {
+        // 用本机原版枚举标注操作轴，避免导出时猜测数值含义。
+        metadata_json.pop_back();
+        metadata_json += ",\"operationNames\":{";
+        for (auto name : {"SPAWN", "WITHDRAW", "SKILL"}) {
+            const auto value = Enum("Torappu.Battle", "PlayerOperationType", name);
+            if (metadata_json.back() != '{') metadata_json += ',';
+            metadata_json += QuoteJson(std::to_string(value)) + ":" + QuoteJson(name);
+        }
+        metadata_json += "},\"directionNames\":{";
+        for (auto name : {"RIGHT", "UP", "LEFT", "DOWN"}) {
+            const auto value = Enum("Torappu", "SharedConsts+Direction", name, "Torappu.Common");
+            if (metadata_json.back() != '{') metadata_json += ',';
+            metadata_json += QuoteJson(std::to_string(value)) + ":" + QuoteJson(name);
+        }
+        metadata_json += "}}";
+    }
     return "{\"logs\":" + projected + ",\"randomSeed\":" + RecordValueJson(RecordField(source, "randomSeed")) +
-        ",\"metadata\":" + RecordValueJson(metadata) + "}";
+        ",\"metadata\":" + metadata_json + "}";
 }
 
 bool UsesDuelMode() const {
@@ -175,7 +200,7 @@ std::int32_t DuelJournalSize() const {
 
 void ConfirmAndRecordDuelSelection(Object* mode, const il2cpp::Method* method,
                                    BattleStartup::DuelConfirmCallback original) {
-    if (!controller || record_decision != "playing" || recorded_duel_confirmation ||
+    if (!controller || (record_decision != "playing" && !ShouldAutoCaptureOperations()) || recorded_duel_confirmation ||
             capturing_duel_confirmation || !duel_record_error.empty() ||
             (state != BattleStartupState::Ready && state != BattleStartupState::Running)) {
         original(mode, method);
@@ -426,6 +451,17 @@ void FinishAxisAuto() {
     }
 }
 
+void LoadReplayJournal(Object* journal) {
+    if (UsesDuelMode() != replay_duel_confirmation_frame.has_value()) {
+        throw std::runtime_error(UsesDuelMode() ? "这份狭路相逢记录缺少选敌确认，请手动作战后重新保存" :
+                                                 "当前战斗模式无法重放选敌确认");
+    }
+    const auto projected = ProjectRecordJournal(journal);
+    replay_seed = static_cast<std::int32_t>(RecordInteger(journal, "randomSeed",
+        std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
+    replay_journal = DeserializeOriginalJournal(projected);
+}
+
 void PrepareOperationRecord() {
     record_decision = configuration.operation_record ? "playing" : "unavailable";
     record_error.clear();
@@ -440,6 +476,11 @@ void PrepareOperationRecord() {
     axis_auto_journal.reset();
     axis_auto_guard = {};
     axis_auto_controller = nullptr;
+    if (configuration.replay) {
+        replay_duel_confirmation_frame = configuration.replay->duel_confirmation_frame;
+        LoadReplayJournal(RecordJson(configuration.replay->journal_json));
+        return;
+    }
     if (configuration.axis && configuration.axis->executor == AxisExecutor::NativeAuto) {
         try {
             PrepareAxisAutoJournal(*configuration.axis);
@@ -471,21 +512,11 @@ void PrepareOperationRecord() {
             RecordInteger(run, "start", 1, std::numeric_limits<std::int64_t>::max()) != expected.start) {
         throw std::runtime_error("作战记录不属于当前局、关卡或材料版本");
     }
-    const bool duel = UsesDuelMode();
     if (auto* confirmation = OptionalRecordField(record, "duel_confirmation")) {
-        if (!duel) throw std::runtime_error("当前战斗模式无法重放选敌确认");
         replay_duel_confirmation_frame = static_cast<std::uint32_t>(RecordInteger(
             confirmation, "frame", 0, std::numeric_limits<std::uint32_t>::max()));
-    } else {
-        if (duel) {
-            throw std::runtime_error("这份狭路相逢记录缺少选敌确认，请手动作战后重新保存");
-        }
     }
-    auto* journal = RecordField(record, "journal");
-    const auto projected = ProjectRecordJournal(journal);
-    replay_seed = static_cast<std::int32_t>(RecordInteger(journal, "randomSeed",
-        std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
-    replay_journal = DeserializeOriginalJournal(projected);
+    LoadReplayJournal(RecordField(record, "journal"));
 }
 
 std::int32_t SessionBattleSeed() const {
@@ -580,6 +611,47 @@ return root,body,title,yes,no
     runtime->Unroot(root);
 }
 
+std::string CaptureOperationFields(bool include_names) {
+    if (!duel_record_error.empty()) throw std::runtime_error(duel_record_error);
+    if (UsesDuelMode() && !recorded_duel_confirmation) {
+        throw std::runtime_error("本场没有可保存的选敌确认");
+    }
+    auto* journal = Keep(Token(controller, native::MethodId::AchieveBattleJournal));
+    if (!journal) throw std::runtime_error("原版未返回本场操作记录");
+    auto fields = ",\"journal\":" +
+        ProjectRecordJournal(RecordJson(RecordValueJson(journal)), recorded_duel_confirmation, include_names);
+    if (recorded_duel_confirmation) {
+        fields += ",\"duel_confirmation\":{\"frame\":" + std::to_string(recorded_duel_confirmation->frame) + "}";
+    }
+    return fields;
+}
+
+void PublishOperationRecord(const std::filesystem::path& path, const std::string& data) {
+    if (data.size() > PlayerInputFileLimit) throw std::runtime_error("作战记录超过 1 MiB，未覆盖已有记录");
+    auto temporary = path;
+    temporary += L".tmp";
+    try {
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        if (!output || !output.write(data.data(), static_cast<std::streamsize>(data.size()))) {
+            throw std::runtime_error("写入作战记录失败，已有记录保持不变");
+        }
+        output.close();
+        if (!output || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            throw std::runtime_error("发布作战记录失败，已有记录保持不变");
+        }
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        throw;
+    }
+}
+
+void CaptureAutoReplay(std::filesystem::path path) {
+    path += L".ops.json";
+    PublishOperationRecord(path, "{\"topic_id\":" + QuoteJson(configuration.topic_id) +
+        ",\"stage_id\":" + QuoteJson(configuration.stage_id) + CaptureOperationFields(true) + "}\n");
+}
+
 bool DecideOperationRecord(bool save) {
     if (state != BattleStartupState::Finished || !presentation_complete || record_decision != "pending") return false;
     if (!save) {
@@ -591,44 +663,16 @@ bool DecideOperationRecord(bool save) {
     }
     try {
         if (pending_operation_record.empty()) {
-            if (!duel_record_error.empty()) throw std::runtime_error(duel_record_error);
-            if (UsesDuelMode() && !recorded_duel_confirmation) {
-                throw std::runtime_error("本场没有可保存的选敌确认");
-            }
-            auto* journal = Keep(Token(controller, native::MethodId::AchieveBattleJournal));
-            if (!journal) throw std::runtime_error("原版未返回本场操作记录");
-            const auto projected = ProjectRecordJournal(RecordJson(RecordValueJson(journal)), recorded_duel_confirmation);
             const auto& run = *configuration.operation_record;
-            std::string confirmation;
-            if (recorded_duel_confirmation) {
-                confirmation = ",\"duel_confirmation\":{\"frame\":" +
-                    std::to_string(recorded_duel_confirmation->frame) + "}";
-            }
             pending_operation_record = "{\"schema\":" + QuoteJson("arkrogue-operation-record-v1") + ",\"run\":{\"account_id\":" +
                 QuoteJson(run.account_id) + ",\"start\":" + std::to_string(run.start) + ",\"theme\":" + QuoteJson(run.theme) +
                 "},\"stage_id\":" + QuoteJson(configuration.stage_id) + ",\"source_manifest_sha256\":" +
                 QuoteJson(configuration.source_manifest_sha256) + ",\"saved_utc\":" + QuoteJson(UtcNow()) +
-                ",\"journal\":" + projected + confirmation + "}\n";
+                CaptureOperationFields(false) + "}\n";
         }
-        if (pending_operation_record.size() > 1048576) throw std::runtime_error("作战记录超过 1 MiB，未覆盖已有记录");
         const auto path = OperationPath();
         std::filesystem::create_directories(path.parent_path());
-        auto temporary = path;
-        temporary += L".tmp";
-        try {
-            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-            if (!output || !output.write(pending_operation_record.data(), static_cast<std::streamsize>(pending_operation_record.size()))) {
-                throw std::runtime_error("写入作战记录失败，已有记录保持不变");
-            }
-            output.close();
-            if (!output || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                throw std::runtime_error("发布作战记录失败，已有记录保持不变");
-            }
-        } catch (...) {
-            std::error_code ignored;
-            std::filesystem::remove(temporary, ignored);
-            throw;
-        }
+        PublishOperationRecord(path, pending_operation_record);
         operation_record_path = Utf8(path);
         record_error.clear();
         record_decision = "saved";

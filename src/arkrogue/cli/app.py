@@ -138,29 +138,6 @@ def _parser():
     setup.add_argument(
         "--no-download", action="store_true", help="缺少缓存时禁止联网下载 Unity 运行包"
     )
-    normal = commands.add_parser("normal", help="启动普通关卡单场战斗")
-    normal.add_argument("identifier", help="关卡标识或唯一显示编号")
-    normal.add_argument(
-        "--op",
-        action="append",
-        required=True,
-        help="干员编号或名称，可追加 :技能序号，可重复",
-    )
-    normal.add_argument("--hard", action="store_true", help="选择突袭变体")
-    normal.add_argument("--seed", type=int, default=0)
-    normal.add_argument("--lua", help="执行单场 Lua 脚本并校验战报")
-    _battle_flags(normal)
-
-    stages = commands.add_parser("stages", help="查询原版关卡表与地图索引")
-    stages.add_argument("--mode", choices=("normal", "roguelike"), default="normal")
-    stages.add_argument(
-        "--preview", action="store_true", help="校验关卡资源并读取地图与敌人预览"
-    )
-    stages.add_argument("identifier", nargs="?", help="唯一关卡标识或显示编号")
-    stages.add_argument("--hard", action="store_true", help="查询该关卡声明的突袭变体")
-    stages.add_argument(
-        "--list", action="store_true", help="列出全部条目及资源索引状态"
-    )
     catalog = commands.add_parser("catalog", help="查询主题、关卡、干员与藏品目录")
     catalog.add_argument(
         "kind",
@@ -199,6 +176,9 @@ def _parser():
     validate = commands.add_parser("validate", help="校验单场规格 JSON 并预览生效摘要")
     validate.add_argument("spec", type=json_path, help="arkrogue-spec-v1 规格文件路径")
     _validation_flags(validate)
+    from .replay_cmd import register_replay
+
+    register_replay(commands)
     run = commands.add_parser("run", help="运行单场战斗并在归档结束后退出")
     _source(run)
     _battle_flags(run)
@@ -448,6 +428,7 @@ def main(argv=None):
             "run",
             "serve",
             "start",
+            "replay",
             "lua",
         }:
             service.ensure_catalogs_up_to_date(missing_topic=args.extension)
@@ -460,7 +441,11 @@ def main(argv=None):
             from .task_cmd import task_source
 
             task_source(args)
-        if args.command == "calc":
+        if args.command == "replay":
+            from .replay_cmd import replay_command
+
+            replay_command(args, service, _publish)
+        elif args.command == "calc":
             from .calc_cmd import calculate
 
             _publish(calculate(args, service, _load))
@@ -532,39 +517,6 @@ def main(argv=None):
                     allow_download=not args.no_download,
                 )
             )
-        elif args.command == "normal":
-            service.run_normal(
-                args.identifier,
-                args.op,
-                hard=args.hard,
-                seed=args.seed,
-                script_path=args.lua,
-                **_host_flags(args, service),
-            )
-        elif args.command == "stages":
-            if args.preview:
-                if args.mode != "normal" or not args.identifier or args.list:
-                    parser.error("--preview 仅用于单个普通关卡")
-                _publish(service.preview_stage(args.identifier, hard=args.hard))
-                return 0
-            if args.mode != "normal":
-                if args.identifier or args.hard:
-                    parser.error("关卡标识和 --hard 仅用于普通关卡表")
-                _publish(service.discover_topics(include_stages=args.list))
-                return 0
-            if args.hard and not args.identifier:
-                parser.error("--hard 需要指定关卡")
-            if args.list and args.identifier:
-                parser.error("--list 不能与关卡标识同时使用")
-            catalog = service.stage_catalog()
-            result = catalog.summary()
-            if args.identifier:
-                result["stage"] = catalog.resolve(
-                    args.identifier, hard=args.hard
-                ).describe()
-            elif args.list:
-                result["stages"] = [row.describe() for row in catalog.stages.values()]
-            _publish(result)
         elif args.command == "status":
             result = service.status()
             if args.json:
@@ -714,14 +666,24 @@ def main(argv=None):
             from .report import format_preflight_stderr
 
             print(format_preflight_stderr(result), file=sys.stderr, flush=True)
+            source = {}
+            if request["kind"] == "spec":
+                from arkrogue.spec.compiler import _apply_overrides
+
+                source["source_spec"] = _apply_overrides(
+                    request["value"], request.get("overrides", {})
+                )
             if args.command == "run":
                 service.run(
+                    **source,
                     frozen=result["battle_input"],
                     pause=args.pause_on_start,
                     **_host_flags(args, service),
                 )
             else:
-                _publish(service.start(frozen=result["battle_input"], pid=args.pid))
+                _publish(
+                    service.start(frozen=result["battle_input"], pid=args.pid, **source)
+                )
         elif args.command == "lua":
             from .lua_cmd import lua_command
 

@@ -1883,6 +1883,13 @@ end)
         recorder.Finish(path, session_number, configuration.snapshot_sha256, outcome);
         lua_runtime.Finish(path, session_number, configuration.snapshot_sha256, outcome, recorder,
                            client_clock, runtime_options_json);
+        if (natural && ShouldAutoCaptureOperations()) {
+            try {
+                CaptureAutoReplay(path);
+            } catch (const std::exception& exception) {
+                PlayerLog(log, "auto_replay_capture_error=" + std::string(exception.what()));
+            }
+        }
         auto recorded_path = Utf8(path);
         auto temporary = path;
         temporary += L".tmp";

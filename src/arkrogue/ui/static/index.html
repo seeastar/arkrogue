@@ -29,6 +29,9 @@
     <div class="topbar-session" id="sessionBar"></div>
 
     <div class="topbar-tools">
+      <button type="button" class="btn btn-secondary" id="btnReplays">
+        操作回放 <span class="badge badge-info" id="replayCount">0</span>
+      </button>
       <label class="theme-select-wrap">
         <span class="visually-hidden">界面主题</span>
         <select id="themeSelect" class="compact-select" aria-label="界面主题">
@@ -82,6 +85,33 @@
       <div class="sidebar-sticky" id="validationPane"></div>
     </aside>
   </main>
+
+  <dialog id="replayDialog" closedby="any" aria-labelledby="replayTitle">
+    <div class="dialog-body">
+      <div class="dialog-header">
+        <h1 id="replayTitle">操作回放</h1>
+        <button type="button" class="btn-icon" id="closeReplays" aria-label="关闭">✕</button>
+      </div>
+      <div class="replay-notice">
+        原版代理只重放部署、撤退、技能和狭路相逢选敌确认，不重放暂停、倍速或视角。
+        同帧多步操作或暂停切卡时，顺序可能变化或延后一帧。热更新版本不同也可能影响结果。
+      </div>
+      <div id="replayStatus" role="status" hidden></div>
+      <div id="replayLibrary">
+        <div class="row-inline">
+          <button type="button" class="btn btn-primary" id="saveLatest" disabled>永久保存最近一场</button>
+          <button type="button" class="btn btn-secondary" id="importReplay">导入回放包</button>
+          <input type="file" id="replayFile" accept=".json,application/json" hidden>
+        </div>
+        <section id="importedReplay" hidden></section>
+        <h2>最近自动保存 <small class="muted">仅保留最近 5 场</small></h2>
+        <div id="autoReplays"></div>
+        <h2>永久保存 <small class="muted">仅在手动删除时移除</small></h2>
+        <div id="savedReplays"></div>
+      </div>
+      <div id="replayPreview" hidden></div>
+    </div>
+  </dialog>
 
   <!-- 启动常驻 Player 选项弹窗 -->
   <dialog id="serveDialog" closedby="any" aria-labelledby="serveDialogTitle">

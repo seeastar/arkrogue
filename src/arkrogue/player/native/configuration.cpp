@@ -270,14 +270,14 @@ public:
         return value;
     }
 
-    std::uint32_t AxisInteger(Object* object, std::string_view name) {
+    std::uint32_t UnsignedInteger(Object* object, std::string_view name) {
         auto* token = Get(object, name);
         RequireKind(token, "Integer", name);
         auto text = runtime_.ReadString(Hold(runtime_.Call(token, "ToString")));
         std::uint32_t value = 0;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
-            throw std::runtime_error("Axis unsigned integer invalid: " + std::string(name));
+            throw std::runtime_error("Unsigned integer invalid: " + std::string(name));
         }
         return value;
     }
@@ -1484,15 +1484,15 @@ static AxisSessionContext ReadAxisSession(JsonInput& json, const BattleConfigura
         if (json.Text(item, "kind") != "deploy") throw std::runtime_error("Axis action is not deploy");
         AxisAction action;
         action.action_id = json.Text(item, "action_id");
-        action.frame = json.AxisInteger(item, "frame");
-        action.seq = json.AxisInteger(item, "seq");
+        action.frame = json.UnsignedInteger(item, "frame");
+        action.seq = json.UnsignedInteger(item, "seq");
         const auto phase = json.Text(item, "phase");
         if (phase == "queue") action.phase = AxisPhase::Queue;
         else if (phase == "paused_ui") action.phase = AxisPhase::PausedUi;
         else throw std::runtime_error("Unknown axis phase");
-        action.slot = static_cast<std::size_t>(json.AxisInteger(item, "slot"));
-        const auto x = json.AxisInteger(item, "x");
-        const auto y = json.AxisInteger(item, "y");
+        action.slot = static_cast<std::size_t>(json.UnsignedInteger(item, "slot"));
+        const auto x = json.UnsignedInteger(item, "x");
+        const auto y = json.UnsignedInteger(item, "y");
         if (x > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) ||
                 y > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
             throw std::runtime_error("Axis position cannot be represented");
@@ -1513,7 +1513,7 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     if (schema == "arkrogue-prepared-battle-v1") {
         return ReadPreparedBattleData(runtime, record, resources, json);
     }
-    if (schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2" &&
+    if (schema != ReplayStartSchema && schema != "arkrogue-session-start-v1" && schema != "arkrogue-session-start-v2" &&
             schema != "arkrogue-scout-start-v1" && schema != "arkrogue-lua-session-start-v1") {
         throw std::runtime_error("Unsupported prepared battle or session start schema");
     }
@@ -1523,6 +1523,20 @@ BattleConfiguration ReadPreparedBattle(il2cpp::Runtime& runtime, const std::file
     }
     JsonInput prepared_json(runtime, ReadJson(prepared));
     auto result = ReadPreparedBattleData(runtime, prepared, resources, prepared_json);
+    if (schema == ReplayStartSchema) {
+        ReplaySessionContext replay;
+        replay.topic_id = json.Text(json.root, "topic_id");
+        replay.stage_id = json.Text(json.root, "stage_id");
+        if (result.normal || replay.topic_id != result.topic_id || replay.stage_id != result.stage_id) {
+            throw std::runtime_error("Replay does not match the prepared theme and stage");
+        }
+        replay.journal_json = json.ObjectJson(json.Get(json.root, "journal"), "journal");
+        if (json.Has(json.root, "duel_confirmation")) {
+            replay.duel_confirmation_frame = json.UnsignedInteger(json.Get(json.root, "duel_confirmation"), "frame");
+        }
+        result.replay = std::move(replay);
+        return result;
+    }
     if (schema == "arkrogue-scout-start-v1") {
         result.scout_interval = json.Integer(json.root, "sample_interval", 1);
         return result;

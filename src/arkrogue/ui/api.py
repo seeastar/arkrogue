@@ -210,6 +210,59 @@ class UiController:
         with self._battle_lock:
             return self._service.session(action, pid=parsed_pid)
 
+    def list_replays(self):
+        return self._service.list_replays()
+
+    def get_replay(self, bucket, replay_id, *, guide=False):
+        from arkrogue.player.replay_bundle import format_replay_filename
+
+        bundle = self._service.get_replay(bucket, replay_id)
+        if guide:
+            return self._service.render_replay_guide(bundle)
+        return {"bundle": bundle, "filename": format_replay_filename(bundle)}
+
+    def replay_action(self, action, payload):
+        if not isinstance(payload, dict):
+            raise ValueError("请求体必须为 JSON 对象")
+        replay_id = payload.get("id")
+        name = payload.get("name")
+        bucket = payload.get("bucket")
+        if name is not None and not isinstance(name, str):
+            raise ValueError("回放名称必须为字符串")
+        if replay_id is not None and (not isinstance(replay_id, str) or not replay_id):
+            raise ValueError("回放编号必须为非空字符串")
+        if "bundle" in payload:
+            bundle = payload["bundle"]
+            if (
+                not isinstance(bundle, dict)
+                or replay_id is not None
+                or bucket is not None
+            ):
+                raise ValueError("请单独提供回放包对象")
+        elif action == "save" and bucket in (None, "auto"):
+            return self._service.promote_auto_replay(replay_id, name=name)
+        else:
+            if bucket not in ("auto", "saved") or not replay_id:
+                raise ValueError("请指定回放库和回放编号")
+            if action == "delete":
+                return self._service.delete_replay(bucket, replay_id)
+            if action == "rename" and bucket == "saved" and name and name.strip():
+                return self._service.rename_permanent_replay(replay_id, name.strip())
+            if action not in ("inspect", "start"):
+                raise ValueError("请检查回放库和操作参数")
+            bundle = self._service.get_replay(bucket, replay_id)
+
+        if action == "save":
+            return self._service.save_permanent_replay(bundle, name=name)
+        if action == "inspect":
+            with self._catalog_lock:
+                return self._service.inspect_replay(bundle)
+        if action == "start":
+            pid = _parse_optional_int(payload.get("pid"), name="pid")
+            with self._battle_lock, self._catalog_lock:
+                return self._service.start_replay(bundle, pid=pid)
+        raise ValueError("不支持的回放操作")
+
     def start_battle(self, payload):
         if not isinstance(payload, dict):
             raise ValueError("请求体必须为 JSON 对象")
@@ -230,7 +283,7 @@ class UiController:
             return 422, {"rejected": True, "validation": report}
         with self._battle_lock:
             accepted = self._service.start(
-                frozen=validation["battle_input"], pid=parsed_pid
+                frozen=validation["battle_input"], pid=parsed_pid, source_spec=spec
             )
         summary_validation = {
             key: value for key, value in validation.items() if key != "battle_input"

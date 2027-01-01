@@ -8,6 +8,7 @@ import {
   resolveSessionBannerUpdate,
 } from "./state.js";
 import { renderSessionBar } from "./components/session-bar.js";
+import { initReplayPanel } from "./components/replay-panel.js";
 import {
   renderStagePicker,
   renderTopicSwitcher,
@@ -66,6 +67,7 @@ let attrRequestSeq = 0;
 let topicSwitchSeq = 0;
 let formInitializedFromImport = false;
 let pollTimer = null;
+let refreshReplays;
 
 function setBanner(message, kind = "warn") {
   const banner = document.getElementById("globalBanner");
@@ -959,6 +961,10 @@ async function pollSessionStatus() {
       } catch (_) {}
     } else {
       appState.sessionState = status;
+      if (status.state_name === "EnvironmentReady" &&
+          prevSessionState?.state_name !== "EnvironmentReady" && status.last_record) {
+        refreshReplays();
+      }
       bannerUpdate = resolveSessionBannerUpdate(
         prevSessionState,
         status,
@@ -1347,6 +1353,18 @@ async function main() {
   initThemeControl();
   initDialogLightDismissFallback();
   bindStaticEvents();
+  refreshReplays = initReplayPanel({
+    loadSpec: applySpecObject,
+    currentPid: () => appState.activePid,
+    onAccepted: async (result) => {
+      appState.pendingSessionNo = result.session ?? null;
+      appState.startingBattle = appState.pendingSessionNo != null;
+      setBanner("已提交回放，正在准备关卡资源…", "ok");
+      await pollSessionStatus();
+      if (result.warnings?.length) setBanner(result.warnings.join(" "));
+    },
+  });
+  refreshReplays();
   renderAll();
   await refreshEnvironment();
   startPolling();

@@ -261,7 +261,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= INPUT_FILE_LIMIT * 2:
+            if not 0 < size <= INPUT_FILE_LIMIT * 3:
                 raise ValueError("请求长度超出范围")
             request = json.loads(self.rfile.read(size))
             response = {"result": endpoint.dispatch(request)}
@@ -292,6 +292,7 @@ class ResidentEndpoint:
         self.path = _descriptor(state, pid)
         self.token = secrets.token_hex(32)
         self.closing = False
+        self.restart_from = None
         self.task = None
         if task_id is not None:
             from .task_pool import TaskOwner
@@ -368,6 +369,9 @@ class ResidentEndpoint:
             return self.host.snapshot()
         if operation in {"end", "restart", "quit"}:
             result = self.host.control(operation)
+            if operation == "restart":
+                # The native session number advances after cleanup completes.
+                self.restart_from = result["session"]
             self.closing = operation == "quit"
             return result
         raise ValueError("未知会话操作")
@@ -422,7 +426,9 @@ def submit(state, pid, payload):
     port = token["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("CLI 会话端口无效")
-    body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    body = json.dumps(
+        payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
     status, data = _http_request(port, token["token"], body)
     if status == 400:
         raise RemoteError(json.loads(data)["error"])

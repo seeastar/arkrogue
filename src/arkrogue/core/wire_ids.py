@@ -3,6 +3,7 @@
 INPUT_FILE_LIMIT = 1048576
 BATTLE_INPUT_SCHEMA = "arkrogue-battle-input-v1"
 NORMAL_BATTLE_INPUT_SCHEMA = "arkplayer-normal-battle-input-v1"
+REPLAY_START_SCHEMA = "arkrogue-replay-start-v1"
 PREPARED_RESOURCES_SCHEMA = "arkrogue-prepared-resources-v1"
 RUNTIME_PROFILE = {
     "profile_id": "pc-v29-2026-11-22",

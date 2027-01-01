@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkrogue-replay-bundle-v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "created_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "win",
+            "lose"
+          ]
+        },
+        "topic_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic_name": {
+          "type": "string"
+        },
+        "stage_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage_name": {
+          "type": "string"
+        },
+        "stage_code": {
+          "type": "string"
+        },
+        "grade": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operator_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "relic_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "material_version": {
+          "type": "string"
+        },
+        "client_profile_id": {
+          "type": "string"
+        },
+        "action_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "same_timestamp_pairs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "play_time_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "remaining_life_point": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "outcome",
+        "topic_id",
+        "topic_name",
+        "stage_id",
+        "stage_name",
+        "stage_code",
+        "grade",
+        "operator_count",
+        "relic_count",
+        "material_version",
+        "client_profile_id",
+        "action_count",
+        "same_timestamp_pairs",
+        "play_time_seconds",
+        "remaining_life_point"
+      ],
+      "additionalProperties": false
+    },
+    "spec": {
+      "oneOf": [
+        {
+          "$ref": "battle-spec.schema.json",
+          "required": [
+            "seed"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frozen": {
+      "oneOf": [
+        {
+          "$ref": "../player/battle-input.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "replay": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "journal": {
+          "$ref": "../player/operation-record.schema.json#/properties/journal"
+        },
+        "duel_confirmation": {
+          "$ref": "../player/operation-record.schema.json#/properties/duel_confirmation"
+        }
+      },
+      "required": [
+        "topic_id",
+        "stage_id",
+        "journal"
+      ],
+      "additionalProperties": false
+    },
+    "guide": {
+      "$ref": "replay-guide.schema.json"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "created_utc",
+    "source",
+    "spec",
+    "frozen",
+    "replay"
+  ],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "spec": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "properties": {
+        "frozen": {
+          "type": "object"
+        }
+      }
+    }
+  ]
+}

@@ -13,7 +13,7 @@ export class ApiError extends Error {
 async function request(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
   let encodedBody;
-  if (method !== "GET") {
+  if (method !== "GET" || path.startsWith("/api/replays")) {
     headers["X-ArkRogue-Token"] = UI_TOKEN;
   }
   if (body !== undefined) {
@@ -40,6 +40,15 @@ async function request(path, { method = "GET", body } = {}) {
 }
 
 export const api = {
+  listReplays() {
+    return request("/api/replays");
+  },
+  getReplay({ bucket, id }, guide = false) {
+    return request(`/api/replays/${bucket}/${encodeURIComponent(id)}${guide ? "/guide" : ""}`);
+  },
+  replayAction(action, body) {
+    return request(`/api/replays/${action}`, { method: "POST", body });
+  },
   getStatus() {
     return request("/api/status");
   },
