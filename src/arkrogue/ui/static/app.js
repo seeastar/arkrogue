@@ -1151,6 +1151,7 @@ async function applySpecObject(raw) {
     appState.openAccordions.clear();
   }
   const next = loadSpecIntoState(raw, appState.topicDescriptor);
+  getTopicRenderer(next.topicId)?.onImport?.(next);
   formInitializedFromImport = true;
   appState.form = next;
   appState.operatorAttributes = [];

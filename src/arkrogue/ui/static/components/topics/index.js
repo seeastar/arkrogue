@@ -1,3 +1,4 @@
+import { rogue3Renderer } from "./rogue-3.js";
 import { rogue4Renderer } from "./rogue-4.js";
 import { rogue5Renderer } from "./rogue-5.js";
 import { rogue6Renderer } from "./rogue-6.js";
@@ -6,6 +7,7 @@ const RENDERERS = {
   rogue_6: rogue6Renderer,
   rogue_5: rogue5Renderer,
   rogue_4: rogue4Renderer,
+  rogue_3: rogue3Renderer,
 };
 
 export function getTopicRenderer(topicId) {

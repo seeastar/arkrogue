@@ -28,7 +28,7 @@ class GradeZeroTopic:
         self.resources = battle_resources(self.ID)
         self.source = f"rl{number:02d}"
         # 早期主题的部分 BAND 在原表直接以物品编号引用效果。
-        self.direct_band = number in (1, 2, 3)
+        self.direct_band = number in (1, 2)
         self.stage_prefixes = tuple(self.prefix + kind for kind in ("n_", "e_", "b_"))
 
     def describe(self):

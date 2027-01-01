@@ -3,12 +3,8 @@
 
 def extensions(topic, topic_id):
     detail = topic["details"][topic_id]
-    key = {"rogue_1": "rl01", "rogue_2": "rl02", "rogue_3": "rl03", "rogue_4": "rl04"}[
-        topic_id
-    ]
+    key = {"rogue_1": "rl01", "rogue_2": "rl02"}[topic_id]
     data = topic["customizeData"][key]
-    if key == "rl04":
-        data = data["commonDevelopment"]
     nodes = data["developments"]
     if not nodes:
         raise ValueError(f"{topic_id} 缺少成长节点")

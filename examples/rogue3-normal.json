@@ -7,10 +7,13 @@
     "克洛丝"
   ],
   "topic": {
-    "developments": [
-      "rogue_3_outbuff_1",
-      "rogue_3_outbuff_2",
-      "rogue_3_outbuff_4"
-    ]
+    "exploration": {
+      "grade": 0,
+      "developments": [
+        "rogue_3_outbuff_1",
+        "rogue_3_outbuff_2",
+        "rogue_3_outbuff_4"
+      ]
+    }
   }
 }

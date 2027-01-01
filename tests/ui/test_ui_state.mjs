@@ -4,8 +4,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { rogue3Renderer, selectChaos } from "../../src/arkrogue/ui/static/components/topics/rogue-3.js";
 import { rogue4Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-4.js";
-import { resolveEffectiveVariant, resolveMapDisplay } from "../../src/arkrogue/ui/static/components/stage-picker.js";
+import { boxTileChoice, resolveEffectiveVariant, resolveMapDisplay } from "../../src/arkrogue/ui/static/components/stage-picker.js";
 import {
   buildSpec,
   createEmptyState,
@@ -103,7 +104,7 @@ test("new squads use maximum defaults in each built-in topic", () => {
   const expected = {
     elite: "max", level: "max", skill_level: 7, mastery: 3, module: "max", trust: 200, potential: 6,
   };
-  for (const descriptor of [ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
+  for (const descriptor of [ROGUE_3_DESCRIPTOR, ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
     const state = createEmptyState(descriptor.id, descriptor);
     assert.deepEqual(state.defaults, expected);
     assert.deepEqual(buildSpec(state, descriptor).defaults, expected);
@@ -481,8 +482,13 @@ test("resolveSessionBannerUpdate handles resident process exit", () => {
   );
 });
 
+const ROGUE_3_DESCRIPTOR = {
+  id: "rogue_3",
+  ui: { entry_defaults: null, operator_flags: [], preserve_empty_arrays: ["chaos"] },
+};
+
 test("tactical tools round-trip as a single selection in each supported topic", () => {
-  for (const descriptor of [ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
+  for (const descriptor of [ROGUE_3_DESCRIPTOR, ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
     const state = createEmptyState(descriptor.id, descriptor);
     const tool = descriptor.id + "_active_tool_2";
     state.topic.active_tool = tool;
@@ -493,4 +499,70 @@ test("tactical tools round-trip as a single selection in each supported topic", 
     delete restored.topic.active_tool;
     assert.equal(buildSpec(restored, descriptor).topic?.active_tool, undefined);
   }
+});
+
+test("rogue_3 keeps selections local and replaces only the same chaos family", () => {
+  const rows = [{ id: "x", family: "x" }, { id: "y", family: "x" }];
+  assert.deepEqual(selectChaos(rows, ["x", "other"], rows[1], true), ["other", "y"]);
+  const descriptor = ROGUE_3_DESCRIPTOR;
+  const topic = {
+    exploration: { grade: 9, normal_zone_visits: 3, developments: ["parent"] },
+    chaos: ["rogue_3_chaos_6"], variations: ["variation_1"],
+    temporary_operators: ["玫兰莎"], totem_effects: ["node_effect_R_E4_b"],
+    active_tool: "rogue_3_active_tool_1",
+  };
+  const form = loadSpecIntoState({
+    schema: "arkrogue-spec-v1", topic_id: "rogue_3", stage: "ro3_n_1_1",
+    operators: ["芬"], topic,
+  }, descriptor);
+  assert.deepEqual(buildSpec(form, descriptor).topic, topic);
+  const ext = { exploration: { developments: [{ id: "gate", enable_grade: 9, front: ["parent"] }] } };
+  rogue3Renderer.onGradeChange(ext, form);
+  assert.deepEqual(form.topic.exploration.developments, ["parent", "gate"]);
+  form.topic.exploration.grade = 6;
+  rogue3Renderer.onGradeChange(ext, form);
+  assert.deepEqual(form.topic.exploration.developments, ["parent"]);
+  assert.equal(createEmptyState("rogue_4", ROGUE_4_DESCRIPTOR).topic.chaos, undefined);
+});
+
+test("rogue_3 handles old imports, missing fronts and clearing the grade", () => {
+  const extensions = { exploration: { developments: [
+    { id: "gate3", enable_grade: 3, front: null },
+    { id: "gate6", enable_grade: 6, front: ["parent"] },
+    { id: "gate9", enable_grade: 9, front: ["parent"] },
+  ] } };
+  for (const form of [{}, { topic: {} }, { topic: { exploration: {} } }]) {
+    rogue3Renderer.onGradeChange(extensions, form);
+  }
+  const legacy = { topic: { developments: ["parent"] } };
+  rogue3Renderer.onGradeChange(extensions, legacy);
+  assert.deepEqual(legacy.topic, { exploration: { developments: ["parent"] } });
+  const form = loadSpecIntoState({
+    topic_id: "rogue_3", stage: "ro3_n_1_1", operators: ["芬"],
+    topic: { developments: ["parent"] },
+  }, ROGUE_3_DESCRIPTOR);
+  rogue3Renderer.onImport(form);
+  form.topic.exploration.grade = 9;
+  rogue3Renderer.onGradeChange(extensions, form);
+  assert.deepEqual(form.topic.exploration.developments, ["parent", "gate3", "gate6", "gate9"]);
+  delete form.topic.exploration.grade;
+  rogue3Renderer.onGradeChange(extensions, form);
+  assert.deepEqual(buildSpec(form, ROGUE_3_DESCRIPTOR).topic, { exploration: { developments: ["parent"] } });
+  const conflict = { topic: { developments: ["parent"], exploration: { developments: [] } } };
+  rogue3Renderer.onImport(conflict);
+  assert.deepEqual(conflict.topic.developments, ["parent"]);
+  assert.deepEqual(conflict.topic.exploration.developments, []);
+});
+
+test("map tiles cycle through all mutually exclusive box types and back to empty", () => {
+  const boxes = ["trap_108_smbox", "trap_109_smrbox", "trap_110_smbbox"]
+    .map((type) => ({ type, row: 5, col: 5, exclusive_group: "0:0:g1" }));
+  let selected;
+  for (const expected of [...boxes, undefined]) {
+    const { current, next } = boxTileChoice(boxes, (box) => box === selected);
+    assert.equal(current, selected);
+    assert.equal(next, expected);
+    selected = next;
+  }
+  assert.equal(boxTileChoice([boxes[0]], () => true).next, undefined);
 });

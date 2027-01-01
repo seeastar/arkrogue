@@ -80,7 +80,10 @@ class LegacyDevelopmentTests(unittest.TestCase):
         from arkrogue.spec.topics.registry import list_topics
 
         original = list_topics()
-        for number in range(1, 4):
+        self.assertIn("rogue_3", {topic.ID for topic in original})
+        with self.assertRaises(ValueError), activate_extension("rogue_3"):
+            self.fail("内置主题不应作为扩展注册")
+        for number in (1, 2):
             with self.subTest(number=number):
                 with activate_extension(f"rogue_{number}") as topic:
                     self.assertIn(topic, list_topics())
@@ -88,26 +91,20 @@ class LegacyDevelopmentTests(unittest.TestCase):
                     self.assertEqual(topic.describe()["id"], f"rogue_{number}")
                 self.assertEqual(list_topics(), original)
 
-    def test_sarkaz_uses_nested_nodes_and_accepts_one_predecessor(self):
-        from arkrogue.materials.catalog.topics.grade_zero import (
-            extensions as grade_zero_extensions,
-        )
-
+    def test_water_uses_direct_nodes_and_accepts_one_predecessor(self):
         data = {
-            "details": {"rogue_4": {"detailConst": {"needAllFrontNode": False}}},
-            "customizeData": {
-                "rl04": {"commonDevelopment": {"developments": self.nodes}}
-            },
+            "details": {"rogue_2": {"detailConst": {"needAllFrontNode": False}}},
+            "customizeData": {"rl02": {"developments": self.nodes}},
         }
-        tree = grade_zero_extensions(data, "rogue_4")["exploration"]
-        effects = development_effects(tree, ["attack", "second"], source="rl04")
+        tree = extensions(data, "rogue_2")["exploration"]
+        effects = development_effects(tree, ["attack", "second"], source="rl02")
         self.assertEqual(effects["outer_buffs"][0]["blackboard"][0]["value"], 0.03)
         self.assertEqual(
             effects["provenance"][0]["source"],
-            "roguelike_topic_table.customizeData.rl04.commonDevelopment.developments",
+            "roguelike_topic_table.customizeData.rl02.developments",
         )
         with self.assertRaises(ConfigurationError):
-            development_effects(tree, ["second"], source="rl04")
+            development_effects(tree, ["second"], source="rl02")
 
     def test_undocumented_nodes_are_reported_without_inventing_bonuses(self):
         self.nodes["attack"]["buffDisplayInfo"] = None

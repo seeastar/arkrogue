@@ -368,6 +368,14 @@ function renderVariantDiffBox(variantDiff) {
   );
 }
 
+export function boxTileChoice(candidates, isSelected) {
+  const index = candidates.findIndex(isSelected);
+  const current = candidates[index];
+  const next = candidates[index + 1];
+  // 切换到最后一种后，再次点击当前宝箱即可取消选择。
+  return { current, next };
+}
+
 function renderMiniMap(
   mapPreview,
   boxCandidates,
@@ -404,9 +412,10 @@ function renderMiniMap(
       const isSpawn = Boolean(hasSpawnHighlights && highlightPositions.has(posKey));
       const cands = candByPos.get(posKey);
       if (cands && cands.length > 0) {
-        const selectedCand = cands.find(isBoxSelected);
-        const primary = selectedCand || cands[0];
-        const selected = Boolean(selectedCand);
+        const { current, next } = boxTileChoice(cands, isBoxSelected);
+        const primary = current || next;
+        const selected = Boolean(current);
+        const action = next ? "点击选择" + (next.type_name || next.type) : "点击取消";
         const groupNo =
           primary.exclusive_group != null
             ? groupNumbers.get(primary.exclusive_group)
@@ -416,9 +425,9 @@ function renderMiniMap(
           el("button", {
             type: "button",
             className: `map-tile map-tile-${code} is-box${selected ? " is-box-selected" : ""}${isSpawn ? " is-spawn-highlight" : ""}`,
-            title: `${primary.type_name || primary.type} (${logicalRow}, ${c})${groupNo != null ? ` · 互斥组 ${groupNo}` : ""} — 点击切换`,
+            title: `${primary.type_name || primary.type} (${logicalRow}, ${c})${groupNo != null ? ` · 互斥组 ${groupNo}` : ""} — ${action}`,
             text: label,
-            onClick: () => toggleBox(primary),
+            onClick: () => toggleBox(next || current),
           })
         );
       } else {
@@ -467,7 +476,7 @@ function renderMiniMap(
             "span",
             { className: "map-legend-item" },
             el("span", { className: "map-legend-swatch is-box" }),
-            "可选宝箱（点击切换）"
+            "可选宝箱（点击依次切换类型，再次点击最后一种可取消）"
           ),
           el(
             "span",

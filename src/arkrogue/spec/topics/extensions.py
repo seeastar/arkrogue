@@ -6,7 +6,6 @@ from contextlib import contextmanager
 OPTIONAL_TOPICS = {
     "rogue_1": (1, "傀影与猩红孤钻"),
     "rogue_2": (2, "水月与深蓝之树"),
-    "rogue_3": (3, "探索者的银凇止境"),
 }
 
 

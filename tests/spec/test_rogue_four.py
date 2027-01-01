@@ -758,6 +758,39 @@ class RogueFourTests(unittest.TestCase):
         )
         self.assertEqual(hints[0]["code"], "cli.special_stage")
 
+    def test_sarkaz_uses_nested_nodes_and_accepts_one_predecessor(self):
+        raw = _fake_topic_raw()
+        nodes = raw["customizeData"]["rl04"]["commonDevelopment"]["developments"]
+        first, second = "rogue_4_outbuff_1", "rogue_4_outbuff_2"
+        nodes["other"] = {**nodes[first], "buffId": "other"}
+        nodes[second]["frontNodeId"] = [first, "other"]
+        ext = rogue_4_extensions(raw)["exploration"]
+        effects, _, _ = compile_effects(
+            ext,
+            {"exploration": {"developments": [first, second]}},
+            [{"base_id": "char_a"}],
+            None,
+            _fake_catalog().data,
+            [],
+            "ro4_n_1_1",
+        )
+        attrs = [
+            _bb(row)
+            for row in effects["outer_buffs"]
+            if row["key"] == "char_attribute_mul"
+        ]
+        self.assertIn({"max_hp": 0.01, "def": 0.01}, attrs)
+        with self.assertRaisesRegex(ConfigurationError, "缺少前置节点"):
+            compile_effects(
+                ext,
+                {"exploration": {"developments": [second]}},
+                [{"base_id": "char_a"}],
+                None,
+                _fake_catalog().data,
+                [],
+                "ro4_n_1_1",
+            )
+
     def test_development_tree_and_band_upgrades(self):
         catalog = _fake_catalog()
         ext = catalog.data["extensions"]["exploration"]

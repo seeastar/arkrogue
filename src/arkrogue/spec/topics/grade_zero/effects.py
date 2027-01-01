@@ -73,9 +73,7 @@ def development_effects(exploration, selected, overrides=None, *, source="rl01")
         "provenance": [
             {
                 "origin": "original_table_description_reconstruction",
-                "source": f"roguelike_topic_table.customizeData.{source}."
-                + ("commonDevelopment." if source == "rl04" else "")
-                + "developments",
+                "source": f"roguelike_topic_table.customizeData.{source}.developments",
                 "parameters": {"developments": sorted(unlocked), "excluded": settled},
                 "note": "只汇总战斗属性和部署上限。探索收益不重放，生命、护盾和源石锭按已结算入场值填写。",
             }

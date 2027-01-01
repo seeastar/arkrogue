@@ -123,9 +123,9 @@ class NormalBattleTests(TestCase):
         self.assertTrue(args.list)
 
         args = parser.parse_args(
-            ["--extension", "rogue_3", "validate", "examples/rogue3-normal.json"]
+            ["--extension", "rogue_2", "validate", "examples/rogue2-normal.json"]
         )
-        self.assertEqual(args.extension, "rogue_3")
+        self.assertEqual(args.extension, "rogue_2")
         self.assertEqual(args.command, "validate")
 
     def test_frozen_normal_input_validates_and_formats_for_resident_flow(self):
