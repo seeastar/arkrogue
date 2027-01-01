@@ -104,7 +104,6 @@ arkr storage --budget-mib 2048 --apply
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `--state <目录>` | 路径 | 见“数据目录” | 指定材料、缓存、运行目录和归档根目录，可放在子命令前或后 |
-| `--extension <主题>` | 枚举 | 无 | 为本次命令按需启用集成战略主题 1 扩展（`rogue_1`），须放在子命令前；首次使用时自动从固定材料构建对应主题目录 |
 
 ### 1. `setup` — 初始化客户端材料与运行环境
 
@@ -137,7 +136,7 @@ arkrogue draft --stage ro6_n_1_2 --op 维什戴尔:3 --out battle.json --validat
 
 `status` 显示数据目录、启用的材料、Unity 运行时、已注册与已构建主题和常驻会话。它可以在初始化前运行。
 
-`catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。主题 3 至主题 6 均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
+`catalog topic` 返回主题 Schema、界面字段和扩展目录类别。`stages`、`stage`、`operators`、`relics`、`squads` 是通用类别。六个主题均提供 `exploration`，主题 6 另提供 `scraps`。只有一个可用主题时可以省略 `--topic`。查询公共干员目录不需要指定主题。
 
 `catalog operator token_10057_svash2_eagle3 --json` 可直接查询召唤物的最高阶段满级基础属性、天赋和技能。`catalog operator` 查询干员时和 `brief --roster-options` 都会列出关联的 `tokens`。部署目标是原表提示，部署位标志缺失时 `consumes_deploy_limit` 为 `null`。技能的 `can_manual_stop` 表示描述中是否明确提到可手动停止，`ammo_count` 提供能从技能参数识别的弹药数。实战以手牌、技能状态和部署检查为准。
 
@@ -231,7 +230,7 @@ arkrogue replay --latest --pid 1234
 
 省略来源默认使用最近的自动记录。`--id` 使用列表中的完整编号。`--save` 可以指定自动记录编号，也可以直接提供外部回放文件。`--axis` 打印 Markdown，`--guide-out` 将操作轴导出到指定文件。两项都可以离线使用，日常保存只生成一个 [回放包](../../schemas/cli/replay-bundle.schema.json)。
 
-跨机时复制 `.replay.json`，目标机需要准备相应主题材料。先用 `--dry-run` 预检。带规格的记录会以固化种子在本机重新编译，仅含冻结输入的记录要求材料身份一致。直接回放会打开单场窗口，指定 `--pid` 则提交给同主题的空闲常驻窗口。扩展主题需要在命令前加 `--extension rogue_1`。
+跨机时复制 `.replay.json`，目标机需要准备相应主题材料。先用 `--dry-run` 预检。带规格的记录会以固化种子在本机重新编译，仅含冻结输入的记录要求材料身份一致。直接回放会打开单场窗口，指定 `--pid` 则提交给同主题的空闲常驻窗口。
 
 原版代理回放部署、撤退、技能和狭路相逢选敌确认，不重放暂停、倍速与视角。操作时间是战斗逻辑时间，表中帧号按每秒 30 帧估算。同一时间戳的连续操作会标注提醒。同帧多次操作或暂停切卡可能改变顺序或延后一帧，热更新差异也可能改变结果。
 
@@ -405,17 +404,15 @@ arkrogue ui [--host 127.0.0.1] [--port 0] [--no-browser]
 
 启动本地回环 Web 服务用于浏览目录、配置单场规格与开战。`--host` 仅限本机回环地址（默认 `127.0.0.1`），`--port` 默认 `0`（自动分配空闲端口），`--no-browser` 启动服务但不自动打开系统浏览器。
 
-### 12. 集成战略主题 1 扩展（`--extension`）
+### 12. 内置主题说明
 
-在子命令前指定 `--extension rogue_1` 即可按需启用傀影的普通模式难度 0 单场战斗，配合 `catalog`、`validate`、`draft`、`run`、`serve`、`start`、`lua` 使用：
+六个集成战略主题（`rogue_1` 至 `rogue_6`）均已内置，主题 1 至 5 为实验性支持。以下命令校验傀影的普通关示例。
 
 ```powershell
-arkrogue --extension rogue_1 validate examples/rogue1-normal.json --json
+arkrogue validate examples/rogue1-normal.json --json
 ```
 
-[水月与深蓝之树](../development/topics/rogue-2.md)（`rogue_2`）和[探索者的银凇止境](../development/topics/rogue-3.md)（`rogue_3`）均已内置，可直接运行 `arkrogue validate examples/rogue2-normal.json` 或 `arkrogue validate examples/rogue3-normal.json`。
-
-`rogue_4`（萨卡兹的无终奇语）已作为内置主题直接支持，详见[萨卡兹的无终奇语单场规则](../development/topics/rogue-4.md)。主题 1 的成长节点、覆盖值、替换地图、分队/藏品与随机出怪配置详见[单场规格参数](battle-spec.md)。
+各主题规则详见：[傀影与猩红孤钻](../development/topics/rogue-1.md)（`rogue_1`）、[水月与深蓝之树](../development/topics/rogue-2.md)（`rogue_2`）、[探索者的银凇止境](../development/topics/rogue-3.md)（`rogue_3`）、[萨卡兹的无终奇语](../development/topics/rogue-4.md)（`rogue_4`）、[岁的界园志异](../development/topics/rogue-5.md)（`rogue_5`）和[沉沦者的黑流树海](../development/topics/rogue-6.md)（`rogue_6`）。
 
 ## 输出与排查
 
@@ -435,7 +432,7 @@ arkrogue --extension rogue_1 validate examples/rogue1-normal.json --json
 | `当前数据目录没有已启用的材料，请执行 arkrogue setup` | 当前 `--state` 尚未初始化，或 `start`/`run` 与 `setup` 指向了不同的 `--state` 目录 |
 | `缺少已校验的 Unity 运行时` | 尚未导入匹配的 Unity `2021.3.39f1` 组件；执行 `arkrogue setup --unity-runtime <目录或ZIP>` |
 | `在当前数据目录找不到 Player <PID> 的 CLI 会话` | `start` 或 `session` 传入的 `--state` 与 `serve`/`run` 不一致，或对应宿主已退出 |
-| `未找到运行中的常驻 Player` / `发现多个常驻 Player` | 核对 `--state`。没有常驻会话时先运行 `serve --detach`，有多个候选时根据提示传入 `--pid` |
+| `未找到运行中的常驻 Player` / `发现多个常驻 Player` | 核对 `--state`。没有常驻会话时先运行 `serve --topic <主题编号> --detach`，有多个候选时根据提示传入 `--pid` |
 | `--pause-on-start 需要 --enable-control` | 自动暂停依赖控制管道，补上 `--enable-control` 即可 |
 | `冻结输入不能叠加快捷规格参数` | 使用 `--frozen` 时不可同时传 `--stage`/`--level`/`--mastery`/`--module`/`--trust`/`--seed` |
 | `数据目录正在使用中` / 租约冲突 | 已有 `setup`/`run`/`serve` 持有该 `--state`；待原操作完成，或对不再需要的常驻会话执行 `session quit` 后重试。不必为解除冲突重建材料 |

@@ -9,8 +9,8 @@
 | 用户动作 | 调用与界面响应 |
 | --- | --- |
 | 检查环境 | `status --json` 给出数据目录、启用的材料、Unity 是否就绪和已登记的会话；可在初始化前运行。`sessions` 列表用于发现进程，不能用其登记状态代替实时查询。 |
-| 选关、组队、预览 | 用 `catalog topic --json` 取得表单字段，`catalog stages --json`、`catalog operators --json` 等提供可选项。用 `draft` 生成规格，再读 `validate <规格文件> --json` 的 `valid`、`errors`、`warnings`、`summary`。存在阻断错误时不提交；`--strict` 下警告也会令校验退出码非零。 |
-| 打开或复用 Player | 没有目标会话时运行 `serve --detach`，从 `listening` 取 `pid` 和后台 `log`。调用 `session --pid <PID> status --json` 刷新会话，等 `state_name` 为 `EnvironmentReady` 才允许开战。 |
+| 选关、组队、预览 | 用 `catalog topic --topic <主题编号> --json` 取得表单字段，`catalog stages --topic <主题编号> --json`、`catalog operators --json` 等提供可选项。用 `draft` 生成规格，再读 `validate <规格文件> --json` 的 `valid`、`errors`、`warnings`、`summary`。存在阻断错误时不提交；`--strict` 下警告也会令校验退出码非零。 |
+| 打开或复用 Player | 没有目标会话时运行 `serve --topic <主题编号> --detach`，从 `listening` 取 `pid` 和后台 `log`。调用 `session --pid <PID> status --json` 刷新会话，等 `state_name` 为 `EnvironmentReady` 才允许开战。 |
 | 开始一场 | `start <规格文件> --pid <PID>` 返回的 `result: accepted` 只表示受理。等待期间显示“准备中”；轮询同一 PID 的 `session status`，核对返回的 `session` 与本场一致、`state_name` 为 `Running` 后才显示“战斗中”。`state` 本身是数字。 |
 | 查看战况、换关 | `observe --pid <PID> snapshot --json` 只读。自然结算或 `session --pid <PID> end` 后，待 `EnvironmentReady` 再放行同主题的下一场；关闭常驻窗口用 `session --pid <PID> quit`。 |
 

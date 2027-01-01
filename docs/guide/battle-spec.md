@@ -2,12 +2,18 @@
 
 `arkrogue-spec-v1` 是 ArkRogue 的自包含单场集成战略配置 JSON 格式。机器校验定义见 [battle-spec.schema.json](../../schemas/cli/battle-spec.schema.json)，完整可运行示例见 [examples/](../../examples)。
 
-主题 2 请参阅[水月单场规则](../development/topics/rogue-2.md)和[难度 18 示例](../../examples/rogue2-n18.json)。
-主题 3 请参阅[银凇单场规则](../development/topics/rogue-3.md)和[难度 15 示例](../../examples/rogue3-n15-chaos.json)。
+## 主题规则与示例
 
-主题 4 请参阅[萨卡兹参数与支持范围](../development/topics/rogue-4.md)和[单场示例](../../examples/rogue4-normal.json)。
+六个主题共用编队、藏品和入场字段。将主题编号填入 `topic_id`，把该主题的专属配置放在 `topic` 下。主题 1 至 5 为实验性支持，具体生效条件和验证范围见各主题规则。
 
-主题 5 使用同一套公共配置。请参阅[界园参数与支持范围](../development/topics/rogue-5.md)和[难度 9 示例](../../examples/rogue5-normal.json)。
+| 主题编号 | 单场规则 | 配置示例 |
+| --- | --- | --- |
+| `rogue_1` | [傀影与猩红孤钻](../development/topics/rogue-1.md) | [普通关](../../examples/rogue1-normal.json)、[难度 15](../../examples/rogue1-n15.json) |
+| `rogue_2` | [水月与深蓝之树](../development/topics/rogue-2.md) | [普通关](../../examples/rogue2-normal.json)、[难度 18](../../examples/rogue2-n18.json) |
+| `rogue_3` | [探索者的银凇止境](../development/topics/rogue-3.md) | [普通关](../../examples/rogue3-normal.json)、[难度 15](../../examples/rogue3-n15-chaos.json) |
+| `rogue_4` | [萨卡兹的无终奇语](../development/topics/rogue-4.md) | [普通关](../../examples/rogue4-normal.json) |
+| `rogue_5` | [岁的界园志异](../development/topics/rogue-5.md) | [难度 9](../../examples/rogue5-normal.json) |
+| `rogue_6` | [沉沦者的黑流树海](../development/topics/rogue-6.md) | [普通关](../../examples/rogue6-normal.json)、[藏品与天气](../../examples/rogue6-relics-weather.json) |
 
 ---
 
@@ -57,7 +63,7 @@
 
 | 字段 | 必填 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `id` | 是 | 非空字符串 | — | 原版关卡编号（如 `"ro6_n_1_2"`）或唯一普通难度原版中文名；可用 `arkrogue catalog stages` 查询 |
+| `id` | 是 | 非空字符串 | — | 原版关卡编号（如 `"ro6_n_1_2"`）或唯一普通难度原版中文名；可用 `arkrogue catalog stages --topic <主题编号>` 查询 |
 
 > 按中文名解析时只匹配 `difficulty == "normal"` 且 `variant == "original"` 的条目。如需紧急作战或特殊变种，请直接填写对应的原版关卡编号。
 
@@ -103,7 +109,7 @@
 - **简写字符串**：`"rogue_6_band_1"` 或中文名（自动按 `layer: 1` 解析）；
 - **带层数对象**：`{"id": "<编号或中文名>", "layer": <非负整数>}`（`layer` 范围 `0`–`2147483647`）。
 
-`squad` 可省略或设为 `null` 表示不带分队。用 `arkrogue catalog squads --json` 查分队说明，用 `arkrogue catalog relics --json` 查藏品的 `inputs`。其中 `binding` 是既有增益编号，`binding_source` 说明来源的招募或选择约束，`random_target` 表示是否可指定藏品随机效果目标。
+`squad` 可省略或设为 `null` 表示不带分队。用 `arkrogue catalog squads --topic <主题编号> --json` 查分队说明，用 `arkrogue catalog relics --topic <主题编号> --json` 查藏品的 `inputs`。其中 `binding` 是既有增益编号，`binding_source` 说明来源的招募或选择约束，`random_target` 表示是否可指定藏品随机效果目标。
 
 ---
 
@@ -165,17 +171,9 @@
 
 普通模式支持挑战自然 0 至 15。难度 5 起填写 `topic.exploration.normal_zone_visits`。可用 `topic.chaos`、`topic.variations`、`topic.totem_effects` 和 `topic.temporary_operators` 指定本场状态。见[银凇单场规则](../development/topics/rogue-3.md)和[普通关示例](../../examples/rogue3-normal.json)。
 
-### 主题 1（`rogue_1`，难度 0 扩展）
+### 主题 1（傀影与猩红孤钻）
 
-通过 `--extension rogue_1` 启用傀影时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)。
-
-| 字段 | 类型 | 缺省行为 | 说明 |
-| --- | --- | --- | --- |
-| `topic.developments` | 字符串数组 | `[]` | 已解锁成长节点编号列表；按原表 `needAllFrontNode` 校验前置关系，汇总战斗属性和部署上限，缺少结构化效果的节点会在校验警告与 `provenance` 中列出 |
-| `topic.development_override` | 对象 | 不覆盖 | 逐项替换成长节点合计值，允许键为 `attack_percent`、`defense_percent`、`hp_percent`、`deployment_slots`（均为非负整数）；未指定字段沿用原表重建结果 |
-| `topic.variant` | 非负整数 | `0` | 地图变体序号：`0` 使用基础地图，`1` 起按原表 `levelReplaceIds` 顺序选择替换地图，越界时战前报错 |
-
-主题 1–2 同样支持顶层 `squad`、`relics`（编号或唯一中文名）、`entry.random_targets`、`entry.char_buffs`、`entry.initial_cost`、`entry.hp/max_hp/shield/gold/remain_population`，以及按所选地图变体验证的 `special_enemies` 与 `random_spawns`。暂不支持 `box_layout` 与 `emergency_operators`。
+`rogue_1` 支持正式调查 0 至 15（`mode: "normal"`）和古堡观光（`mode: "casual"`，自动应用静音小队），无跨层区域叠乘强化。可用 `topic.exploration.developments`（兼容旧顶层 `topic.developments`）、`topic.development_override`、`topic.variations`（幻觉）、`topic.fusions`（幻觉融合）、`topic.capsules`（猩红剧目）和 `topic.active_tool` 指定本场状态，并支持 `box_layout`（无主的财富 `trap_051_vultres`）、`special_enemies` 与 `random_spawns`。见[傀影单场规则](../development/topics/rogue-1.md)、[普通关示例](../../examples/rogue1-normal.json)和[高难示例](../../examples/rogue1-n15.json)。
 
 ---
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { rogue1Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-1.js";
 import { parseDiceRollInput, rogue2Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-2.js";
 import { rogue3Renderer, selectChaos } from "../../src/arkrogue/ui/static/components/topics/rogue-3.js";
 import { rogue4Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-4.js";
@@ -14,6 +15,7 @@ import {
   resolveMapDisplay,
 } from "../../src/arkrogue/ui/static/components/stage-picker.js";
 import {
+  applyAutoFillZoneFromLayer,
   buildSpec,
   createEmptyState,
   loadSpecIntoState,
@@ -829,4 +831,120 @@ test("formatEmergencyDiffLines formats elite_desc, runes, spawns, and devices", 
     { label: "新增装置", text: "紧急装置" },
   ]);
   assert.deepEqual(formatEmergencyDiffLines(null), []);
+});
+
+const ROGUE_1_DESCRIPTOR = {
+  id: "rogue_1",
+  ui: {
+    experimental: true,
+    entry_defaults: null,
+    preserve_empty_arrays: [
+      "exploration/developments",
+      "variations",
+      "fusions",
+      "capsules",
+    ],
+    operator_flags: [],
+    supports_level_variants: false,
+    auto_fill_zone_from_layer: true,
+    supports_box_layout: true,
+  },
+};
+
+test("rogue_1 round-trips mode, exploration, variations, fusions, capsules and migrates developments", () => {
+  const topic = {
+    mode: "normal",
+    exploration: { grade: 15, zone_id: "zone_1", developments: ["outbuff_1"] },
+    variations: ["variation_7"],
+    fusions: ["variation_16"],
+    capsules: ["rogue_1_capsule_6"],
+    active_tool: "rogue_1_active_tool_1",
+  };
+  const form = loadSpecIntoState(
+    {
+      schema: "arkrogue-spec-v1",
+      topic_id: "rogue_1",
+      stage: "ro1_e_1_1",
+      operators: ["芬"],
+      topic,
+    },
+    ROGUE_1_DESCRIPTOR
+  );
+  assert.deepEqual(buildSpec(form, ROGUE_1_DESCRIPTOR).topic, topic);
+
+  const legacy = loadSpecIntoState(
+    {
+      topic_id: "rogue_1",
+      stage: "ro1_n_1_1",
+      operators: ["芬"],
+      topic: { developments: ["outbuff_1"] },
+    },
+    ROGUE_1_DESCRIPTOR
+  );
+  rogue1Renderer.onImport(legacy);
+  assert.deepEqual(buildSpec(legacy, ROGUE_1_DESCRIPTOR).topic, {
+    exploration: { developments: ["outbuff_1"] },
+  });
+});
+
+test("applyAutoFillZoneFromLayer respects topic_schema exploration fields", () => {
+  const extensions = {
+    exploration: {
+      zones: [
+        { id: "zone_1", floor: 1, is_special: false, region_kind: "normal" },
+        { id: "zone_2", floor: 2, is_special: false, region_kind: "normal" },
+      ],
+    },
+  };
+  const stageEntry = { stage_id: "ro1_n_2_1", layers: [2] };
+
+  // rogue_1: 仅有 zone_id，无 normal_zone_visits
+  const r1Descriptor = {
+    ...ROGUE_1_DESCRIPTOR,
+    topic_schema: {
+      properties: {
+        exploration: {
+          properties: { grade: {}, zone_id: {}, developments: {} },
+        },
+      },
+    },
+  };
+  const r1Form = createEmptyState("rogue_1", r1Descriptor);
+  applyAutoFillZoneFromLayer(r1Form, stageEntry, r1Descriptor, extensions);
+  assert.deepEqual(r1Form.topic.exploration, { zone_id: "zone_2" });
+
+  // rogue_2: 同时支持 zone_id 和 normal_zone_visits
+  const r2Descriptor = {
+    id: "rogue_2",
+    ui: { auto_fill_zone_from_layer: true },
+    topic_schema: {
+      properties: {
+        exploration: {
+          properties: { grade: {}, zone_id: {}, normal_zone_visits: {} },
+        },
+      },
+    },
+  };
+  const r2Form = createEmptyState("rogue_2", r2Descriptor);
+  applyAutoFillZoneFromLayer(r2Form, stageEntry, r2Descriptor, extensions);
+  assert.deepEqual(r2Form.topic.exploration, {
+    zone_id: "zone_2",
+    normal_zone_visits: 2,
+  });
+
+  // rogue_3: 仅有 normal_zone_visits，无 zone_id
+  const r3Descriptor = {
+    id: "rogue_3",
+    ui: { auto_fill_zone_from_layer: true },
+    topic_schema: {
+      properties: {
+        exploration: {
+          properties: { grade: {}, normal_zone_visits: {} },
+        },
+      },
+    },
+  };
+  const r3Form = createEmptyState("rogue_3", r3Descriptor);
+  applyAutoFillZoneFromLayer(r3Form, stageEntry, r3Descriptor, extensions);
+  assert.deepEqual(r3Form.topic.exploration, { normal_zone_visits: 2 });
 });

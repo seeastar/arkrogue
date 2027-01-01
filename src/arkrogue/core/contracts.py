@@ -117,6 +117,7 @@ BOX_TYPES = {
     "trap_065_normbox": "宝箱",
     "trap_066_rarebox": "尖刺宝箱",
     "trap_068_badbox": "箱形恐鱼",
+    "trap_051_vultres": "无主的财富",
 }
 
 SPECIAL_ENEMIES = frozenset(

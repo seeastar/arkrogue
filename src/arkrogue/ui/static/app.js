@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import {
+  applyAutoFillZoneFromLayer,
   buildSpec,
   createEmptyState,
   generateRandomSeed,
@@ -738,31 +739,13 @@ async function handleSelectStage(stageId, variant = null) {
       appState.form.topic.variant = variant;
     }
   }
-  if (appState.topicDescriptor?.ui?.auto_fill_zone_from_layer) {
-    const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === stageId);
-    const layerFloor = Number(stageEntry?.layers?.[0]);
-    if (
-      Number.isInteger(layerFloor) &&
-      layerFloor >= 1 &&
-      layerFloor <= 8 &&
-      !appState.form.topic?.exploration?.zone_id
-    ) {
-      const zoneRow = (appState.catalogs.extensions?.exploration?.zones || []).find(
-        (z) =>
-          !z.is_sky &&
-          !z.is_special &&
-          z.region_kind !== "portal" &&
-          z.floor === layerFloor
-      );
-      if (!appState.form.topic.exploration) appState.form.topic.exploration = {};
-      if (zoneRow) {
-        appState.form.topic.exploration.zone_id = zoneRow.id;
-      }
-      if (!appState.form.topic.exploration.normal_zone_visits) {
-        appState.form.topic.exploration.normal_zone_visits = layerFloor;
-      }
-    }
-  }
+  const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === stageId);
+  applyAutoFillZoneFromLayer(
+    appState.form,
+    stageEntry,
+    appState.topicDescriptor,
+    appState.catalogs.extensions
+  );
   appState.form.stageId = stageId;
   appState.form.boxLayout = [];
   appState.form.boxLayoutStageId = null;

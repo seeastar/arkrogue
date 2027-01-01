@@ -103,7 +103,6 @@ def _validation_flags(parser, *, battle=False):
 
 
 def _parser():
-    from arkrogue.spec.topics.extensions import OPTIONAL_TOPICS
     from .session_cmd import add_session_commands, instance_count
     from .axis_cmd import add_axis_commands
     from .lua_cmd import add_lua_commands
@@ -119,9 +118,6 @@ def _parser():
             "自动化、AI Agent 与帧级控制\n  observe 读取战斗状态，control 通过启用控制的 Player 操作战斗。\n\n"
             "所有命令均可使用 --state <目录> 指定材料与缓存位置。\n攻略命令可用 --task-root <目录> 指定任务根目录，默认使用程序目录下的 .local/tasks。"
         ),
-    )
-    parser.add_argument(
-        "--extension", choices=tuple(OPTIONAL_TOPICS), help="启用实验性单场玩法扩展"
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="命令")
     setup = commands.add_parser(
@@ -390,10 +386,6 @@ def main(argv=None):
 
     stack = ExitStack()
     try:
-        if args.extension:
-            from arkrogue.spec.topics.extensions import activate_extension
-
-            stack.enter_context(activate_extension(args.extension))
         service_type = ArkRogue
         if service_type is None:
             from arkrogue import ArkRogue as service_type
@@ -421,17 +413,6 @@ def main(argv=None):
         args.task_root = resolve_task_root(paths.task_root)
         service = service_type(state=paths.state, progress=progress)
         stack.callback(service.close)
-        if args.extension and args.command in {
-            "catalog",
-            "validate",
-            "draft",
-            "run",
-            "serve",
-            "start",
-            "replay",
-            "lua",
-        }:
-            service.ensure_catalogs_up_to_date(missing_topic=args.extension)
         if getattr(args, "strategy_task", False):
             from .task_cmd import command
 

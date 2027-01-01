@@ -3,7 +3,6 @@
 from importlib import import_module
 
 _catalog_validators = {}
-_GRADE_ZERO_TOPICS = frozenset({"rogue_1"})
 
 
 def ensure_builtin_topics():
@@ -12,6 +11,7 @@ def ensure_builtin_topics():
     import_module(".rogue_3", __name__)
     import_module(".rogue_4", __name__)
     import_module(".rogue_2", __name__)
+    import_module(".rogue_1", __name__)
 
 
 def register_catalog_validator(topic_id, validator):
@@ -29,15 +29,6 @@ def is_topic_catalog_stale(topic_id, payload):
     if validator is None:
         return False
     return bool(validator(payload))
-
-
-def fallback_extract_topic_extensions(topic_id, raw_topic):
-    # 目录构建在独立进程中运行，只加载本次明确选择的可选主题。
-    if topic_id in _GRADE_ZERO_TOPICS:
-        from .grade_zero import extensions
-
-        return extensions(raw_topic, topic_id)
-    return {}
 
 
 def registered_catalog_topic_ids():

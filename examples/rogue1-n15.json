@@ -1,0 +1,27 @@
+{
+  "schema": "arkrogue-spec-v1",
+  "topic_id": "rogue_1",
+  "stage": "ro1_e_1_1",
+  "operators": [
+    "芬",
+    "克洛丝"
+  ],
+  "topic": {
+    "mode": "normal",
+    "exploration": {
+      "grade": 15,
+      "zone_id": "zone_1",
+      "developments": [
+        "outbuff_1",
+        "outbuff_5"
+      ]
+    },
+    "fusions": [
+      "variation_16"
+    ],
+    "capsules": [
+      "rogue_1_capsule_6"
+    ],
+    "active_tool": "rogue_1_active_tool_1"
+  }
+}

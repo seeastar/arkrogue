@@ -49,6 +49,25 @@ def installation(state, directory, identity):
     common_catalog(root, identity["version_id"], raw)
     topic_catalog(
         root,
+        "rogue_1",
+        identity["version_id"],
+        raw,
+        extensions={
+            "exploration": dict(
+                active_tools={},
+                difficulties={},
+                zones={},
+                portal_zones=[],
+                developments={},
+                need_all_front=True,
+                variations={},
+                fusions={},
+                capsules={},
+            ),
+        },
+    )
+    topic_catalog(
+        root,
         "rogue_2",
         identity["version_id"],
         raw,

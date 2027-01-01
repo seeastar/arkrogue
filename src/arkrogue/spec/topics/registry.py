@@ -1,6 +1,7 @@
 """Registered topic rules used to compile and describe battles."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from threading import Lock
 from typing import Protocol
 
 from arkrogue.core.contracts import TopicResources
@@ -31,24 +32,20 @@ class TopicDefinition(Protocol):
 
 
 _topics: dict[str, TopicDefinition] = {}
-_builtins_loaded: bool = False
-_unused_mapping = Mapping
+_registry_lock = Lock()
+_builtins_loaded = False
 
 
 def _ensure_builtin_topics():
     global _builtins_loaded
     if _builtins_loaded:
         return
-    _builtins_loaded = True
-    try:
-        from .rogue_6 import topic as rogue_6_topic
-        from .rogue_5 import topic as rogue_5_topic
-        from .rogue_3 import topic as rogue_3_topic
-        from .rogue_4 import topic as rogue_4_topic
-        from .rogue_2 import topic as rogue_2_topic
-    except Exception:
-        _builtins_loaded = False
-        raise
+    from .rogue_6 import topic as rogue_6_topic
+    from .rogue_5 import topic as rogue_5_topic
+    from .rogue_4 import topic as rogue_4_topic
+    from .rogue_3 import topic as rogue_3_topic
+    from .rogue_2 import topic as rogue_2_topic
+    from .rogue_1 import topic as rogue_1_topic
 
     for builtin in (
         rogue_6_topic,
@@ -56,26 +53,31 @@ def _ensure_builtin_topics():
         rogue_4_topic,
         rogue_3_topic,
         rogue_2_topic,
+        rogue_1_topic,
     ):
         _topics.setdefault(builtin.ID, builtin)
+    _builtins_loaded = True
 
 
 def register_topic(topic: TopicDefinition):
     from jsonschema import Draft202012Validator
 
-    if topic.ID in _topics:
-        raise ValueError(f"主题已注册：{topic.ID}")
     Draft202012Validator.check_schema(topic.describe()["topic_schema"])
-    _topics[topic.ID] = topic
+    with _registry_lock:
+        if topic.ID in _topics:
+            raise ValueError(f"主题已注册：{topic.ID}")
+        _topics[topic.ID] = topic
 
 
 def unregister_topic(topic_id):
-    del _topics[topic_id]
+    with _registry_lock:
+        del _topics[topic_id]
 
 
 def list_topics():
-    _ensure_builtin_topics()
-    return tuple(_topics.values())
+    with _registry_lock:
+        _ensure_builtin_topics()
+        return tuple(_topics.values())
 
 
 def get_topic(topic_id):

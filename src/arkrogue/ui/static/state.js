@@ -507,6 +507,50 @@ export function loadSpecIntoState(rawSpec, descriptor = null) {
   return state;
 }
 
+function hasExplorationSchemaField(topicDescriptor, key) {
+  const props = topicDescriptor?.topic_schema?.properties?.exploration?.properties;
+  return Boolean(props && Object.prototype.hasOwnProperty.call(props, key));
+}
+
+export function applyAutoFillZoneFromLayer(form, stageEntry, topicDescriptor, extensions) {
+  if (!topicDescriptor?.ui?.auto_fill_zone_from_layer) return;
+  const layerFloor = Number(stageEntry?.layers?.[0]);
+  if (
+    !Number.isInteger(layerFloor) ||
+    layerFloor < 1 ||
+    layerFloor > 8 ||
+    form.topic?.exploration?.zone_id
+  ) {
+    return;
+  }
+  const allowZoneId = hasExplorationSchemaField(topicDescriptor, "zone_id");
+  const allowNormalVisits = hasExplorationSchemaField(
+    topicDescriptor,
+    "normal_zone_visits"
+  );
+  if (!allowZoneId && !allowNormalVisits) return;
+
+  const zoneRow = allowZoneId
+    ? (extensions?.exploration?.zones || []).find(
+        (z) =>
+          !z.is_sky &&
+          !z.is_special &&
+          z.region_kind !== "portal" &&
+          z.floor === layerFloor
+      )
+    : null;
+
+  if (!form.topic || typeof form.topic !== "object") form.topic = {};
+  if (zoneRow) {
+    form.topic.exploration ??= {};
+    form.topic.exploration.zone_id = zoneRow.id;
+  }
+  if (allowNormalVisits && !form.topic.exploration?.normal_zone_visits) {
+    form.topic.exploration ??= {};
+    form.topic.exploration.normal_zone_visits = layerFloor;
+  }
+}
+
 function getValidSessionNo(state) {
   return typeof state?.session === "number" && state.session > 0
     ? state.session

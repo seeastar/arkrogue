@@ -1,6 +1,6 @@
 """Dispatch topic-specific extensions from original tables."""
 
-from .topics import ensure_builtin_topics, fallback_extract_topic_extensions
+from .topics import ensure_builtin_topics
 
 __all__ = (
     "register_extractor",
@@ -27,5 +27,5 @@ def extract_topic_extensions(topic_id, raw_topic):
     ensure_builtin_topics()
     extract = _extractors.get(topic_id)
     if extract is None:
-        return fallback_extract_topic_extensions(topic_id, raw_topic)
+        return {}
     return extract(raw_topic)

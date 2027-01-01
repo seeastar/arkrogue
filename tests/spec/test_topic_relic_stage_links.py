@@ -3,6 +3,7 @@
 import unittest
 
 from arkrogue.spec.relic_inputs import classify_relic_status
+from arkrogue.spec.topics.rogue_1 import stages as r1_stages, topic as r1_topic
 from arkrogue.spec.topics.rogue_2 import stages as r2_stages, topic as r2_topic
 from arkrogue.spec.topics.rogue_3 import stages as r3_stages
 from arkrogue.spec.topics.rogue_4 import (
@@ -436,6 +437,64 @@ class TopicRelicStageLinksTests(unittest.TestCase):
         codes = {h["code"] for h in hints}
         self.assertIn("cli.special_stage", codes)
         self.assertIn("cli.rogue_5_rescue_car_temp_op", codes)
+
+    def test_rogue_1_ending_stage_links_and_hints(self):
+        catalog_data = {
+            "stages": {
+                "ro1_b_6": {"name": "覆水难收"},
+                "ro1_b_7": {"name": "别无所求"},
+                "ro1_b_8": {"name": "诸事不顺"},
+                "ro1_b_9": {"name": "再启新篇"},
+            },
+            "stage_selection": _stage_selection_catalog(
+                ("ro1_b_6", "ro1_b_7", "ro1_b_8", "ro1_b_9")
+            ),
+            "relics": {
+                "rogue_1_relic_m16": {"name": "残破的玩偶", "usage": "改变结局"},
+                "rogue_1_relic_m18": {"name": "空白遗书", "usage": "禁用大锁自愈"},
+                "rogue_1_relic_m21": {"name": "恍悟", "usage": "费用-3"},
+                "rogue_1_relic_n02": {"name": "初幕", "usage": "改变结局"},
+            },
+            "extensions": {"exploration": {"capsules": {}}},
+        }
+        self.assertEqual(
+            r1_stages.resolve_relic_stage(
+                catalog_data, "ro1_b_6", [{"id": "rogue_1_relic_m16"}]
+            ),
+            "ro1_b_7",
+        )
+        self.assertEqual(
+            r1_stages.resolve_relic_stage(
+                catalog_data, "ro1_b_8", [{"id": "rogue_1_relic_n02"}]
+            ),
+            "ro1_b_9",
+        )
+        hints_b7 = r1_stages.stage_hints(catalog_data, {"stage_id": "ro1_b_7"}, {})
+        rec_b7 = [r["id"] for r in hints_b7["ending_relic_hints"]["recommended"]]
+        opt_b7 = [r["id"] for r in hints_b7["ending_relic_hints"]["optional"]]
+        self.assertEqual(rec_b7, ["rogue_1_relic_m16"])
+        self.assertEqual(opt_b7, ["rogue_1_relic_m18"])
+
+        hints_b9 = r1_stages.stage_hints(catalog_data, {"stage_id": "ro1_b_9"}, {})
+        rec_b9 = [r["id"] for r in hints_b9["ending_relic_hints"]["recommended"]]
+        opt_b9 = [r["id"] for r in hints_b9["ending_relic_hints"]["optional"]]
+        self.assertEqual(rec_b9, ["rogue_1_relic_n02"])
+        self.assertEqual(opt_b9, ["rogue_1_relic_m21"])
+
+        compiled = (
+            {
+                "stage": {"id": "ro1_b_7", "node_type": 4},
+                "roguelike": {"relics": [{"id": "rogue_1_relic_m16"}]},
+            },
+            {"rules": []},
+        )
+        warnings = r1_topic.effect_warnings(
+            {},
+            _StubCatalog(catalog_data),
+            {"stage_selection": _selection("ro1_b_6")},
+            compiled,
+        )
+        self.assertIn("cli.stage_variant_relic_active", {w["code"] for w in warnings})
 
 
 if __name__ == "__main__":

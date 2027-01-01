@@ -1,6 +1,6 @@
 # ArkRogue
 
-ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. Supported themes are IS6, plus IS2, IS3, IS4, and IS5 (experimental). Built around fixed input conditions (squad, operator stats, relics, and starting state), it is intended for exploring and verifying low-spec clear setups, strategy reviews, and execution margins on individual stages. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window, either manually or in read-only observation mode.
+ArkRogue runs single Arknights Integrated Strategies battles in a standalone Player on Windows x64. All six themes are built in. Support for IS1 through IS5 is experimental. Fix the squad, operator stats, relics, and starting conditions to test low-spec clears, review strategies, or observe battles. Start the Player once with `serve`, then use `start` to run successive stages from the same theme in the same window.
 
 [中文](README.md) · [Web UI](docs/guide/web-ui.md) · [Two-battle walkthrough](docs/guide/getting-started.md) · [Client compatibility](docs/guide/client-compatibility.md) · [Battle configuration](docs/guide/battle-spec.md) · [Documentation](docs/README.md)
 
@@ -25,7 +25,7 @@ See [Browser Web UI](docs/guide/web-ui.md) for details.
 
 ## Key features
 
-- **Five-theme single-battle support**: Full IS6 (Black Forest: difficulty, blackflow/weather, scraps, hunting variants, DLC1) plus experimental IS2 (Mizuki), IS3 (Sami), IS4 (Sarkaz), and IS5 (Sui) covering grades, relic/map hidden-group linkage, theme mechanics, and development trees.
+- **Six themes** — Configure difficulty, development nodes, squads, and relics. Theme options include hallucinations in IS1, light and dice in IS2, collapsal paradigms in IS3, ideas in IS4, seasonal effects in IS5, and weather and parts in IS6. See [theme rules and examples](docs/guide/battle-spec.md#主题规则与示例) for coverage.
 - **Interactive map preview & variant diff**: Inspect full map tiles, devices, and box positions right in the stage picker, with clear diffs across map variants and high-grade replacements.
 - **Fine-grained RNG control**: Hand-pick per-fragment random spawns (`random_spawns`), special enemy events, box layouts, random-target relic recipients, and fixed seeds for reproducible testing.
 - **Per-operator stat tuning & live effect estimates**: Customize elite, level, potential, trust, skill mastery, and module level with live base-stat preview; the pre-battle panel automatically estimates dynamic bonuses (such as Chalice, Voucher, and layer/resource-scaled coppers).
@@ -86,7 +86,7 @@ For a one-off battle without a resident session, run `./arkrogue.cmd run example
 
 ### Catalog discovery & drafting
 
-Use `./arkrogue.cmd catalog topics` to list available themes and `./arkrogue.cmd catalog topic --topic rogue_6 --json` (or `--topic rogue_5`) for theme schemas and extension catalogs. See [IS6 rules](docs/development/topics/rogue-6.md) and [IS5 rules](docs/development/topics/rogue-5.md).
+Run `./arkrogue.cmd catalog topics` to list built-in themes and `./arkrogue.cmd status --json` to see which catalogs are available in the current state directory. Replace `rogue_6` in `./arkrogue.cmd catalog topic --topic rogue_6 --json` with the desired theme ID to inspect its schema and catalog extensions.
 
 ~~~powershell
 ./arkrogue.cmd catalog stages --topic rogue_6 --query 猎犬病原

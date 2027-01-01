@@ -16,7 +16,7 @@
 ## 2. 启动常驻 Player
 
 ```powershell
-./arkrogue.cmd serve --detach
+./arkrogue.cmd serve --topic rogue_6 --detach
 ./arkrogue.cmd session status --json
 ```
 
@@ -49,7 +49,7 @@
 - **选择会话：** 当前数据目录只找到一个常驻会话时可省略 PID。要显式选择，使用 `start examples/rogue6-normal.json --pid <PID>` 或 `session --pid <PID> status --json`，将 `<PID>` 换成 `listening` 返回的数字。提交或结束请求超时时先查状态，不要立即重发。
 - **切换主题或材料：** 一个常驻 Player 绑定一个主题，同主题才可连续切关。任何时候要重新 `setup`、换材料或启动另一会话，先退出占用同一数据目录的会话。需要程序主动下发战斗操作时，才在启动时加 `--enable-control`；见[自动化指南](../integration/automation.md)。
 - **只打一场：** 没有常驻会话时，用 `./arkrogue.cmd run examples/rogue6-normal.json`。这种模式在归档战斗后退出，无需 `serve` 或 `start`。
-- **自己配一场：** 用 `./arkrogue.cmd catalog stages` 查询当前材料可用的关卡，再按[规格说明](battle-spec.md)填写配置。提交前可运行 `./arkrogue.cmd validate examples/rogue6-normal.json --json`（替换成自己的文件）。也可[让 AI Skill 帮填](../integration/automation.md#安装-ai-skill)。
+- **自己配一场：** 用 `./arkrogue.cmd catalog stages --topic rogue_6` 查询当前材料可用的关卡，再按[规格说明](battle-spec.md)填写配置。提交前可运行 `./arkrogue.cmd validate examples/rogue6-normal.json --json`（替换成自己的文件）。也可[让 AI Skill 帮填](../integration/automation.md#安装-ai-skill)。
 
 ## 数据目录
 

@@ -140,11 +140,8 @@ class NormalBattleTests(TestCase):
         self.assertEqual(
             parser.parse_args(["serve", "--topic", "normal"]).topic, "normal"
         )
-
-        args = parser.parse_args(
-            ["--extension", "rogue_1", "validate", "examples/rogue1-normal.json"]
-        )
-        self.assertEqual(args.extension, "rogue_1")
+        self.assertNotIn("--extension", parser.format_help())
+        args = parser.parse_args(["validate", "examples/rogue1-normal.json"])
         self.assertEqual(args.command, "validate")
 
     def test_frozen_normal_input_validates_and_formats_for_resident_flow(self):
