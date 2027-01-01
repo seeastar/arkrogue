@@ -31,6 +31,18 @@
     "schema": {
       "const": "arkrogue-stage-briefing-v1"
     },
+    "device_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category", "name", "description"],
+        "properties": {
+          "category": {"type": "string"},
+          "name": {"type": "string"},
+          "description": {"type": "string"}
+        }
+      }
+    },
     "roster_options": {
       "type": "array",
       "items": {

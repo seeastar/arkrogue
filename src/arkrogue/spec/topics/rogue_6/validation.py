@@ -19,6 +19,7 @@ def validate_topic_options(options):
         ("scrap_inventory", "emergency_operators"),
         path,
         optional=(
+            "active_tool",
             "used_move_scrap",
             "scrap_items",
             "wind_direction",

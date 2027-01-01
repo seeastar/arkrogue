@@ -191,6 +191,8 @@ def stage_summary(details):
         "random_spawn_groups": spawn_slots,
         "enemies": enemies,
     }
+    if details.get("stage_devices"):
+        result["stage_devices"] = details["stage_devices"]
     if analysis["fixed_special_event_ids"]:
         result["fixed_special_event_ids"] = analysis["fixed_special_event_ids"]
     if mixed_special_slots:

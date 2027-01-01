@@ -220,6 +220,10 @@ def _summary_lines(brief, compact):
         f"{board['height'] - 1 - i:2}{line}" for i, line in enumerate(board["ascii"])
     )
     lines.append("~~~")
+    for source in brief.get("device_sources", ()):
+        lines.append(
+            f"{source['category']} · {source['name']}  {source['description']}"
+        )
     if economy := brief.get("economy"):
         values = economy["effective"]
 

@@ -55,6 +55,7 @@ def exploration_catalog(data):
     ]
 
     return {
+        "active_tools": list(exploration.get("active_tools", {}).values()),
         "grades": [
             {
                 "grade": grade,

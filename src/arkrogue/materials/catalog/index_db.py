@@ -16,7 +16,7 @@ from arkrogue.materials.verification import file_identity
 
 _SCHEMA_VERSION = 12
 # Older previews omitted the identities of fixed special enemies.
-_STAGE_PREVIEW_VERSION = 11
+_STAGE_PREVIEW_VERSION = 12
 _COLLECTIONS = frozenset(
     ("operators", "skills", "modules", "templates", "stages", "relics", "squads")
 )

@@ -11,6 +11,7 @@ def group(**fields):
 
 
 SCHEMA = group(
+    active_tool=IDENTIFIER,
     exploration=group(
         grade={"type": "integer", "minimum": 0, "maximum": 18},
         zone_id=IDENTIFIER,

@@ -122,6 +122,7 @@ def wrath_phase(grade):
 
 def describe():
     fields = (
+        shared.ACTIVE_TOOL_FIELD,
         (
             "/topic/exploration/grade",
             "请君入园",
@@ -477,7 +478,7 @@ def stage_hints(catalog, selection, details):
     return hints
 
 
-def _extra_buff_display_meta(ext):
+def extra_buff_display_meta(ext):
     copper_items = ext.get("copper_items") or {}
     gilds = ext.get("gild") or {}
     meta = {}
@@ -542,10 +543,12 @@ def summarize(configuration, catalog, compiled, sources):
             if hasattr(catalog, "data")
             else {}
         )
-        display_meta = _extra_buff_display_meta(ext)
+        display_meta = extra_buff_display_meta(ext)
         extra_defs = ext.get("extra_definitions") or {}
         for item in extras:
             bid = item["id"]
+            if bid in ext.get("active_tools", {}):
+                continue
             layer = item.get("layer", 1)
             info = display_meta.get(
                 bid, {"category": "附加效果", "name": bid, "description": ""}
@@ -767,6 +770,7 @@ def catalog_rows(kind, catalog):
     dev_table = ext["common_development"]["developments"]
     copper_groups, gilds = _build_copper_groups(ext)
     return dict(
+        active_tools=list(ext.get("active_tools", {}).values()),
         grades=grades,
         grade_details=grades,
         zones=_build_zones(ext["zones"]),

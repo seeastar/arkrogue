@@ -2,6 +2,8 @@
 
 from ..stage_selection import register_stage_selector
 from ..topic_extractors import register_extractor
+from . import register_catalog_validator
+from .active_tools import active_tools
 
 SOURCE = "https://prts.wiki/w/沉沦者的黑流树海#关卡一览"
 REVISION = 444659
@@ -270,8 +272,16 @@ def exploration_catalog(topic):
 
 
 def _rogue_6_extensions(topic):
-    return {"exploration": exploration_catalog(topic), "scraps": scrap_catalog(topic)}
+    exploration = exploration_catalog(topic)
+    exploration["active_tools"] = active_tools(topic["details"]["rogue_6"], "rogue_6")
+    return {"exploration": exploration, "scraps": scrap_catalog(topic)}
+
+
+def _is_catalog_stale(payload):
+    exploration = (payload.get("extensions") or {}).get("exploration") or {}
+    return bool(exploration) and "active_tools" not in exploration
 
 
 register_stage_selector("rogue_6", build_stage_selection)
 register_extractor("rogue_6", _rogue_6_extensions)
+register_catalog_validator("rogue_6", _is_catalog_stale)

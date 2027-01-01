@@ -379,11 +379,13 @@ def build_briefing(battle_input, details, panels, catalog=None):
         for extra, field in ((False, "routes"), (True, "extraRoutes"))
         for i, route in enumerate(details["geometry"].get(field) or ())
     }
+    from .active_tools import device_sources
     from .tactical import tactical_summary
 
     map_data = _map(details)
     timeline = _timeline(waves, routes, panels["enemies"])
     return {
+        "device_sources": device_sources(battle_input, catalog, details),
         "tactical_summary": tactical_summary(
             map_data, devices, waves, timeline, panels, len(routes)
         ),

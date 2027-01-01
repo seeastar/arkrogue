@@ -237,6 +237,31 @@ def build_common_catalog(reader):
     }
 
 
+def _device_names(reader, exploration):
+    ids = set()
+    for definition in exploration.get("extra_definitions", {}).values():
+        for buff in definition.get("buffs") or ():
+            if buff["key"] == "misc_insert_token_card":
+                ids.update(
+                    row["valueStr"]
+                    for row in buff["blackboard"]
+                    if row["key"] == "token_key"
+                )
+    ids.difference_update(t["trap_id"] for t in exploration["active_tools"].values())
+    if not ids:
+        return {}
+    table, _ = reader.keyed_table("gamedata/excel/character_table")
+    try:
+        names = {}
+        for key in sorted(ids):
+            row = table.read_entry_by_key("Torappu.CharacterData", None, "key", key)
+            if row and row["value"].get("name"):
+                names[key] = row["value"]["name"]
+        return names
+    finally:
+        table.close()
+
+
 def build_topic_catalog(reader, topic_id):
     topic, source = read_topic(reader, topic_id)
     if topic_id not in topic["topics"] or topic_id not in topic["details"]:
@@ -258,6 +283,10 @@ def build_topic_catalog(reader, topic_id):
         for ticket in (detail.get("recruitTickets") or {}).values()
         for extra_id in (ticket.get("extraCharIds") or ())
     )
+    extensions = extract_topic_extensions(topic_id, topic)
+    exploration = extensions.get("exploration", {})
+    if exploration.get("active_tools"):
+        exploration["device_names"] = _device_names(reader, exploration)
     return {
         "schema": "arkrogue-topic-catalog-v1",
         "topic_id": topic_id,
@@ -282,7 +311,7 @@ def build_topic_catalog(reader, topic_id):
             )
         },
         "repeatable_operators": sorted(repeatable),
-        "extensions": extract_topic_extensions(topic_id, topic),
+        "extensions": extensions,
     }
 
 

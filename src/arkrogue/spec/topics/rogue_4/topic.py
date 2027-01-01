@@ -48,6 +48,7 @@ def disaster_phase(grade):
 
 def describe():
     fields = (
+        shared.ACTIVE_TOOL_FIELD,
         (
             "/topic/exploration/grade",
             "直面魂灵",
@@ -649,6 +650,7 @@ def catalog_rows(kind, catalog):
         status_tag = "仅结算" if fid in _SETTLEMENT_FRAGMENTS else None
         fragment_buffs.append({**row, "status_tag": status_tag})
     return dict(
+        active_tools=list(ext.get("active_tools", {}).values()),
         grades=grades,
         grade_details=grades,
         zones=_build_zones(ext["zones"]),

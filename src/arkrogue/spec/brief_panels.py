@@ -144,7 +144,11 @@ def _sources(rogue, catalog):
                 )
     extras = (rogue.get("topic_entry") or {}).get("extra_buffs")
     if extras:
-        definitions = catalog.data["extensions"]["exploration"]["extra_definitions"]
+        ext = catalog.data["extensions"]["exploration"]
+        definitions = {
+            **ext.get("extra_definitions", {}),
+            **ext.get("active_tools", {}),
+        }
         for choice in extras:
             buffs = definitions[choice["id"]]["buffs"]
             layer = choice["layer"]

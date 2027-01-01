@@ -28,6 +28,24 @@ def expand_configuration(
         allow_unknown_zone_visits=allow_unknown_zone_visits,
     )
     expanded["roguelike"]["topic_id"] = rules.ID
+    options = configuration.get("roguelike", {}).get("topic_options", {})
+    tool = options.get("active_tool")
+    if "active_tool" in options:
+        tools = (
+            catalog.data.get("extensions", {})
+            .get("exploration", {})
+            .get("active_tools")
+        )
+        if not tools:
+            raise ConfigurationError(
+                "缺少战术道具目录，请运行 setup 更新目录", path="/topic/active_tool"
+            )
+        if not isinstance(tool, str) or tool not in tools:
+            raise ConfigurationError(
+                "只能选择本主题的一件战术道具", path="/topic/active_tool"
+            )
+        entry = expanded["roguelike"].setdefault("topic_entry", {})
+        entry.setdefault("extra_buffs", []).append({"id": tool, "layer": 1})
     return expanded, issues, projection
 
 

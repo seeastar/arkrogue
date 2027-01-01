@@ -21,6 +21,15 @@ from arkrogue.spec.battle_configuration import (
 ENTRY_PATH = "configuration.roguelike.entry"
 
 
+ACTIVE_TOOL_FIELD = (
+    "/topic/active_tool",
+    "战术道具",
+    "战术道具",
+    "exploration.active_tools",
+    "可选择一件战术道具。藏品、通宝和关卡提供的装置独立生效。",
+)
+
+
 def _item(selected, entries, path, *, squad=False, direct_band=False):
     _object(selected, ("id", "layer"), path)
     item = _reference(selected["id"], entries, path + ".id")

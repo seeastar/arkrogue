@@ -108,7 +108,15 @@
 
 用 `arkrogue catalog topic <主题编号> --json` 读取主题的 `topic_schema`、字段标签、分组和目录数据来源。主题扩展的诊断路径从 `/topic` 开始。
 
-主题 6 支持以下字段。
+### 战术道具
+
+萨卡兹、界园和黑流树海可在战前选择一件战术道具，省略 `topic.active_tool` 表示不携带。通过 `arkrogue catalog exploration --topic rogue_5 --json` 查看界园的 `active_tools` 列表。若旧目录缺少此列表，运行 `arkrogue setup` 从已固定材料重新生成目录。
+
+例如在界园的 `topic` 中填写 `"active_tool": "rogue_5_active_tool_2"`，战斗开始时获得三枚地雷。更换道具时替换编号。只能填写当前主题的一个编号，不能指定层数或张数。旧规格不填写该字段时保持原有行为。
+
+战前确认区和 `validate` 会列出手选道具、藏品与通宝提供的装置、关卡手牌和地图预置装置。`brief --json` 的 `device_sources` 提供相同明细。自动获得的装置不占手选槽位，随机赠送只列候选。部署减费单独显示。
+
+### 主题 6 的其他字段
 
 | 字段 | 类型 | 缺省行为 |
 | --- | --- | --- |

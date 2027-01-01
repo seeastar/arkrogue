@@ -519,6 +519,14 @@ def inspect_spec(spec, catalog, *, overrides=None, stage_details=None):
         details,
     )
     summary = configuration_summary(config, catalog, compiled=compiled)
+    from .active_tools import device_sources
+
+    if catalog.data.get("extensions", {}).get("exploration", {}).get("active_tools"):
+        stage_key = frozen["stage"]["id"]
+        if variant := compiled[1].get("variant"):
+            stage_key += f"@{variant}"
+        current = details(stage_key) if details else {}
+        summary["effects"][:0] = device_sources(frozen, catalog, current)
     defaults = spec.get("defaults") if isinstance(spec.get("defaults"), dict) else {}
     raw_operators = (
         spec.get("operators") if isinstance(spec.get("operators"), list) else []

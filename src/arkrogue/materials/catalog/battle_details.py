@@ -59,6 +59,31 @@ def _classify_tile(tile):
     return "R"
 
 
+def stage_devices(geometry, difficulty):
+    """Keep available cards separate from devices already placed on the map."""
+    for field in ("predefines", "hardPredefines"):
+        if field == "hardPredefines" and difficulty != 2:
+            continue
+        source = geometry.get(field) or {}
+        for kind in ("tokenCards", "tokenInsts"):
+            for row in source.get(kind) or ():
+                key = row["inst"]["characterKey"]
+                if row.get("hidden"):
+                    continue
+                yield dict(
+                    id=key, placed=kind == "tokenInsts", count=row.get("initialCnt", 1)
+                )
+    for rune in geometry.get("runes") or ():
+        if rune.get("key") != "insert_token_card":
+            continue
+        if (rune.get("difficultyMask") or 0) & difficulty != difficulty:
+            continue
+        values = {row["key"]: row for row in rune.get("blackboard") or ()}
+        token = values.get("token_key", {}).get("valueStr")
+        if token:
+            yield dict(id=token, placed=False, count=values.get("cnt", {}).get("value"))
+
+
 def extract_map_preview(geometry):
     """Extract a compact grid preview suitable for cached stage summaries."""
     map_data = (geometry or {}).get("mapData")
@@ -573,6 +598,16 @@ class BattleDetails:
             "map_preview": extract_map_preview(geometry),
             "hidden_token_ids": hidden_predefined_token_ids(geometry),
         }
+        sources = list(stage_devices(geometry, stage["difficulty"]))
+        tokens = {
+            key: self._token_data(key)
+            for key in dict.fromkeys(row["id"] for row in sources)
+        }
+        if sources:
+            summary["stage_devices"] = [
+                dict(row, name=tokens[row["id"]].get("name") or row["id"])
+                for row in sources
+            ]
         if preview:
             return {"enemies": rows, **summary}
 
@@ -580,7 +615,7 @@ class BattleDetails:
         for field in ("predefines", "hardPredefines"):
             for token in (geometry.get(field) or {}).get("tokenInsts") or []:
                 identity = token["inst"]["characterKey"]
-                data = self._token_data(identity)
+                data = tokens.get(identity) or self._token_data(identity)
                 devices.append(
                     {
                         **(self._device_data(data, token) if briefing else {}),

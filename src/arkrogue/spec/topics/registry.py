@@ -23,6 +23,7 @@ class TopicDefinition(Protocol):
     catalog_rows: Callable
     stage_summary: Callable
     # Optional extensions read via getattr(..., default):
+    # extra_buff_display_meta: Callable[..., dict]
     # validate_frozen_entry: Callable[..., list[dict]]
     # battle_master_chars: frozenset[str]
     # brief_resource_fields: Mapping[str, str]

@@ -144,6 +144,8 @@ def _rogue_six(spec, catalog, diagnostics, stage_details):
         )
     if "box_layout" in spec and diagnostics.usable("/box_layout"):
         options["box_layout"] = spec["box_layout"]
+    if "active_tool" in topic and diagnostics.usable("/topic/active_tool"):
+        options["active_tool"] = topic["active_tool"]
     if "wind_direction" in topic and diagnostics.usable("/topic/wind_direction"):
         options["wind_direction"] = topic["wind_direction"]
     if "blackflow_group" in topic and diagnostics.usable("/topic/blackflow_group"):
@@ -555,6 +557,7 @@ supports_stage_preview = True
 
 
 _FIELDS = (
+    shared.ACTIVE_TOOL_FIELD,
     (
         "/topic/is_hunting",
         "追猎",

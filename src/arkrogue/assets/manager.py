@@ -450,6 +450,8 @@ class AssetManager:
                     field: result[field]
                     for field in ("box_candidates", "events", "hidden_groups")
                 }
+                if "stage_devices" in result:
+                    summary["stage_devices"] = result["stage_devices"]
                 if "map_preview" in result:
                     summary["map_preview"] = result["map_preview"]
                 if "hidden_token_ids" in result:

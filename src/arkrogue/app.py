@@ -740,6 +740,27 @@ class ArkRogue:
         if mismatches:
             return validation_result(mismatches)
         if not normal:
+            rogue = snapshot["roguelike"]
+            for index, effect in enumerate(
+                rogue.get("topic_entry", {}).get("extra_buffs", ())
+            ):
+                if "_active_tool_" not in effect["id"]:
+                    continue
+                tools = (
+                    catalog.data.get("extensions", {})
+                    .get("exploration", {})
+                    .get("active_tools", {})
+                )
+                if effect["id"] not in tools:
+                    return validation_result(
+                        [
+                            issue(
+                                f"/roguelike/topic_entry/extra_buffs/{index}/id",
+                                "configuration.frozen_input_invalid",
+                                "当前主题目录没有这件战术道具",
+                            )
+                        ]
+                    )
             validate_entry = getattr(topic, "validate_frozen_entry", None)
             if validate_entry:
                 errors = validate_entry(snapshot["roguelike"], catalog)

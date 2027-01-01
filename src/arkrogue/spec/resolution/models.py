@@ -52,10 +52,33 @@ class ValidatedConfiguration:
             return cls(JsonValue.of({}), JsonValue.of(value), "frozen-input")
         topic_entry = value.get("roguelike", {}).get("topic_entry", {})
         applied = {r["id"] for r in value["roguelike"]["relics"]}
+        for index, relic in enumerate(value["roguelike"]["relics"]):
+            if "_active_tool_" in relic["id"]:
+                raise DomainError(
+                    "战术道具不能作为藏品传入",
+                    code="configuration.frozen_input_invalid",
+                    phase="contract",
+                    path=f"/roguelike/relics/{index}/id",
+                )
         squad = value["roguelike"].get("squad")
         if squad:
             applied.add(squad.get("relic_id", squad["id"]))
+        active_tool = None
         for index, effect in enumerate(topic_entry.get("extra_buffs", ())):
+            if "_active_tool_" in effect["id"]:
+                prefix = value["roguelike"]["topic_id"] + "_active_tool_"
+                if (
+                    active_tool
+                    or effect["layer"] != 1
+                    or not effect["id"].startswith(prefix)
+                ):
+                    raise DomainError(
+                        "战术道具只能选择本主题的一件且不可叠层",
+                        code="configuration.frozen_input_invalid",
+                        phase="contract",
+                        path=f"/roguelike/topic_entry/extra_buffs/{index}/id",
+                    )
+                active_tool = effect["id"]
             if effect["id"] in applied:
                 raise DomainError(
                     f"附加效果重复指定 {effect['id']}",

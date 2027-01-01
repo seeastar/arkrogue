@@ -480,3 +480,17 @@ test("resolveSessionBannerUpdate handles resident process exit", () => {
     null
   );
 });
+
+test("tactical tools round-trip as a single selection in each supported topic", () => {
+  for (const descriptor of [ROGUE_4_DESCRIPTOR, ROGUE_5_DESCRIPTOR, ROGUE_6_DESCRIPTOR]) {
+    const state = createEmptyState(descriptor.id, descriptor);
+    const tool = descriptor.id + "_active_tool_2";
+    state.topic.active_tool = tool;
+    const restored = loadSpecIntoState(buildSpec(state, descriptor), descriptor);
+    assert.equal(restored.topic.active_tool, tool);
+    restored.topic.active_tool = descriptor.id + "_active_tool_6";
+    assert.equal(buildSpec(restored, descriptor).topic.active_tool, descriptor.id + "_active_tool_6");
+    delete restored.topic.active_tool;
+    assert.equal(buildSpec(restored, descriptor).topic?.active_tool, undefined);
+  }
+});

@@ -31,6 +31,30 @@ function renderTopicField(
   const sourceRows = resolveCatalogSource(extensions, field.source);
   const helpText = field.description || "";
 
+  if (field.path === "/topic/active_tool") {
+    const tools = sourceRows || [];
+    const selected = tools.find((item) => item.id === currentValue);
+    return el(
+      "label",
+      { className: "field", style: "grid-column: 1 / -1;" },
+      el("span", { text: field.label }),
+      el("select", {
+        onChange: (event) => {
+          setNestedValue(form.topic, field.path, event.target.value);
+          onFormChange();
+        },
+      }, [
+        el("option", { value: "", selected: !currentValue, text: "不携带" }),
+        ...tools.map((item) => el("option", {
+          value: item.id,
+          selected: item.id === currentValue,
+          text: item.name + " ×" + item.count,
+        })),
+      ]),
+      el("small", { text: tools.length ? selected?.description || helpText : "请运行 setup 更新战术道具目录。" })
+    );
+  }
+
   const custom = topicRenderer?.renderField?.({
     field,
     schema,

@@ -4,6 +4,7 @@ import re
 
 from ..stage_selection import register_stage_selector
 from ..topic_extractors import register_extractor
+from .active_tools import active_tools
 from . import register_catalog_validator
 from .common import difficulty_catalog
 
@@ -152,12 +153,11 @@ def extensions(topic):
     extras = {
         k: v
         for k, v in detail["relics"].items()
-        if k.startswith(
-            ("rogue_4_feature_", "rogue_4_featrue_", "rogue_4_active_tool_")
-        )
+        if k.startswith(("rogue_4_feature_", "rogue_4_featrue_"))
     }
     return {
         "exploration": {
+            "active_tools": active_tools(detail, ID),
             "difficulties": difficulty_catalog(detail, custom),
             "zones": detail["zones"],
             "common_development": custom["commonDevelopment"],
@@ -176,7 +176,8 @@ def _is_catalog_stale(payload):
     ext = (payload.get("extensions") or {}).get("exploration") or {}
     sel = payload.get("stage_selection") or {}
     return bool(ext) and (
-        "disasters" not in ext
+        "active_tools" not in ext
+        or "disasters" not in ext
         or "fragment_buffs" not in ext
         or "1" not in (sel.get("layers") or {})
         or any(
