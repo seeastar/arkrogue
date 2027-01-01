@@ -23,7 +23,7 @@ def resource_context(
 ):
     """Identify current materials and explicit preparation rules without rescanning resources."""
     from arkrogue.materials.verification import file_identity
-    from arkrogue.assets.planning.mode_spec import SELECTION_VERSION
+    from arkrogue.assets.planning.mode_spec import NORMAL_MODE, SELECTION_VERSION
     from arkrogue.assets.conversion.store import conversion_recipe
 
     def checksum(path):
@@ -44,7 +44,9 @@ def resource_context(
         json.loads(
             (ResourceLayout(state).materials(key) / "manifest.json").read_bytes()
         )["hot_update_version"],
-        combined_digest(
+        checksum(layout.common_catalog(key))
+        if topic_id == NORMAL_MODE
+        else combined_digest(
             checksum(layout.common_catalog(key)),
             checksum(layout.topic_catalog(key, topic_id)),
         ),

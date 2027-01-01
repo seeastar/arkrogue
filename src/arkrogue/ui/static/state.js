@@ -15,7 +15,57 @@ export function generateRandomSeed() {
   return Math.floor(Math.random() * (SEED_MAX + 1));
 }
 
-export function createEmptyState(topicId = "rogue_6") {
+function getPath(obj, parts) {
+  let cur = obj;
+  for (const part of parts) {
+    if (!cur || typeof cur !== "object") return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function setPath(obj, parts, val) {
+  if (!parts.length) return;
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i];
+    if (!cur[key] || typeof cur[key] !== "object" || Array.isArray(cur[key])) {
+      cur[key] = {};
+    }
+    cur = cur[key];
+  }
+  cur[parts[parts.length - 1]] = val;
+}
+
+function deletePath(obj, parts) {
+  if (!parts.length) return;
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i];
+    if (!cur || typeof cur !== "object") return;
+    cur = cur[key];
+  }
+  if (cur && typeof cur === "object") {
+    delete cur[parts[parts.length - 1]];
+  }
+}
+
+function parseFlagTarget(target) {
+  if (typeof target !== "string") return null;
+  if (target.startsWith("root:")) {
+    const parts = target.slice(5).split("/").filter(Boolean);
+    return parts.length ? { scope: "root", parts } : null;
+  }
+  if (target.startsWith("topic:")) {
+    const parts = target.slice(6).split("/").filter(Boolean);
+    return parts.length ? { scope: "topic", parts } : null;
+  }
+  return null;
+}
+
+export function createEmptyState(topicId = "", descriptor = null) {
+  const defaults = descriptor?.ui?.entry_defaults;
+  const hasDefaults = defaults && typeof defaults === "object";
   return {
     topicId,
     stageId: "",
@@ -34,11 +84,11 @@ export function createEmptyState(topicId = "rogue_6") {
     relics: [],
     topic: {},
     entry: {
-      hp: topicId === "rogue_5" ? "" : 8,
-      max_hp: topicId === "rogue_5" ? "" : 8,
-      shield: topicId === "rogue_5" ? "" : 0,
-      gold: topicId === "rogue_5" ? "" : 8,
-      remain_population: topicId === "rogue_5" ? "" : 6,
+      hp: hasDefaults ? (defaults.hp ?? "") : "",
+      max_hp: hasDefaults ? (defaults.max_hp ?? "") : "",
+      shield: hasDefaults ? (defaults.shield ?? "") : "",
+      gold: hasDefaults ? (defaults.gold ?? "") : "",
+      remain_population: hasDefaults ? (defaults.remain_population ?? "") : "",
       initial_cost: "",
       char_buffs: [],
       random_targets: [],
@@ -78,10 +128,10 @@ function cleanObject(obj) {
   return obj;
 }
 
-export function buildSpec(form) {
+export function buildSpec(form, descriptor = null) {
   const spec = {
     schema: "arkrogue-spec-v1",
-    topic_id: form.topicId || "rogue_6",
+    topic_id: form.topicId || descriptor?.id || "",
     stage: form.stageId || "",
     operators: form.operators.map((op) => {
       const item = { id: op.id };
@@ -156,24 +206,30 @@ export function buildSpec(form) {
     );
   }
 
-  const emergency = [];
-  const candleHolders = [];
-  for (const op of form.operators) {
-    if (op.emergency) emergency.push(op.id);
-    if (op.candleHolder) candleHolders.push(op.id);
-  }
-  if (form.topicId !== "rogue_5" && emergency.length > 0) {
-    spec.emergency_operators = emergency;
-  }
-
   const topicCopy = structuredClone(form.topic || {});
-  if (form.topicId === "rogue_5") {
-    if (candleHolders.length > 0) {
-      topicCopy.candle = { ...(topicCopy.candle || {}), holders: candleHolders };
-    } else if (topicCopy.candle) {
-      delete topicCopy.candle.holders;
+  const flagDefs = Array.isArray(descriptor?.ui?.operator_flags)
+    ? descriptor.ui.operator_flags
+    : [];
+  for (const flag of flagDefs) {
+    const parsed = parseFlagTarget(flag.target);
+    if (!parsed) continue;
+    const ids = [];
+    for (const op of form.operators) {
+      if (op.flags?.[flag.key]) ids.push(op.id);
+    }
+    if (parsed.scope === "root") {
+      if (ids.length > 0) {
+        setPath(spec, parsed.parts, ids);
+      }
+    } else if (parsed.scope === "topic") {
+      if (ids.length > 0) {
+        setPath(topicCopy, parsed.parts, ids);
+      } else {
+        deletePath(topicCopy, parsed.parts);
+      }
     }
   }
+
   if (topicCopy.scraps) {
     const items = topicCopy.scraps.items || {};
     const nonEmptyItems = {};
@@ -183,8 +239,8 @@ export function buildSpec(form) {
     }
     const hasScraps =
       Object.keys(nonEmptyItems).length > 0 ||
-      topicCopy.scraps.limit !== "" && topicCopy.scraps.limit != null ||
-      topicCopy.scraps.value !== "" && topicCopy.scraps.value != null ||
+      (topicCopy.scraps.limit !== "" && topicCopy.scraps.limit != null) ||
+      (topicCopy.scraps.value !== "" && topicCopy.scraps.value != null) ||
       topicCopy.scraps.used_move_scrap === true;
     if (hasScraps) {
       topicCopy.scraps = {
@@ -198,15 +254,15 @@ export function buildSpec(form) {
     }
   }
   const cleanedTopic = cleanObject(topicCopy);
-  if (form.topicId === "rogue_5") {
-    for (const key of ["wrath", "extra_buffs", "enemy_hp_ratios"]) {
-      if (Array.isArray(topicCopy[key])) cleanedTopic[key] = topicCopy[key];
-    }
-    for (const [key, field] of [["exploration", "developments"], ["candle", "holders"], ["copper", "active_effects"]]) {
-      if (Array.isArray(topicCopy[key]?.[field])) {
-        cleanedTopic[key] ??= {};
-        cleanedTopic[key][field] = topicCopy[key][field];
-      }
+  const preservePaths = Array.isArray(descriptor?.ui?.preserve_empty_arrays)
+    ? descriptor.ui.preserve_empty_arrays
+    : [];
+  for (const relPath of preservePaths) {
+    const parts = String(relPath).split("/").filter(Boolean);
+    if (!parts.length) continue;
+    const rawVal = getPath(topicCopy, parts);
+    if (Array.isArray(rawVal)) {
+      setPath(cleanedTopic, parts, rawVal);
     }
   }
   if (Object.keys(cleanedTopic).length > 0) {
@@ -287,11 +343,12 @@ export function buildSpec(form) {
   return spec;
 }
 
-export function loadSpecIntoState(rawSpec) {
+export function loadSpecIntoState(rawSpec, descriptor = null) {
   if (!rawSpec || typeof rawSpec !== "object") {
     throw new Error("规格必须为 JSON 对象");
   }
-  const state = createEmptyState(rawSpec.topic_id || "rogue_6");
+  const topicId = rawSpec.topic_id || descriptor?.id || "";
+  const state = createEmptyState(topicId, descriptor);
   if (typeof rawSpec.stage === "string") {
     state.stageId = rawSpec.stage;
   } else if (rawSpec.stage && typeof rawSpec.stage === "object") {
@@ -310,24 +367,35 @@ export function loadSpecIntoState(rawSpec) {
     };
   }
 
-  const emergencyBudget = new Map();
-  for (const id of rawSpec.emergency_operators || []) {
-    emergencyBudget.set(id, (emergencyBudget.get(id) || 0) + 1);
-  }
-  const candleBudget = new Map();
-  for (const id of rawSpec.topic?.candle?.holders || []) {
-    candleBudget.set(id, (candleBudget.get(id) || 0) + 1);
+  const flagDefs = Array.isArray(descriptor?.ui?.operator_flags)
+    ? descriptor.ui.operator_flags
+    : [];
+  const flagBudgets = new Map();
+  for (const flag of flagDefs) {
+    const parsed = parseFlagTarget(flag.target);
+    if (!parsed) continue;
+    const rawList =
+      parsed.scope === "root"
+        ? getPath(rawSpec, parsed.parts)
+        : getPath(rawSpec.topic, parsed.parts);
+    const budget = new Map();
+    if (Array.isArray(rawList)) {
+      for (const id of rawList) {
+        budget.set(id, (budget.get(id) || 0) + 1);
+      }
+    }
+    flagBudgets.set(flag.key, budget);
   }
 
   state.operators = (rawSpec.operators || []).map((entry) => {
     const obj = typeof entry === "string" ? { id: entry } : { ...entry };
     const id = obj.id || "";
-    const remaining = emergencyBudget.get(id) || 0;
-    const emergency = remaining > 0;
-    if (emergency) emergencyBudget.set(id, remaining - 1);
-    const candleRemaining = candleBudget.get(id) || 0;
-    const candleHolder = candleRemaining > 0;
-    if (candleHolder) candleBudget.set(id, candleRemaining - 1);
+    const flags = {};
+    for (const [key, budget] of flagBudgets.entries()) {
+      const remaining = budget.get(id) || 0;
+      flags[key] = remaining > 0;
+      if (remaining > 0) budget.set(id, remaining - 1);
+    }
 
     let moduleMode = "default";
     let moduleId = "";
@@ -356,8 +424,7 @@ export function loadSpecIntoState(rawSpec) {
       moduleLevel,
       trust: obj.trust ?? "",
       potential: obj.potential ?? "",
-      emergency,
-      candleHolder,
+      flags,
     };
   });
 
@@ -436,4 +503,83 @@ export function loadSpecIntoState(rawSpec) {
   );
 
   return state;
+}
+
+function getValidSessionNo(state) {
+  return typeof state?.session === "number" && state.session > 0
+    ? state.session
+    : null;
+}
+
+export function resolveSessionBannerUpdate(
+  prevState,
+  nextState,
+  pendingSessionNo = null
+) {
+  if (nextState == null || nextState.state === "stopped") {
+    if (prevState != null || pendingSessionNo != null) {
+      return { message: "常驻战斗窗口已关闭。", kind: "warn" };
+    }
+    return null;
+  }
+
+  if (pendingSessionNo != null) {
+    const pending = pendingSessionNo;
+    const reachedSession =
+      typeof nextState.session === "number" && nextState.session >= pending;
+    const recorded =
+      typeof nextState.last_record_session === "number" &&
+      nextState.last_record_session >= pending;
+    if (nextState.session === pending && nextState.state_name === "Running") {
+      return {
+        message: `第 ${nextState.session} 场已开战，请在独立窗口中操作。`,
+        kind: "ok",
+      };
+    }
+    if (
+      recorded ||
+      (reachedSession &&
+        (nextState.state_name === "EnvironmentReady" ||
+          nextState.state_name === "Finished")) ||
+      (typeof nextState.session === "number" && nextState.session > pending)
+    ) {
+      return {
+        message:
+          nextState.state_name === "EnvironmentReady"
+            ? `第 ${pending} 场已结束，当前窗口已就绪，可直接提交下一场。`
+            : `第 ${pending} 场正在结算清理，稍候即可提交下一场。`,
+        kind: "ok",
+      };
+    }
+    return null;
+  }
+
+  const prevName = prevState?.state_name;
+  const nextName = nextState.state_name;
+  const sessionNo = getValidSessionNo(prevState) ?? getValidSessionNo(nextState);
+
+  if (
+    (prevName === "Running" || prevName === "Finished") &&
+    nextName === "EnvironmentReady"
+  ) {
+    return {
+      message:
+        sessionNo != null
+          ? `第 ${sessionNo} 场已结束，当前窗口已就绪，可直接提交下一场。`
+          : "当前战斗已结束，常驻窗口已就绪，可直接提交下一场。",
+      kind: "ok",
+    };
+  }
+
+  if (prevName === "Running" && nextName === "Finished") {
+    return {
+      message:
+        sessionNo != null
+          ? `第 ${sessionNo} 场正在结算清理，稍候即可提交下一场。`
+          : "当前战斗正在结算清理，稍候即可提交下一场。",
+      kind: "ok",
+    };
+  }
+
+  return null;
 }

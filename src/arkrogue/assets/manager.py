@@ -10,6 +10,7 @@ import json
 import threading
 import uuid
 
+from arkrogue.assets.planning.mode_spec import NORMAL_MODE, battle_resource_mode
 from arkrogue.core.runtime_paths import STATE, PYTHON_TOOLS, CODEC_SOURCE
 from arkrogue.core.state_access import state_lease, file_lock
 from arkrogue.core.layout import ResourceLayout
@@ -178,12 +179,14 @@ class AssetManager:
     ):
         materials, catalog = self.version_paths(version)
         if isinstance(snapshot, dict):
-            topic_id = snapshot["roguelike"]["topic_id"]
+            topic_id = battle_resource_mode(snapshot)
         topic_id = topic_id or only_topic(catalog)
         return SimpleNamespace(
             snapshot=snapshot,
             also=[],
-            catalog=self.layout.topic_catalog(catalog.name, topic_id),
+            catalog=self.layout.common_catalog(catalog.name)
+            if topic_id == NORMAL_MODE
+            else self.layout.topic_catalog(catalog.name, topic_id),
             topic_id=topic_id,
             resources=catalog / "resources.sqlite",
             materials=materials,
@@ -334,7 +337,7 @@ class AssetManager:
                 version=version,
                 client=client,
                 progress=progress,
-                topic_id=frozen["roguelike"]["topic_id"],
+                topic_id=battle_resource_mode(frozen),
             )
             args.verify_all = verify_all
             args.checkpoint = checkpoint
@@ -355,7 +358,11 @@ class AssetManager:
 
         _, catalog = self.version_paths(version)
         topic_id = topic_id or only_topic(catalog)
-        digest = self.catalog(version, topic_id=topic_id).sha256
+        digest = (
+            self.catalog_common(version)
+            if topic_id == NORMAL_MODE
+            else self.catalog(version, topic_id=topic_id)
+        ).sha256
         return ResourceRequest(kind, digest)
 
     def convert(self, materials):

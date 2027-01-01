@@ -125,6 +125,14 @@ class DevelopmentEffects:
             return False
         return True
 
+    def override(self, totals):
+        """Replace selected totals in original display units, including explicit zeros."""
+        for kind, amount in totals.items():
+            if kind == "display_bat_char_limit":
+                self.limit = amount
+            else:
+                self._percents[_ATTRIBUTES[kind]] = amount
+
     def records(self):
         attrs = self.attributes
         if any(attrs.values()):

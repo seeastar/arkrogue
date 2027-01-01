@@ -1,6 +1,8 @@
 # Player v1 契约
 
-请求和响应使用 UTF-8。冻结输入绑定材料版本、目录和来源清单的 SHA-256。`run --frozen` 与 `start --frozen` 使用相同的材料核对和资源准备流程。[规格定义](../../schemas/cli/battle-spec.schema.json) · [冻结输入](../../schemas/player/battle-input.schema.json) · [示例负载](../../schemas/player/examples.json)
+请求和响应使用 UTF-8。冻结输入绑定材料版本、目录和来源清单的 SHA-256。`run --frozen` 与 `start --frozen` 使用相同的材料核对和资源准备流程。[规格定义](../../schemas/cli/battle-spec.schema.json) · [冻结输入](../../schemas/player/battle-input.schema.json) · [普通关卡冻结输入](../../schemas/player/normal-battle-input.schema.json) · [示例负载](../../schemas/player/examples.json)
+
+普通关卡单场战斗使用 `arkplayer-normal-battle-input-v1`（[normal-battle-input.schema.json](../../schemas/player/normal-battle-input.schema.json)），仅携带 `stage`（含 `difficulty` 与 `diff_group`）、`operators`、`seed` 及可选 `rune_packages`，不含 `roguelike` 与 `stage.node_type`。`catalog_sha256` 绑定公共目录摘要，原生 Player 以原版 `GameModeMeta.DEFAULT` 启动，跳过肉鸽表加载与肉鸽界面插件。
 
 冻结输入的 `roguelike.topic_id` 由主题注册表选择，原生 Player 加载原版主题表时按编号核对。`roguelike.entry` 保存通用入场状态。`roguelike.topic_entry` 可省略，或按需提供零件库存、风向、临时干员、敌人生命比例和主题外层效果。零件库存的估值可为 `null`，原生 Player 仅在给定具体数值时覆盖估值。主题 6 编译器会校验使用估值的藏品或分队。
 

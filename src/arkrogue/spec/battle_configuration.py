@@ -405,13 +405,17 @@ def freeze_configuration(
 
 
 def default_configuration(catalog: BattleCatalog, *, stage_id=None, topic_id=None):
-    from arkrogue.spec.topics.registry import LEGACY_TOPIC_ID, get_topic
+    from arkrogue.spec.topics.registry import get_topic, list_topics
     from arkrogue.spec.topics.shared import empty_entry_state
 
     data = catalog.data
-    topic = get_topic(
-        data.get("topic_id", LEGACY_TOPIC_ID) if topic_id is None else topic_id
-    )
+    resolved_topic_id = data.get("topic_id") if topic_id is None else topic_id
+    if resolved_topic_id is None:
+        topics = list_topics()
+        if not topics:
+            raise ValueError("没有已注册的主题规则")
+        resolved_topic_id = topics[0].ID
+    topic = get_topic(resolved_topic_id)
     if stage_id is None:
         stage_id = getattr(topic, "DEFAULT_STAGE_ID", None)
         if stage_id is None:
@@ -461,8 +465,9 @@ def default_configuration(catalog: BattleCatalog, *, stage_id=None, topic_id=Non
             "topic_options": topic.default_topic_options(),
         },
     }
-    # Keep the original entry document shape for the legacy topic.
-    if topic.ID != LEGACY_TOPIC_ID:
+    # Keep the original entry document shape for the first built-in topic.
+    first_topic = list_topics()[0]
+    if topic.ID != first_topic.ID:
         result["topic_id"] = topic.ID
     validate_configuration(result, catalog)
     return result

@@ -1,0 +1,16 @@
+{
+  "schema": "arkrogue-spec-v1",
+  "topic_id": "rogue_2",
+  "stage": "ro2_n_1_1",
+  "operators": [
+    "芬",
+    "克洛丝"
+  ],
+  "topic": {
+    "developments": [
+      "rogue_2_outbuff_1",
+      "rogue_2_outbuff_2",
+      "rogue_2_outbuff_17"
+    ]
+  }
+}

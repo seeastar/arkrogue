@@ -134,6 +134,18 @@
 
 主题 6 的区域累计、藏品与零件入场效果见[黑流树海规则](../development/topics/rogue-6.md)。
 
+### 主题 1–4（`rogue_1` 至 `rogue_4`，难度 0 扩展）
+
+通过 `--extension rogue_1|rogue_2|rogue_3|rogue_4` 启用前四个主题时，支持普通模式难度 0 的普通、紧急和首领关卡。完整示例见[傀影](../../examples/rogue1-normal.json)、[水月](../../examples/rogue2-normal.json)、[银凇](../../examples/rogue3-normal.json)、[萨卡兹](../../examples/rogue4-normal.json)。
+
+| 字段 | 类型 | 缺省行为 | 说明 |
+| --- | --- | --- | --- |
+| `topic.developments` | 字符串数组 | `[]` | 已解锁成长节点编号列表；按原表 `needAllFrontNode` 校验前置关系，汇总战斗属性和部署上限，缺少结构化效果的节点会在校验警告与 `provenance` 中列出 |
+| `topic.development_override` | 对象 | 不覆盖 | 逐项替换成长节点合计值，允许键为 `attack_percent`、`defense_percent`、`hp_percent`、`deployment_slots`（均为非负整数）；未指定字段沿用原表重建结果 |
+| `topic.variant` | 非负整数 | `0` | 地图变体序号：`0` 使用基础地图，`1` 起按原表 `levelReplaceIds` 顺序选择替换地图，越界时战前报错 |
+
+主题 1–4 同样支持顶层 `squad`、`relics`（编号或唯一中文名）、`entry.random_targets`、`entry.char_buffs`、`entry.initial_cost`、`entry.hp/max_hp/shield/gold/remain_population`，以及按所选地图变体验证的 `special_enemies` 与 `random_spawns`。暂不支持 `box_layout` 与 `emergency_operators`。
+
 ---
 
 ## 七、`entry` 入场状态

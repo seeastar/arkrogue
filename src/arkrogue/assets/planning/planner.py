@@ -8,7 +8,7 @@ it does not register replacement paths, download files, or convert resources.
 from __future__ import annotations
 
 from arkrogue.core.client_version import METADATA_PATH
-from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA
+from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA, NORMAL_BATTLE_INPUT_SCHEMA
 from arkrogue.core.layout import ResourceLayout
 from arkrogue.materials.verification import file_stamp
 from arkrogue.assets.planning.mode_spec import (
@@ -115,7 +115,11 @@ class Planner(
     ):
         self.topic_resources = topic_resources
         self.snapshot, self.catalog = snapshot, catalog
-        self.game_tag = "roguelike"
+        self.game_tag = (
+            None
+            if snapshot and snapshot.get("schema") == NORMAL_BATTLE_INPUT_SCHEMA
+            else "roguelike"
+        )
         self.index, self.materials, self.objects = index, materials, objects
         self.metadata, self._public_key = metadata, public_key
         self.keyed_readers = {}
@@ -1080,7 +1084,10 @@ class Planner(
             emit("enemy", value, reason)
 
     def run(self, *, defer_official=False):
-        if self.snapshot["schema"] != BATTLE_INPUT_SCHEMA:
+        if self.snapshot["schema"] not in (
+            BATTLE_INPUT_SCHEMA,
+            NORMAL_BATTLE_INPUT_SCHEMA,
+        ):
             raise ValueError("不支持的冻结配置schema")
         if (
             self.snapshot["material_version"]
@@ -1093,13 +1100,16 @@ class Planner(
             raise ValueError("冻结配置的材料清单身份不符")
         if not self.require_tables():
             return self.result()
-        battle_features = self.battle_features()
         self.progress("正在扫描单位与关卡引用")
-        if self.topic_resources is None:
-            raise ValueError("单场资源规划缺少主题资源定义")
-        mode_roots = self.topic_resources.battle_roots(
-            self.snapshot["stage"]["node_type"]
-        )
+        if self.snapshot["schema"] == NORMAL_BATTLE_INPUT_SCHEMA:
+            battle_features, mode_roots = [], ()
+        else:
+            battle_features = self.battle_features()
+            if self.topic_resources is None:
+                raise ValueError("单场资源规划缺少主题资源定义")
+            mode_roots = self.topic_resources.battle_roots(
+                self.snapshot["stage"]["node_type"]
+            )
         self.add_common_roots("original common battle/service resource")
         for name in mode_roots:
             self.add(name, "original common battle/service resource")
@@ -1113,7 +1123,7 @@ class Planner(
         self.level()
         for index, operator in enumerate(self.snapshot["operators"]):
             self.operator(operator, index)
-        topic_entry = self.snapshot["roguelike"].get("topic_entry", {})
+        topic_entry = self.snapshot.get("roguelike", {}).get("topic_entry", {})
         for index, operator in enumerate(topic_entry.get("temporary_operators", ())):
             self.operator(operator, index, temporary=True)
         self.features(battle_features)
@@ -1540,6 +1550,7 @@ def plan_snapshot(
                     progress=progress,
                     topic_resources=topic_resources(battle_resource_mode(snapshot))
                     if topic_resources is not None
+                    and snapshot.get("schema") != NORMAL_BATTLE_INPUT_SCHEMA
                     else None,
                 )
             )

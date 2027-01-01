@@ -4,6 +4,7 @@ import re
 
 from ..stage_selection import register_stage_selector
 from ..topic_extractors import register_extractor
+from . import register_catalog_validator
 from .common import difficulty_catalog
 
 ID = "rogue_5"
@@ -235,5 +236,18 @@ def extensions(topic):
     }
 
 
+def _is_catalog_stale(payload):
+    ext = (payload.get("extensions") or {}).get("exploration") or {}
+    sel = payload.get("stage_selection") or {}
+    entries = sel.get("entries") or {}
+    b10b = entries.get("ro5_b_10_b") or {}
+    return "copper" in ext and (
+        "copper_items" not in ext
+        or "1" not in (sel.get("layers") or {})
+        or (bool(b10b) and "variant_label" not in b10b)
+    )
+
+
 register_stage_selector(ID, stage_selection)
 register_extractor(ID, extensions)
+register_catalog_validator(ID, _is_catalog_stale)

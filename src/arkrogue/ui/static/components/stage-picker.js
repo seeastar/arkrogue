@@ -10,7 +10,7 @@ function formatLevelVariantName(levelId, index) {
   return `改版地图 ${index}`;
 }
 
-export function resolveEffectiveSuiVariant(stage, topic) {
+export function resolveEffectiveVariant(stage, topic) {
   if (!stage) return 0;
   const manual = topic?.variant != null && topic.variant !== "";
   if (manual) return Number(topic.variant);
@@ -25,12 +25,12 @@ export function resolveEffectiveSuiVariant(stage, topic) {
   return resolved;
 }
 
-export function resolveSuiMapDisplay(stage, topic, validation) {
+export function resolveMapDisplay(stage, topic, validation) {
   if (!stage) return null;
   const levels = stage.level_variants || [];
   const manual = topic?.variant != null && topic.variant !== "";
   const summary = validation?.summary;
-  let variant = resolveEffectiveSuiVariant(stage, topic);
+  let variant = resolveEffectiveVariant(stage, topic);
   let levelId = levels[variant] || "";
   if (summary?.stage?.id === stage.stage_id && summary.stage.level_id) {
     levelId = summary.stage.level_id;
@@ -783,9 +783,9 @@ function renderStageDetails(ui, ctx) {
     );
   }
 
-  if (form.topicId === "rogue_5" && currentEntry?.level_variants?.length > 1) {
+  if (topicDescriptor?.ui?.supports_level_variants && currentEntry?.level_variants?.length > 1) {
     const currentVariant = form.topic?.variant == null ? "auto" : String(form.topic.variant);
-    const activeMapText = resolveSuiMapDisplay(currentEntry, form.topic, validation);
+    const activeMapText = resolveMapDisplay(currentEntry, form.topic, validation);
     modeChecks.push(
       el(
         "label",
@@ -802,7 +802,7 @@ function renderStageDetails(ui, ctx) {
             },
           },
           [
-            ["auto", "按难度自动", "未手动指定时由请君入园难度自动决定"],
+            ["auto", "按难度自动", "未手动指定时按当前难度规则自动决定"],
             ...currentEntry.level_variants.map((level, i) => [
               String(i),
               formatLevelVariantName(level, i),
@@ -816,7 +816,7 @@ function renderStageDetails(ui, ctx) {
           ? el("span", {
               className: "muted",
               style: "font-size:12px;",
-              dataset: { suiActiveMap: "1" },
+              dataset: { activeMapHint: "1" },
               text: `当前生效：${activeMapText}`,
             })
           : null

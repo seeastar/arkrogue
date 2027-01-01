@@ -21,7 +21,11 @@ from arkrogue.core.runtime_paths import PROGRAM, DEPENDENCIES
 from arkrogue.core.state_access import inherited_lease, state_lease
 from arkrogue.materials.context import load_context
 from arkrogue.materials.catalog.data import catalogs_ready
-from arkrogue.materials.catalog.topics import registered_catalog_topic_ids
+from arkrogue.materials.catalog.topics import (
+    has_catalog_validator,
+    is_topic_catalog_stale,
+    registered_catalog_topic_ids,
+)
 from arkrogue.materials.inventory import (
     FixedFileSources,
     copy_verified,
@@ -384,18 +388,10 @@ class MaterialInstallation:
                 topic_file = self.layout.topic_catalog(directory, topic)
                 if not topic_file.is_file():
                     missing.append(topic)
-                elif topic == "rogue_5":
+                elif has_catalog_validator(topic):
                     try:
                         payload = json.loads(topic_file.read_bytes())
-                        ext = (payload.get("extensions") or {}).get("exploration") or {}
-                        sel = payload.get("stage_selection") or {}
-                        entries = sel.get("entries") or {}
-                        b10b = entries.get("ro5_b_10_b") or {}
-                        if "copper" in ext and (
-                            "copper_items" not in ext
-                            or "1" not in (sel.get("layers") or {})
-                            or (b10b and "variant_label" not in b10b)
-                        ):
+                        if is_topic_catalog_stale(topic, payload):
                             missing.append(topic)
                     except (OSError, ValueError):
                         missing.append(topic)

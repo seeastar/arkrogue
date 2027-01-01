@@ -25,12 +25,8 @@ from arkrogue.spec.diagnostics import (
 )
 
 
+from arkrogue.core.errors import DomainError
 from .topics.registry import get_topic
-
-_TOPIC_BATTLE_MASTER_CHARS = {
-    "rogue_6": {"char_4230_mcnist"},
-    "rogue_5": {"char_4195_radian"},
-}
 
 SPEC_SCHEMA = "cli/battle-spec.schema.json"
 
@@ -112,7 +108,15 @@ def _battle_masters(row, operator, catalog, topic_id, path):
     selected = row.get("battle_masters", "max")
     if selected is None or selected == []:
         return []
-    if operator["id"] not in _TOPIC_BATTLE_MASTER_CHARS.get(topic_id, ()):
+    allowed_masters = frozenset()
+    if topic_id:
+        try:
+            allowed_masters = getattr(
+                get_topic(topic_id), "battle_master_chars", frozenset()
+            )
+        except DomainError:
+            allowed_masters = frozenset()
+    if operator["id"] not in allowed_masters:
         if "battle_masters" in row:
             raise ConfigurationError(
                 "该干员在当前主题不能使用战斗精通", path=path + "/battle_masters"
@@ -570,6 +574,37 @@ def compile_spec(spec, catalog, *, overrides=None, stage_details=None):
     return result["battle_input"], result["summary"]
 
 
+def draft_operators(operators, catalog):
+    rows = []
+    for index, selected in enumerate(operators):
+        path = f"/operators/{index}"
+        row = {"id": selected} if isinstance(selected, str) else dict(selected)
+        identifier = row["id"]
+        name, separator, skill = identifier.rpartition(":")
+        if separator and "skill" not in row:
+            try:
+                row["skill"] = int(skill)
+            except ValueError as error:
+                raise ConfigurationError(
+                    "技能简写须使用干员:技能序号", path=path + "/skill"
+                ) from error
+            identifier = name
+        row["id"] = resolve_name(
+            identifier, catalog_collection(catalog.data, "operators"), path + "/id"
+        )
+        rows.append(row)
+    return rows
+
+
+def compile_roster(operators, catalog):
+    diagnostics = SpecDiagnostics([])
+    spec = {"operators": draft_operators(operators, catalog)}
+    _, frozen, _ = _operators(spec, catalog, diagnostics)
+    if diagnostics.errors:
+        raise ValueError(diagnostics.errors[0]["message"])
+    return frozen
+
+
 def draft_spec(
     catalog,
     topic_id,
@@ -591,25 +626,8 @@ def draft_spec(
         "schema": "arkrogue-spec-v1",
         "topic_id": topic_id,
         "stage": stage,
-        "operators": [],
+        "operators": draft_operators(operators, catalog),
     }
-    for index, selected in enumerate(operators):
-        path = f"/operators/{index}"
-        row = {"id": selected} if isinstance(selected, str) else dict(selected)
-        identifier = row["id"]
-        name, separator, skill = identifier.rpartition(":")
-        if separator and "skill" not in row:
-            try:
-                row["skill"] = int(skill)
-            except ValueError as error:
-                raise ConfigurationError(
-                    "技能简写须使用干员:技能序号", path=path + "/skill"
-                ) from error
-            identifier = name
-        row["id"] = resolve_name(
-            identifier, catalog_collection(catalog.data, "operators"), path + "/id"
-        )
-        spec["operators"].append(row)
 
     def item(value, rows, path):
         if isinstance(value, str):

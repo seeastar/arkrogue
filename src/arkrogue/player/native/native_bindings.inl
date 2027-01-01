@@ -45,6 +45,7 @@ ARK_METHOD(GetPlayerCardId, "Assembly-CSharp", "Torappu.Battle.BattleDataConvert
 ARK_METHOD(LoadBuffTemplates, "Assembly-CSharp", "Torappu.Battle.BuffDB", "LoadBuffTemplatesIfNot", false, "System.Void", "")
 ARK_METHOD(GetEquipmentData, "Assembly-CSharp", "Torappu.Battle.UniEquip.UniEquipUtil", "TryGetUniEquipPackData", true, "System.Boolean", "Torappu.CharacterData+UniqueEquipPair,Torappu.BattleEquipPerLevelPack&")
 ARK_METHOD(ConfirmBattleFailure, "Assembly-CSharp", "Torappu.Battle.UI.UIBattleFailedPanel", "OnPanelClicked", false, "System.Void", "")
+ARK_METHOD(ConfirmLegacyRoguelikeFailure, "Assembly-CSharp", "Torappu.Battle.UI.UIRoguelikePlugin", "OnPanelClick", false, "System.Void", "")
 ARK_METHOD(ConfirmRoguelikeFailure, "Assembly-CSharp", "Torappu.Battle.UI.UIRoguelikeBattleFailedMask", "OnPanelClick", false, "System.Void", "")
 ARK_METHOD(SetLogCallbackDefined, "UnityEngine.CoreModule", "UnityEngine.Application", "SetLogCallbackDefined", true, "System.Void", "System.Boolean")
 ARK_METHOD(GetSideDeck, "Assembly-CSharp", "Torappu.Battle.BattleController", "GetDeck", false, "Torappu.Battle.Deck", "Torappu.PlayerSide")

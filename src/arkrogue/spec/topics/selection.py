@@ -6,7 +6,7 @@ from arkrogue.spec.compiler import _selection, resolve_name
 from arkrogue.spec.topics import shared
 
 
-def _selections(spec, catalog, diagnostics):
+def _selections(spec, catalog, diagnostics, *, direct_band=False):
     data = catalog.data
     squad = None
     if spec.get("squad") is not None and diagnostics.usable("/squad"):
@@ -24,6 +24,7 @@ def _selections(spec, catalog, diagnostics):
                     catalog_collection(data, "squads"),
                     "configuration.roguelike.squad",
                     squad=True,
+                    direct_band=direct_band,
                 ),
             )
     relics = []

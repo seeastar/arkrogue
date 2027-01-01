@@ -43,6 +43,10 @@ from arkrogue.spec.compiler import (
     _operators,
     has_hunting_variant,
 )
+from .brief_rules import (
+    BRIEF_RESOURCE_FIELDS as BRIEF_RESOURCE_FIELDS,
+    brief_global_modifiers as brief_global_modifiers,
+)
 from .validation import default_topic_options as default_topic_options
 from .entry import expand as expand
 from .catalog_views import catalog_rows as catalog_rows, stage_summary as stage_summary
@@ -60,6 +64,8 @@ DEFAULT_INITIAL_STATE = {
     "initialPopulation": 6,
 }
 NAME = "沉沦者的黑流树海"
+battle_master_chars = frozenset({"char_4230_mcnist"})
+brief_resource_fields = BRIEF_RESOURCE_FIELDS
 
 
 resources = battle_resources(ID)
@@ -653,6 +659,39 @@ def describe():
         ],
         "operator_flags": ["emergency_operators"],
         "catalog_extensions": ["exploration", "scraps"],
+        "ui": {
+            "experimental": False,
+            "advanced_subtitle": "探索、天气、零件、入场状态与随机种子",
+            "grade_label": "保密等级（难度）",
+            "grade_prefix": "保密等级",
+            "entry_defaults": {
+                "hp": 8,
+                "max_hp": 8,
+                "shield": 0,
+                "gold": 8,
+                "remain_population": 6,
+            },
+            "preserve_empty_arrays": [],
+            "operator_flags": [
+                {
+                    "key": "emergency",
+                    "label": "应急干员",
+                    "badge_class": "badge-warn",
+                    "target": "root:emergency_operators",
+                    "help": "标记为临时应急招募干员",
+                }
+            ],
+            "supports_level_variants": False,
+            "auto_fill_zone_from_layer": False,
+            "supports_box_layout": True,
+            "error_path_hints": [
+                ["rogue_6_difficulty_", "/topic/exploration/grade"],
+                ["生命游戏", "/topic/exploration/developments"],
+                ["实托邦", "/topic/exploration/main_weather_id"],
+                ["乌托邦", "/topic/exploration/sub_weather_id"],
+                ["黑流地脉", "/topic/blackflow_group"],
+            ],
+        },
         "topic_schema": copy.deepcopy(_topic_schema()),
         "fields": [
             {

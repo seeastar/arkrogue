@@ -24,6 +24,11 @@ relic_estimated_effect = estimate_relic_effect
 ID = "rogue_5"
 NAME = "岁的界园志异"
 DEFAULT_STAGE_ID = "ro5_n_1_1"
+battle_master_chars = frozenset({"char_4195_radian"})
+brief_resource_fields = {
+    "rogue_5_gold": "gold",
+    "rogue_5_shield": "shield",
+}
 DLC2_GRADE_18_STAGES = frozenset(
     {
         "ro5_n_4_1",
@@ -185,6 +190,34 @@ def describe():
         ],
         operator_flags=["candle_holders"],
         catalog_extensions=["exploration"],
+        ui={
+            "experimental": True,
+            "advanced_subtitle": "探索、岁时、通宝、入场状态与随机种子",
+            "grade_label": "请君入园（难度）",
+            "grade_prefix": "难度",
+            "entry_defaults": None,
+            "preserve_empty_arrays": [
+                "wrath",
+                "extra_buffs",
+                "enemy_hp_ratios",
+                "exploration/developments",
+                "candle/holders",
+                "copper/active_effects",
+            ],
+            "operator_flags": [
+                {
+                    "key": "candle_holder",
+                    "label": "伺烛客",
+                    "badge_class": "badge-info",
+                    "target": "topic:candle/holders",
+                    "help": "标记为已燃烛的参战干员",
+                }
+            ],
+            "supports_level_variants": True,
+            "auto_fill_zone_from_layer": True,
+            "supports_box_layout": True,
+            "error_path_hints": [],
+        },
         topic_schema=copy.deepcopy(SCHEMA),
         fields=[
             dict(

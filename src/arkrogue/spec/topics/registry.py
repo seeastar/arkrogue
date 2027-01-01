@@ -1,13 +1,10 @@
 """Registered topic rules used to compile and describe battles."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from arkrogue.core.contracts import TopicResources
 from arkrogue.core.errors import DomainError
-
-
-LEGACY_TOPIC_ID = "rogue_6"
 
 
 class TopicDefinition(Protocol):
@@ -25,9 +22,31 @@ class TopicDefinition(Protocol):
     stage_hints: Callable
     catalog_rows: Callable
     stage_summary: Callable
+    # Optional extensions read via getattr(..., default):
+    # battle_master_chars: frozenset[str]
+    # brief_resource_fields: Mapping[str, str]
+    # brief_global_modifiers: Callable[..., list[tuple] | None]
 
 
 _topics: dict[str, TopicDefinition] = {}
+_builtins_loaded: bool = False
+_unused_mapping = Mapping
+
+
+def _ensure_builtin_topics():
+    global _builtins_loaded
+    if _builtins_loaded:
+        return
+    _builtins_loaded = True
+    try:
+        from .rogue_6 import topic as rogue_6_topic
+        from .rogue_5 import topic as rogue_5_topic
+    except Exception:
+        _builtins_loaded = False
+        raise
+
+    for builtin in (rogue_6_topic, rogue_5_topic):
+        _topics.setdefault(builtin.ID, builtin)
 
 
 def register_topic(topic: TopicDefinition):
@@ -44,13 +63,7 @@ def unregister_topic(topic_id):
 
 
 def list_topics():
-    if LEGACY_TOPIC_ID not in _topics:
-        from .rogue_6 import topic
-
-        from .rogue_5 import topic as sui
-
-        _topics[topic.ID] = topic
-        _topics[sui.ID] = sui
+    _ensure_builtin_topics()
     return tuple(_topics.values())
 
 

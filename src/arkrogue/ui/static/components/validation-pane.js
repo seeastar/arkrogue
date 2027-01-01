@@ -1,10 +1,24 @@
 import { clear, el } from "./dom.js";
 import { formatSessionState } from "./session-bar.js";
 import { isValidSeedValue } from "../state.js";
-import { resolveSuiMapDisplay } from "./stage-picker.js";
+import { resolveMapDisplay } from "./stage-picker.js";
 
-function formatSpecPathLabel(path) {
+function formatSpecPathLabel(path, topicDescriptor = null) {
   if (!path || typeof path !== "string") return "";
+  const flagDefs = Array.isArray(topicDescriptor?.ui?.operator_flags)
+    ? topicDescriptor.ui.operator_flags
+    : [];
+  for (const flag of flagDefs) {
+    if (typeof flag.target !== "string") continue;
+    const flagPath = flag.target.startsWith("root:")
+      ? "/" + flag.target.slice(5)
+      : flag.target.startsWith("topic:")
+        ? "/topic/" + flag.target.slice(6)
+        : null;
+    if (flagPath && (path === flagPath || path.startsWith(flagPath + "/"))) {
+      return "干员与练度";
+    }
+  }
   if (
     path.startsWith("/stage") ||
     path.startsWith("/box_layout") ||
@@ -15,23 +29,24 @@ function formatSpecPathLabel(path) {
   ) {
     return "主题与关卡";
   }
-  if (
-    path.startsWith("/operators") ||
-    path.startsWith("/defaults") ||
-    path.startsWith("/emergency_operators") ||
-    path.startsWith("/topic/candle")
-  ) {
+  if (path.startsWith("/operators") || path.startsWith("/defaults")) {
     return "干员与练度";
   }
   if (path.startsWith("/squad") || path.startsWith("/relics")) {
     return "分队与藏品";
   }
-  if (path.startsWith("/topic/scraps")) return "高级配置 · 零件";
-  if (path.startsWith("/topic/wrath")) return "高级配置 · 岁时";
-  if (path.startsWith("/topic/copper")) return "高级配置 · 通宝";
-  if (path.startsWith("/topic/sky")) return "高级配置 · 岁兽残识";
-  if (path === "/topic/wind_direction" || path === "/topic/blackflow_group" || path.includes("weather")) {
-    return "高级配置 · 天气";
+  const fields = Array.isArray(topicDescriptor?.fields) ? topicDescriptor.fields : [];
+  let bestField = null;
+  for (const field of fields) {
+    if (!field?.path || !field?.group) continue;
+    if (path === field.path || path.startsWith(field.path + "/")) {
+      if (!bestField || field.path.length > bestField.path.length) {
+        bestField = field;
+      }
+    }
+  }
+  if (bestField) {
+    return `高级配置 · ${bestField.group}`;
   }
   if (path.startsWith("/topic/exploration") || path.startsWith("/topic")) {
     return "高级配置 · 探索";
@@ -53,11 +68,11 @@ function formatVariantBadge(variant) {
   return "变体";
 }
 
-function renderDiagnosticItems(items, cls, prefix, onJumpToPath) {
+function renderDiagnosticItems(items, cls, prefix, onJumpToPath, topicDescriptor) {
   return (items || []).map((item) => {
     const text = typeof item === "string" ? item : item.message || JSON.stringify(item);
     const path = typeof item === "object" && item.path ? item.path : null;
-    const pathLabel = formatSpecPathLabel(path);
+    const pathLabel = formatSpecPathLabel(path, topicDescriptor);
     if (path && onJumpToPath) {
       return el(
         "button",
@@ -181,7 +196,7 @@ function buildLaunchCard(ctx) {
   );
 }
 
-function buildPreBattleCard(validation, form, stages) {
+function buildPreBattleCard(validation, form, stages, topicDescriptor) {
   const summary = validation?.summary;
   const effects = Array.isArray(summary?.effects) ? summary.effects : [];
   const stageEntry = (stages || []).find((s) => s.stage_id === form.stageId);
@@ -201,8 +216,9 @@ function buildPreBattleCard(validation, form, stages) {
     form.entry.max_hp !== "" ||
     form.entry.gold !== "" ||
     form.entry.remain_population !== "";
+  const autoEntry = topicDescriptor?.ui?.entry_defaults === null;
   const entrySummary =
-    form.topicId === "rogue_5" && !hasCustomEntry
+    autoEntry && !hasCustomEntry
       ? "按当前难度自动默认"
       : `生命 ${form.entry.hp !== "" ? form.entry.hp : "默认"}/${form.entry.max_hp !== "" ? form.entry.max_hp : "默认"} · 护盾 ${form.entry.shield || 0} · 源石锭 ${form.entry.gold !== "" ? form.entry.gold : "默认"} · 希望 ${form.entry.remain_population !== "" ? form.entry.remain_population : "默认"}`;
   const seedSummary = form.manualSeed
@@ -211,9 +227,10 @@ function buildPreBattleCard(validation, form, stages) {
       : "固定种子（待填写）"
     : "随机种子（开战时自动生成）";
 
-  const suiMapSummary =
-    form.topicId === "rogue_5" && stageEntry
-      ? resolveSuiMapDisplay(stageEntry, form.topic, validation)
+  const activeMapSummary =
+    topicDescriptor?.ui?.supports_level_variants &&
+    stageEntry?.level_variants?.length > 1
+      ? resolveMapDisplay(stageEntry, form.topic, validation)
       : null;
 
   const kv = el(
@@ -221,8 +238,8 @@ function buildPreBattleCard(validation, form, stages) {
     { className: "summary-kv" },
     el("dt", { text: "当前关卡" }),
     el("dd", { text: stageTitle }),
-    ...(suiMapSummary
-      ? [el("dt", { text: "实际地图" }), el("dd", { text: suiMapSummary })]
+    ...(activeMapSummary
+      ? [el("dt", { text: "实际地图" }), el("dd", { text: activeMapSummary })]
       : []),
     el("dt", { text: "参战队伍" }),
     el("dd", {
@@ -292,7 +309,11 @@ function buildPreBattleCard(validation, form, stages) {
     }
   }
 
-  const isExperimental = Boolean(summary?.experimental || form.topicId === "rogue_5");
+  const isExperimental = Boolean(
+    summary?.experimental ??
+      topicDescriptor?.ui?.experimental ??
+      topicDescriptor?.experimental
+  );
   return el(
     "section",
     { className: "panel", "aria-label": "进场前状态确认" },
@@ -318,7 +339,7 @@ function buildPreBattleCard(validation, form, stages) {
   );
 }
 
-function buildDiagCard(validation, validating, onJumpToPath) {
+function buildDiagCard(validation, validating, onJumpToPath, topicDescriptor) {
   let statusBadge = el("span", { className: "badge", text: "等待配置" });
   if (validating) {
     statusBadge = el("span", { className: "badge badge-warn", text: "校验中…" });
@@ -338,9 +359,9 @@ function buildDiagCard(validation, validating, onJumpToPath) {
   const diagList = el("div", { className: "diag-list" });
   if (validation) {
     diagList.append(
-      ...renderDiagnosticItems(validation.errors, "is-error", "✕", onJumpToPath),
-      ...renderDiagnosticItems(validation.warnings, "is-warn", "!", onJumpToPath),
-      ...renderDiagnosticItems(validation.hints, "is-hint", "i", onJumpToPath)
+      ...renderDiagnosticItems(validation.errors, "is-error", "✕", onJumpToPath, topicDescriptor),
+      ...renderDiagnosticItems(validation.warnings, "is-warn", "!", onJumpToPath, topicDescriptor),
+      ...renderDiagnosticItems(validation.hints, "is-hint", "i", onJumpToPath, topicDescriptor)
     );
     if (diagList.childElementCount === 0) {
       diagList.append(el("div", { className: "muted", text: "无错误、警告或待补充提示。" }));
@@ -385,7 +406,9 @@ export function renderValidationPane(container, ctx, { launchOnly = false } = {}
 
   const prevEffectScroll = slots.preBattleSlot.querySelector(".effect-list")?.scrollTop || 0;
   clear(slots.preBattleSlot);
-  slots.preBattleSlot.append(buildPreBattleCard(ctx.validation, ctx.form, ctx.stages));
+  slots.preBattleSlot.append(
+    buildPreBattleCard(ctx.validation, ctx.form, ctx.stages, ctx.topicDescriptor)
+  );
   const nextEffectList = slots.preBattleSlot.querySelector(".effect-list");
   if (nextEffectList && prevEffectScroll > 0) {
     nextEffectList.scrollTop = prevEffectScroll;
@@ -393,7 +416,9 @@ export function renderValidationPane(container, ctx, { launchOnly = false } = {}
 
   const prevDiagScroll = slots.diagSlot.querySelector(".diag-list")?.scrollTop || 0;
   clear(slots.diagSlot);
-  slots.diagSlot.append(buildDiagCard(ctx.validation, ctx.validating, ctx.onJumpToPath));
+  slots.diagSlot.append(
+    buildDiagCard(ctx.validation, ctx.validating, ctx.onJumpToPath, ctx.topicDescriptor)
+  );
   const nextDiagList = slots.diagSlot.querySelector(".diag-list");
   if (nextDiagList && prevDiagScroll > 0) {
     nextDiagList.scrollTop = prevDiagScroll;

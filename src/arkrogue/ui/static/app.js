@@ -5,18 +5,20 @@ import {
   generateRandomSeed,
   isValidSeedValue,
   loadSpecIntoState,
+  resolveSessionBannerUpdate,
 } from "./state.js";
 import { renderSessionBar } from "./components/session-bar.js";
 import {
   renderStagePicker,
   renderTopicSwitcher,
-  resolveEffectiveSuiVariant,
-  resolveSuiMapDisplay,
+  resolveEffectiveVariant,
+  resolveMapDisplay,
 } from "./components/stage-picker.js";
 import { renderSquadBuilder, updateOperatorAttributesView } from "./components/squad-builder.js";
 import { renderRelicsPanel } from "./components/relics-panel.js";
 import { renderAdvancedPanel } from "./components/advanced-panel.js";
 import { renderValidationPane } from "./components/validation-pane.js";
+import { getTopicRenderer } from "./components/topics/index.js";
 import { clear, el } from "./components/dom.js";
 
 const PRESET_STORAGE_KEY = "arkrogue-ui-presets-v1";
@@ -41,7 +43,7 @@ const appState = {
     charBuff: "",
   },
   openAccordions: new Set(),
-  form: createEmptyState("rogue_6"),
+  form: createEmptyState(""),
   operatorAttributes: [],
   stageDetail: null,
   stageDetailKey: null,
@@ -58,6 +60,7 @@ const appState = {
 };
 
 let validateTimer = null;
+let validateSeq = 0;
 let attrTimer = null;
 let attrRequestSeq = 0;
 let topicSwitchSeq = 0;
@@ -197,20 +200,16 @@ function normalizeSpecPath(rawPath) {
 function refinePathFromMessage(path, message) {
   if (!message) return path;
   if (path !== "/topic" && path !== "/entry" && path !== "/") return path;
-  const hints = [
+  const topicHints = Array.isArray(appState.topicDescriptor?.ui?.error_path_hints)
+    ? appState.topicDescriptor.ui.error_path_hints
+    : [];
+  const genericHints = [
     ["整体难度", "/topic/exploration/grade"],
-    ["rogue_6_difficulty_", "/topic/exploration/grade"],
     ["区域强化", "/topic/exploration/grade"],
-    ["生命游戏", "/topic/exploration/developments"],
-    ["主天气", "/topic/exploration/main_weather_id"],
-    ["主Weather", "/topic/exploration/main_weather_id"],
-    ["实托邦", "/topic/exploration/main_weather_id"],
-    ["乌托邦", "/topic/exploration/sub_weather_id"],
     ["normal_zone_visits", "/topic/exploration/normal_zone_visits"],
     ["zone_into_visits", "/topic/exploration/zone_into_visits"],
     ["wind_direction", "/topic/wind_direction"],
     ["blackflow_group", "/topic/blackflow_group"],
-    ["黑流地脉", "/topic/blackflow_group"],
     ["in_weather", "/topic/exploration/in_weather"],
     ["is_weather_source", "/topic/exploration/is_weather_source"],
     ["scraps", "/topic/scraps/items"],
@@ -220,10 +219,28 @@ function refinePathFromMessage(path, message) {
     ["random_targets", "/entry/random_targets"],
     ["initial_cost", "/entry/initial_cost"],
   ];
-  for (const [token, exactPath] of hints) {
+  for (const [token, exactPath] of [...topicHints, ...genericHints]) {
     if (message.includes(token)) return exactPath;
   }
   return path;
+}
+
+function isOperatorFlagPath(path) {
+  const flagDefs = Array.isArray(appState.topicDescriptor?.ui?.operator_flags)
+    ? appState.topicDescriptor.ui.operator_flags
+    : [];
+  for (const flag of flagDefs) {
+    if (typeof flag.target !== "string") continue;
+    const targetPath = flag.target.startsWith("root:")
+      ? "/" + flag.target.slice(5)
+      : flag.target.startsWith("topic:")
+        ? "/topic/" + flag.target.slice(6)
+        : null;
+    if (targetPath && (path === targetPath || path.startsWith(targetPath + "/"))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function jumpToSpecPath(rawPath, message = "") {
@@ -241,22 +258,24 @@ function jumpToSpecPath(rawPath, message = "") {
 
   if (path.startsWith("/entry") || path === "/seed") {
     openAccordionByKey("entry");
-  } else if (path.startsWith("/topic/scraps")) {
-    openAccordionByKey("topic:零件");
-  } else if (path.startsWith("/topic/wrath")) {
-    openAccordionByKey("topic:岁时");
-  } else if (path.startsWith("/topic/copper")) {
-    openAccordionByKey("topic:通宝");
-  } else if (path.startsWith("/topic/sky")) {
-    openAccordionByKey("topic:岁兽残识");
-  } else if (
-    path === "/topic/wind_direction" ||
-    path === "/topic/blackflow_group" ||
-    path.includes("weather")
-  ) {
-    openAccordionByKey("topic:天气");
-  } else if (path.startsWith("/topic/exploration")) {
-    openAccordionByKey("topic:探索");
+  } else if (path.startsWith("/topic/")) {
+    const fields = Array.isArray(appState.topicDescriptor?.fields)
+      ? appState.topicDescriptor.fields
+      : [];
+    let bestField = null;
+    for (const field of fields) {
+      if (!field?.path || !field?.group) continue;
+      if (path === field.path || path.startsWith(field.path + "/")) {
+        if (!bestField || field.path.length > bestField.path.length) {
+          bestField = field;
+        }
+      }
+    }
+    if (bestField) {
+      openAccordionByKey(`topic:${bestField.group}`);
+    } else if (path.startsWith("/topic/exploration")) {
+      openAccordionByKey("topic:探索");
+    }
   }
 
   // 等待一帧确保展开的 <details> 完成布局后再滚动与聚焦
@@ -285,7 +304,8 @@ function jumpToSpecPath(rawPath, message = "") {
       path.startsWith("/box_layout") ||
       path.startsWith("/special_enemies") ||
       path.startsWith("/random_spawns") ||
-      path === "/topic/is_hunting"
+      path === "/topic/is_hunting" ||
+      path === "/topic/variant"
     ) {
       highlightTarget(document.getElementById("stagePicker")?.closest("section"));
       return;
@@ -293,7 +313,7 @@ function jumpToSpecPath(rawPath, message = "") {
     if (
       path.startsWith("/operators") ||
       path.startsWith("/defaults") ||
-      path.startsWith("/emergency_operators")
+      isOperatorFlagPath(path)
     ) {
       highlightTarget(document.getElementById("squadBuilder")?.closest("section"));
       return;
@@ -310,6 +330,7 @@ function renderValidationRegion({ launchOnly = false } = {}) {
   renderValidationPane(
     document.getElementById("validationPane"),
     {
+      topicDescriptor: appState.topicDescriptor,
       validation: appState.validation,
       validating: appState.validating,
       strictMode: appState.strictMode,
@@ -411,8 +432,7 @@ function renderSquadRegion() {
         moduleLevel: 3,
         trust: "",
         potential: "",
-        emergency: false,
-        candleHolder: false,
+        flags: {},
       });
       renderSquadRegion();
       renderAdvancedRegion();
@@ -453,9 +473,8 @@ function renderAdvancedRegion() {
   const subtitle = document.getElementById("advancedPanelSubtitle");
   if (subtitle) {
     subtitle.textContent =
-      appState.topicDescriptor?.id === "rogue_5"
-        ? "探索、岁时、通宝、入场状态与随机种子"
-        : "探索、天气、零件、入场状态与随机种子";
+      appState.topicDescriptor?.ui?.advanced_subtitle ||
+      "探索、入场状态与随机种子";
   }
   renderAdvancedPanel(document.getElementById("advancedPanel"), {
     topicDescriptor: appState.topicDescriptor,
@@ -532,21 +551,21 @@ function scheduleValidate(immediate = false) {
     return;
   }
   const run = async () => {
+    const seq = ++validateSeq;
+    const topicSeq = topicSwitchSeq;
     appState.validating = true;
     renderValidationRegion();
-    const prevTopic = appState.validation?.summary?.topic || {};
-    const prevKey = JSON.stringify({
-      w: prevTopic.wind_available,
-      b: prevTopic.blackflow_available,
-      c: prevTopic.blackflow_candidates,
-    });
+    const renderer = getTopicRenderer(appState.form.topicId);
+    const prevKey = renderer?.validationWatchKey?.(appState.validation) ?? "";
     try {
-      const spec = buildSpec(appState.form);
+      const spec = buildSpec(appState.form, appState.topicDescriptor);
       const result = await api.validateSpec(spec, {
         strict: appState.strictMode,
       });
+      if (seq !== validateSeq || topicSeq !== topicSwitchSeq) return;
       appState.validation = applyClientValidation(result, appState.form);
     } catch (error) {
+      if (seq !== validateSeq || topicSeq !== topicSwitchSeq) return;
       appState.validation = {
         valid: false,
         rejected: true,
@@ -555,24 +574,20 @@ function scheduleValidate(immediate = false) {
         hints: [],
       };
     } finally {
+      if (seq !== validateSeq || topicSeq !== topicSwitchSeq) return;
       appState.validating = false;
       renderValidationRegion();
-      if (appState.form.topicId === "rogue_5") {
-        const hint = document.querySelector("[data-sui-active-map]");
+      if (appState.topicDescriptor?.ui?.supports_level_variants) {
+        const hint = document.querySelector("[data-active-map-hint]");
         if (hint) {
           const stage = appState.catalogs.stages.find(
             (row) => row.stage_id === appState.form.stageId
           );
-          const text = resolveSuiMapDisplay(stage, appState.form.topic, appState.validation);
-          hint.textContent = text ? `当前实际使用：${text}` : "";
+          const text = resolveMapDisplay(stage, appState.form.topic, appState.validation);
+          hint.textContent = text ? `当前生效：${text}` : "";
         }
       }
-      const nextTopic = appState.validation?.summary?.topic || {};
-      const nextKey = JSON.stringify({
-        w: nextTopic.wind_available,
-        b: nextTopic.blackflow_available,
-        c: nextTopic.blackflow_candidates,
-      });
+      const nextKey = renderer?.validationWatchKey?.(appState.validation) ?? "";
       if (nextKey !== prevKey) {
         renderAdvancedRegion();
       }
@@ -604,7 +619,7 @@ function scheduleOperatorAttributes(immediate = false) {
   const run = async () => {
     const seq = ++attrRequestSeq;
     try {
-      const spec = buildSpec(appState.form);
+      const spec = buildSpec(appState.form, appState.topicDescriptor);
       const res = await api.previewOperatorAttributes({
         topic_id: appState.form.topicId,
         defaults: spec.defaults || {},
@@ -655,9 +670,9 @@ function applyDefaultDevelopments(form, extensions) {
 
 function previewKey(form) {
   if (!form.stageId) return "";
-  if (form.topicId === "rogue_5") {
+  if (appState.topicDescriptor?.ui?.supports_level_variants) {
     const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === form.stageId);
-    const effective = resolveEffectiveSuiVariant(stageEntry, form.topic);
+    const effective = resolveEffectiveVariant(stageEntry, form.topic);
     return effective > 0 ? `${form.stageId}@${effective}` : form.stageId;
   }
   return form.stageId;
@@ -706,12 +721,14 @@ function refreshStageDetailIfNeeded() {
 
 async function handleSelectStage(stageId, variant = null) {
   const seq = ++stageDetailSeq;
-  if (appState.form.topicId === "rogue_5") {
+  if (appState.topicDescriptor?.ui?.supports_level_variants) {
     if (variant == null) {
       delete appState.form.topic.variant;
     } else {
       appState.form.topic.variant = variant;
     }
+  }
+  if (appState.topicDescriptor?.ui?.auto_fill_zone_from_layer) {
     const stageEntry = appState.catalogs.stages.find((row) => row.stage_id === stageId);
     const layerFloor = Number(stageEntry?.layers?.[0]);
     if (
@@ -721,7 +738,11 @@ async function handleSelectStage(stageId, variant = null) {
       !appState.form.topic?.exploration?.zone_id
     ) {
       const zoneRow = (appState.catalogs.extensions?.exploration?.zones || []).find(
-        (z) => !z.is_sky && z.floor === layerFloor
+        (z) =>
+          !z.is_sky &&
+          !z.is_special &&
+          z.region_kind !== "portal" &&
+          z.floor === layerFloor
       );
       if (!appState.form.topic.exploration) appState.form.topic.exploration = {};
       if (zoneRow) {
@@ -811,6 +832,7 @@ function commitTopicSnapshot(snapshot) {
 
 async function handleTopicChange(topicId) {
   const seq = ++topicSwitchSeq;
+  validateSeq += 1;
   clearTimeout(validateTimer);
   clearTimeout(attrTimer);
   stageDetailSeq += 1;
@@ -819,9 +841,10 @@ async function handleTopicChange(topicId) {
     const snapshot = await fetchTopicSnapshot(topicId);
     if (seq !== topicSwitchSeq) return;
     commitTopicSnapshot(snapshot);
-    appState.form = createEmptyState(topicId);
+    appState.form = createEmptyState(topicId, snapshot.descriptor);
     formInitializedFromImport = false;
     resetAllFilters();
+    appState.openAccordions.clear();
     appState.operatorAttributes = [];
     appState.stageDetail = null;
     appState.stageDetailKey = null;
@@ -861,18 +884,22 @@ async function refreshEnvironment() {
       setBanner("Unity 运行时未就绪，请先运行 arkrogue setup。", "error");
     } else {
       setBanner("");
-      const registeredIds = new Set(appState.topics.map((t) => t.id));
-      const builtSupported = (status.built_topics || []).filter((id) => registeredIds.has(id));
+      const builtSet = new Set(status.built_topics || []);
       const defaultTopic =
-        (builtSupported.includes("rogue_6") ? "rogue_6" : builtSupported[0]) ||
-        (appState.topics[0] && appState.topics[0].id) ||
-        "rogue_6";
-      if (!appState.topicDescriptor || appState.topicDescriptor.id !== appState.form.topicId) {
+        appState.topics.find((t) => builtSet.has(t.id))?.id ||
+        appState.topics[0]?.id ||
+        "";
+      if (defaultTopic && (!appState.topicDescriptor || appState.topicDescriptor.id !== appState.form.topicId)) {
         const seq = ++topicSwitchSeq;
         const snapshot = await fetchTopicSnapshot(defaultTopic);
         if (seq === topicSwitchSeq) {
-          appState.form.topicId = defaultTopic;
+          const hadTopic = Boolean(appState.form.topicId);
           commitTopicSnapshot(snapshot);
+          if (!formInitializedFromImport && !hadTopic) {
+            appState.form = createEmptyState(defaultTopic, snapshot.descriptor);
+          } else {
+            appState.form.topicId = defaultTopic;
+          }
           catalogsLoaded = true;
           if (
             !formInitializedFromImport &&
@@ -901,33 +928,36 @@ async function refreshEnvironment() {
 
 async function pollSessionStatus() {
   if (!appState.activePid) return;
+  const prevSessionState = appState.sessionState;
+  const prevPending = appState.pendingSessionNo;
+  let bannerUpdate = null;
   try {
     const status = await api.getSessionStatus(appState.activePid);
-    appState.sessionState = status;
-    if (appState.pendingSessionNo != null) {
-      const pending = appState.pendingSessionNo;
-      const reachedSession = typeof status.session === "number" && status.session >= pending;
-      const recorded =
-        typeof status.last_record_session === "number" &&
-        status.last_record_session >= pending;
-      if (status.session === pending && status.state_name === "Running") {
+    if (status?.state === "stopped") {
+      bannerUpdate = resolveSessionBannerUpdate(
+        prevSessionState,
+        status,
+        prevPending
+      );
+      appState.activePid = null;
+      appState.sessionState = null;
+      appState.pendingSessionNo = null;
+      appState.startingBattle = false;
+      try {
+        const env = await api.getStatus();
+        appState.envStatus = env;
+        appState.activePid = env.sessions?.[0]?.pid || null;
+      } catch (_) {}
+    } else {
+      appState.sessionState = status;
+      bannerUpdate = resolveSessionBannerUpdate(
+        prevSessionState,
+        status,
+        prevPending
+      );
+      if (prevPending != null && bannerUpdate != null) {
         appState.pendingSessionNo = null;
         appState.startingBattle = false;
-        setBanner(`第 ${status.session} 场已开战，请在独立窗口中操作。`, "ok");
-      } else if (
-        recorded ||
-        (reachedSession &&
-          (status.state_name === "EnvironmentReady" || status.state_name === "Finished")) ||
-        (typeof status.session === "number" && status.session > pending)
-      ) {
-        appState.pendingSessionNo = null;
-        appState.startingBattle = false;
-        setBanner(
-          status.state_name === "EnvironmentReady"
-            ? `第 ${pending} 场已结束，当前窗口已就绪，可直接提交下一场。`
-            : `第 ${pending} 场正在结算清理，稍候即可提交下一场。`,
-          "ok"
-        );
       }
     }
   } catch (_) {
@@ -936,12 +966,20 @@ async function pollSessionStatus() {
       appState.envStatus = env;
       const alive = (env.sessions || []).some((s) => s.pid === appState.activePid);
       if (!alive) {
+        bannerUpdate = resolveSessionBannerUpdate(
+          prevSessionState,
+          null,
+          prevPending
+        );
         appState.activePid = env.sessions?.[0]?.pid || null;
         appState.sessionState = null;
         appState.pendingSessionNo = null;
         appState.startingBattle = false;
       }
     } catch (_) {}
+  }
+  if (bannerUpdate) {
+    setBanner(bannerUpdate.message, bannerUpdate.kind);
   }
   renderSessionRegion();
   renderValidationRegion({ launchOnly: true });
@@ -1009,7 +1047,7 @@ async function handleStartBattle() {
   setBanner("正在校验并向常驻窗口提交本场战斗…", "warn");
   renderValidationRegion();
   try {
-    const spec = buildSpec(appState.form);
+    const spec = buildSpec(appState.form, appState.topicDescriptor);
     const isManualSeed = Boolean(appState.form.manualSeed);
     if (!isManualSeed) {
       spec.seed = generateRandomSeed();
@@ -1077,25 +1115,33 @@ function openJsonDialog() {
   const textarea = document.getElementById("jsonTextarea");
   const errorBox = document.getElementById("jsonDialogError");
   errorBox.hidden = true;
-  textarea.value = JSON.stringify(buildSpec(appState.form), null, 2);
+  textarea.value = JSON.stringify(buildSpec(appState.form, appState.topicDescriptor), null, 2);
   dialog.returnValue = "";
   dialog.showModal();
 }
 
 async function applySpecObject(raw) {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("规格必须为 JSON 对象");
+  }
   const seq = ++topicSwitchSeq;
-  const next = loadSpecIntoState(raw);
-  const topicChanged = next.topicId !== appState.topicDescriptor?.id;
+  validateSeq += 1;
+  const targetTopicId =
+    raw.topic_id || appState.form.topicId || appState.topicDescriptor?.id || "";
+  const topicChanged =
+    Boolean(targetTopicId) && targetTopicId !== appState.topicDescriptor?.id;
   clearTimeout(validateTimer);
   clearTimeout(attrTimer);
   stageDetailSeq += 1;
   attrRequestSeq += 1;
   if (topicChanged) {
-    const snapshot = await fetchTopicSnapshot(next.topicId);
+    const snapshot = await fetchTopicSnapshot(targetTopicId);
     if (seq !== topicSwitchSeq) return;
     commitTopicSnapshot(snapshot);
     resetAllFilters();
+    appState.openAccordions.clear();
   }
+  const next = loadSpecIntoState(raw, appState.topicDescriptor);
   formInitializedFromImport = true;
   appState.form = next;
   appState.operatorAttributes = [];
@@ -1120,7 +1166,7 @@ async function applySpecObject(raw) {
 }
 
 function handleExportJson() {
-  const spec = buildSpec(appState.form);
+  const spec = buildSpec(appState.form, appState.topicDescriptor);
   const blob = new Blob([JSON.stringify(spec, null, 2) + "\n"], {
     type: "application/json;charset=utf-8",
   });
@@ -1266,7 +1312,11 @@ function bindStaticEvents() {
     const input = document.getElementById("presetNameInput");
     const name = input.value.trim() || `${appState.form.stageId || "未命名配置"}`;
     const list = loadPresets();
-    list.unshift({ name, savedAt: Date.now(), spec: buildSpec(appState.form) });
+    list.unshift({
+      name,
+      savedAt: Date.now(),
+      spec: buildSpec(appState.form, appState.topicDescriptor),
+    });
     savePresets(list.slice(0, 50));
     input.value = "";
     renderPresetList();

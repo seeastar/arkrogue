@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import math
 
+from arkrogue.core.errors import DomainError
 from arkrogue.spec.battle_configuration import catalog_collection
 from arkrogue.spec.briefing_groups import active_level_runes
 from arkrogue.spec.descriptions import _eligible_candidates, render_description
@@ -10,6 +11,7 @@ from arkrogue.spec.operator_attributes import FIELDS, FLOAT_FIELDS, operator_att
 from arkrogue.spec.operator_profiles import entry_for
 from arkrogue.spec.topics.effect_estimates import _bb_values
 from arkrogue.spec.topics.effects import ENEMY_PROFESSIONS
+from arkrogue.spec.topics.registry import get_topic, list_topics
 
 _PROFESSIONS = {
     1: "warrior",
@@ -41,12 +43,6 @@ _CHAR_INT_FIELDS = {
     "hp" if key == "max_hp" else key
     for name, key in FIELDS.values()
     if name not in FLOAT_FIELDS
-}
-_RESOURCE_KEYS = {
-    "rogue_5_gold": "gold",
-    "rogue_6_gold": "gold",
-    "rogue_5_shield": "shield",
-    "rogue_6_shield": "shield",
 }
 _ECONOMY = {
     "level_init_cost_add": "initial_cost",
@@ -160,16 +156,24 @@ def _sources(rogue, catalog):
             yield choice["id"], None, buffs, layer
 
 
-def _scrap_inventory(rogue):
-    topic_entry = rogue.get("topic_entry") or {}
-    scraps = topic_entry.get("scrap_inventory")
-    if scraps is None:
-        scraps = topic_entry.get("scraps") or {}
-    return scraps
+def _candidate_topics(rogue, catalog):
+    topic_id = rogue.get("topic_id")
+    if not topic_id and catalog is not None:
+        topic_id = (getattr(catalog, "data", None) or {}).get("topic_id")
+    if topic_id:
+        try:
+            return (get_topic(topic_id),)
+        except DomainError:
+            pass
+    return list_topics()
 
 
-def _resource_amount(rogue, res_key):
-    field = _RESOURCE_KEYS.get(res_key)
+def _resource_amount(rogue, res_key, catalog=None):
+    field = None
+    for topic in _candidate_topics(rogue, catalog):
+        field = (getattr(topic, "brief_resource_fields", None) or {}).get(res_key)
+        if field:
+            break
     if not field:
         return None
     entry = rogue.get("entry") or {}
@@ -177,6 +181,30 @@ def _resource_amount(rogue, res_key):
     if amount is None:
         amount = entry.get(field) or 0
     return int(amount)
+
+
+def _dispatch_topic_global_modifiers(
+    buff_kind, global_key, stats, selectors, rogue, catalog, layer
+):
+    char_fields = _stat_fields("char")
+    enemy_fields = _stat_fields("enemy")
+    for topic in _candidate_topics(rogue, catalog):
+        handler = getattr(topic, "brief_global_modifiers", None)
+        if handler is None:
+            continue
+        result = handler(
+            buff_kind,
+            global_key,
+            stats,
+            selectors,
+            rogue,
+            layer,
+            char_fields=char_fields,
+            enemy_fields=enemy_fields,
+        )
+        if result is not None:
+            return result
+    return None
 
 
 def _extract_selectors(values):
@@ -211,14 +239,6 @@ def _numeric_stats(stats, allowed):
     )
 
 
-def _relic_layer_sum(rogue, relic_id):
-    return sum(
-        choice.get("layer") or 0
-        for choice in rogue.get("relics") or ()
-        if choice and choice.get("id") == relic_id
-    )
-
-
 def _is_trap_only(selectors):
     return selectors.get("profession") == ["trap"] or (
         "char" in selectors
@@ -226,7 +246,7 @@ def _is_trap_only(selectors):
     )
 
 
-def _global_modifier(source, key, stats, selectors, rogue, skipped):
+def _global_modifier(source, key, stats, selectors, rogue, catalog, skipped):
     if key in _ENEMY_SCALES:
         field = _ENEMY_SCALES[key]
         if set(stats) == {field} and isinstance(stats[field], (int, float)):
@@ -235,72 +255,11 @@ def _global_modifier(source, key, stats, selectors, rogue, skipped):
     if key == "enemy_lighter" and isinstance(stats.get("mass_level"), (int, float)):
         yield "enemy", selectors, 2, "add", {"mass": stats["mass_level"]}
         return
-    if key == "rogue_6_enemy_hp_savage" and isinstance(
-        stats.get("max_hp"), (int, float)
-    ):
-        yield "enemy", selectors, 2, "mul", {"max_hp": stats["max_hp"]}
-        return
-    if key == "rogue_6_relic_inventory":
-        count = int(_scrap_inventory(rogue).get("count") or 0)
-        attrs = {
-            k: v * count
-            for k, v in stats.items()
-            if k in _stat_fields("char") and isinstance(v, (int, float))
-        }
-        if attrs:
-            yield "char", selectors, 2, "mul", attrs
-            return
-    if key == "rogue_6_relic_inventory_value":
-        inv_value = int(_scrap_inventory(rogue).get("value") or 0)
-        step = stats.get("value")
-        cap = stats.get("cnt_max")
-        if isinstance(step, (int, float)) and step > 0:
-            stacks = int(inv_value // step)
-            if isinstance(cap, (int, float)) and cap >= 0:
-                stacks = min(stacks, int(cap))
-            attrs = {
-                k: v * stacks
-                for k, v in stats.items()
-                if k in _stat_fields("char") and isinstance(v, (int, float))
-            }
-            if attrs:
-                yield "char", selectors, 2, "mul", attrs
-                return
-    if key == "rogue_6_relic_inventory_cost":
-        scraps = _scrap_inventory(rogue)
-        free = max(0, int(scraps.get("limit") or 0) - int(scraps.get("count") or 0))
-        req = stats.get("cnt")
-        val = stats.get("value")
-        if isinstance(req, (int, float)) and isinstance(val, (int, float)):
-            if free >= req:
-                yield "char", selectors, 2, "add", {"cost": val}
-            return
-    if key == "rogue_6_relic_employ":
-        attrs = {
-            k: v
-            for k, v in stats.items()
-            if k in _stat_fields("char") and isinstance(v, (int, float))
-        }
-        if attrs:
-            yield (
-                "char",
-                {**selectors, "emergency_only": True},
-                2,
-                "mul",
-                attrs,
-            )
-            return
-    if key == "rogue_6_from_other_layer" and isinstance(
-        stats.get("magic_resistance_layer"), (int, float)
-    ):
-        layers = _relic_layer_sum(rogue, "rogue_6_relic_fight_30")
-        yield (
-            "char",
-            selectors,
-            2,
-            "add",
-            {"magic_resistance": stats["magic_resistance_layer"] * layers},
-        )
+    handled = _dispatch_topic_global_modifiers(
+        "global_buff_normal", key, stats, selectors, rogue, catalog, None
+    )
+    if handled is not None:
+        yield from handled
         return
     if key not in _NON_PANEL_KEYS:
         skipped.add((source, key))
@@ -445,7 +404,7 @@ def build_economy(battle_input, details, catalog):
             value = board.get("max_cost", value)
         if key in ("level_init_cost_add_by_layer", "layer_level_char_limit_add"):
             if "stack_by_res" in board:
-                amount = _resource_amount(rogue, board["stack_by_res"])
+                amount = _resource_amount(rogue, board["stack_by_res"], catalog)
                 step = board.get("stack_by_res_cnt")
                 layer = (
                     int(amount // step)
@@ -577,24 +536,27 @@ def _modifiers(rogue, catalog, skipped, bound_random_targets=()):
                 continue
             if key == "global_buff_normal":
                 yield from _global_modifier(
-                    source, global_key or key, stats, selectors, rogue, skipped
+                    source,
+                    global_key or key,
+                    stats,
+                    selectors,
+                    rogue,
+                    catalog,
+                    skipped,
                 )
                 continue
             if key == "global_buff_layer":
-                if (
-                    global_key == "rogue_6_enemy_layer_multi"
-                    and layer is not None
-                    and _numeric_stats(
-                        {k: v for k, v in stats.items() if k in _stat_fields("enemy")},
-                        _stat_fields("enemy"),
-                    )
-                ):
-                    attrs = {
-                        k: v * layer
-                        for k, v in stats.items()
-                        if k in _stat_fields("enemy")
-                    }
-                    yield "enemy", selectors, 2, "mul", attrs
+                handled = _dispatch_topic_global_modifiers(
+                    "global_buff_layer",
+                    global_key,
+                    stats,
+                    selectors,
+                    rogue,
+                    catalog,
+                    layer,
+                )
+                if handled is not None:
+                    yield from handled
                 else:
                     skipped.add((source, global_key or key))
                 continue
@@ -624,7 +586,7 @@ def _modifiers(rogue, catalog, skipped, bound_random_targets=()):
                 res_key = stats.pop("stack_by_res", None)
                 res_step = stats.pop("stack_by_res_cnt", None)
                 if res_key is not None:
-                    amount = _resource_amount(rogue, res_key)
+                    amount = _resource_amount(rogue, res_key, catalog)
                     factor = (
                         int(amount // res_step)
                         if amount is not None

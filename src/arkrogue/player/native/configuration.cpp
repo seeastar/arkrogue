@@ -866,10 +866,11 @@ PlayerOptions PlayerOptionsFromCommandLine() {
 BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std::filesystem::path& path) {
     auto raw = ReadJson(path);
     JsonInput json(runtime, raw);
-    if (json.Text(json.root, "schema") != BattleInputSchema) {
+    const auto schema = json.Text(json.root, "schema");
+    if (schema != BattleInputSchema && schema != NormalBattleInputSchema) {
         throw std::runtime_error("Unsupported battle input schema");
     }
-    BattleConfiguration result;
+    BattleConfiguration result{};
     result.material_version = json.Text(json.root, "material_version");
     result.source_json = raw;
     std::istringstream source(raw);
@@ -896,6 +897,18 @@ BattleConfiguration ReadBattleConfiguration(il2cpp::Runtime& runtime, const std:
     }
     if (json.Has(json.root, "rune_packages")) {
         result.rune_packages = ReadRunePackages(json);
+    }
+    if (schema == NormalBattleInputSchema) {
+        result.normal = true;
+        result.seed = json.Integer(json.root, "seed", 0);
+        result.diff_group = json.Integer(stage, "diff_group", 0);
+        const std::set<int> groups{0, 1, 2, 4, 7};
+        const std::set<int> difficulties{0, 1, 2, 4, 8, 15};
+        if (json.Has(json.root, "roguelike") || json.Has(stage, "node_type") ||
+            !groups.contains(result.diff_group) || !difficulties.contains(result.difficulty)) {
+            throw std::runtime_error("Invalid normal battle stage or mode");
+        }
+        return result;
     }
     result.node_type = json.Integer(stage, "node_type");
     auto* rogue = json.Get(json.root, "roguelike");

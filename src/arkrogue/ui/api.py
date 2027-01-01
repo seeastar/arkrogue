@@ -49,7 +49,8 @@ class UiController:
     def __init__(self, service, *, launcher=None):
         self._service = service
         self._launcher = launcher or _default_launcher
-        self._lock = threading.Lock()
+        self._catalog_lock = threading.RLock()
+        self._battle_lock = threading.Lock()
         self._serve_lock = threading.Lock()
 
     @property
@@ -57,19 +58,19 @@ class UiController:
         return self._service.state
 
     def close(self):
-        with self._lock:
+        with self._catalog_lock:
             self._service.close()
 
     def status(self):
-        with self._lock:
+        with self._catalog_lock:
             return self._service.status()
 
     def list_topics(self):
-        with self._lock:
+        with self._catalog_lock:
             return {"topics": self._service.list_topics()}
 
     def describe_topic(self, topic_id):
-        with self._lock:
+        with self._catalog_lock:
             return self._service.describe_topic(topic_id)
 
     def query_catalog(
@@ -83,7 +84,7 @@ class UiController:
         full=False,
     ):
         parsed_limit = _parse_optional_int(limit, name="limit")
-        with self._lock:
+        with self._catalog_lock:
             data = self._service.query_catalog(
                 kind,
                 identifier,
@@ -122,7 +123,7 @@ class UiController:
         include_battle_input = _parse_bool(
             payload.get("include_battle_input"), default=False
         )
-        with self._lock:
+        with self._catalog_lock:
             result = self._service.validate(spec)
         rejected = not result["valid"] or (strict and bool(result["warnings"]))
         response = {
@@ -150,7 +151,7 @@ class UiController:
             not isinstance(topic_id, str) or not topic_id.strip()
         ):
             raise ValueError("topic_id 必须为非空字符串")
-        with self._lock:
+        with self._catalog_lock:
             return self._service.preview_operator_attributes(
                 operators,
                 topic_id=topic_id.strip() if topic_id else None,
@@ -197,8 +198,7 @@ class UiController:
 
     def session_status(self, *, pid=None):
         parsed_pid = _parse_optional_int(pid, name="pid")
-        with self._lock:
-            return self._service.session("status", pid=parsed_pid)
+        return self._service.session("status", pid=parsed_pid)
 
     def session_action(self, action, payload=None):
         if action not in ALLOWED_SESSION_ACTIONS:
@@ -207,7 +207,7 @@ class UiController:
         if not isinstance(payload, dict):
             raise ValueError("请求体必须为 JSON 对象")
         parsed_pid = _parse_optional_int(payload.get("pid"), name="pid")
-        with self._lock:
+        with self._battle_lock:
             return self._service.session(action, pid=parsed_pid)
 
     def start_battle(self, payload):
@@ -218,20 +218,17 @@ class UiController:
             raise ValueError("请提供待开战的 spec 对象")
         strict = _parse_bool(payload.get("strict"), default=False)
         parsed_pid = _parse_optional_int(payload.get("pid"), name="pid")
-        with self._lock:
+        with self._catalog_lock:
             validation = self._service.validate(spec)
-            rejected = not validation["valid"] or (
-                strict and bool(validation["warnings"])
-            )
-            if rejected:
-                report = {
-                    key: value
-                    for key, value in validation.items()
-                    if key != "battle_input"
-                }
-                report["strict"] = strict
-                report["rejected"] = True
-                return 422, {"rejected": True, "validation": report}
+        rejected = not validation["valid"] or (strict and bool(validation["warnings"]))
+        if rejected:
+            report = {
+                key: value for key, value in validation.items() if key != "battle_input"
+            }
+            report["strict"] = strict
+            report["rejected"] = True
+            return 422, {"rejected": True, "validation": report}
+        with self._battle_lock:
             accepted = self._service.start(
                 frozen=validation["battle_input"], pid=parsed_pid
             )

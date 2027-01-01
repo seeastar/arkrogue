@@ -104,6 +104,7 @@ arkr storage --budget-mib 2048 --apply
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `--state <目录>` | 路径 | 见“数据目录” | 指定材料、缓存、运行目录和归档根目录，可放在子命令前或后 |
+| `--extension <主题>` | 枚举 | 无 | 为本次命令按需启用集成战略主题 1–4 扩展（`rogue_1`、`rogue_2`、`rogue_3`、`rogue_4`），须放在子命令前；首次使用时自动从固定材料构建对应主题目录 |
 
 ### 1. `setup` — 初始化客户端材料与运行环境
 
@@ -383,6 +384,28 @@ arkrogue ui [--host 127.0.0.1] [--port 0] [--no-browser]
 ```
 
 启动本地回环 Web 服务用于浏览目录、配置单场规格与开战。`--host` 仅限本机回环地址（默认 `127.0.0.1`），`--port` 默认 `0`（自动分配空闲端口），`--no-browser` 启动服务但不自动打开系统浏览器。
+
+### 11. `stages` 与 `normal` — 普通关卡查询与单场运行
+
+```powershell
+arkrogue stages [--mode normal|roguelike] [--list]
+arkrogue stages <关卡标识或编号> [--hard] [--preview]
+arkrogue normal <关卡标识或编号> --op <干员[:技能序号]> [--op ...] [--hard] [--seed 0] [--lua <脚本>] [--headless]
+```
+
+- **`stages`**：`--mode normal`（默认）读取已签名 `stage_table` 与资源索引，输出各状态计数（`indexed`、`story`、`special_mode`、`missing_level_id`、`missing_level_index`）。`--hard` 沿原表 `hardStagedId` 查找突袭变体；`--preview` 校验签名并返回地图网格、敌人与隐藏组预览。`--mode roguelike` 列出全部肉鸽主题的注册状态与地图索引计数，加 `--list` 可查看基础地图与替换地图。
+- **`normal`**：从公共目录编译干员编队，以原版默认战斗模式启动普通或突袭单场练习；支持 `--lua` 自动部署并校验 `.lua.json` 战报，支持 `--headless`、`--client-clock` / `--deterministic`、`--speed-scale`、`--runtime-config` 等全部运行参数。
+
+### 12. 集成战略主题 1–4 扩展（`--extension`）
+
+在子命令前指定 `--extension rogue_1|rogue_2|rogue_3|rogue_4` 即可按需启用前四个主题（傀影、水月、银凇、萨卡兹）的普通模式难度 0 单场战斗，配合 `catalog`、`validate`、`draft`、`run`、`serve`、`start`、`lua` 使用：
+
+```powershell
+arkrogue --extension rogue_1 validate examples/rogue1-normal.json --json
+arkrogue --extension rogue_4 run examples/rogue4-normal.json --headless
+```
+
+主题 1–4 的成长节点、覆盖值、替换地图、分队/藏品与随机出怪配置详见[单场规格参数](battle-spec.md)。
 
 ## 输出与排查
 

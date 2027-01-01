@@ -13,7 +13,7 @@ def requirements_identity(snapshot, catalog):
     operators = read("operators") if snapshot.get("operators") else {}
     templates = read("templates") if snapshot.get("operators") else {}
     value = copy.deepcopy(snapshot)
-    for field in ("config_sha256", "game_import_source", "battle_seed"):
+    for field in ("config_sha256", "game_import_source", "battle_seed", "seed"):
         value.pop(field, None)
     for field in ("seed", "hp", "max_hp", "shield", "gold", "remain_population"):
         value.get("roguelike", {}).pop(field, None)

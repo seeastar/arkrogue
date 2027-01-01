@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch
@@ -656,6 +658,62 @@ class UiServerTests(unittest.TestCase):
         self.assertIn(
             "零件总数 4",
             relic_estimated_effect(red_relic, {"inventory": "count"}, legacy),
+        )
+
+    def test_ui_state_js_contract(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("需要本机 Node.js 运行前端 state.js 契约测试")
+        test_file = Path(__file__).resolve().parent / "ui" / "test_ui_state.mjs"
+        completed = subprocess.run(
+            [node, "--test", str(test_file)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            msg=f"node --test 失败:\n{completed.stdout}\n{completed.stderr}",
+        )
+
+    def test_session_status_not_blocked_by_start_battle(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocking_start(spec=None, *, frozen=None, pid=None):
+            started.set()
+            release.wait(timeout=5)
+            return {"result": "accepted", "session": 9}
+
+        self.service.start = blocking_start
+        start_outcome = {}
+
+        def run_start():
+            status_code, _, raw = self._request(
+                "/api/start",
+                method="POST",
+                body={"spec": {"stage": "ro6_n_1_2"}, "pid": 4321},
+                token=self.token,
+            )
+            start_outcome["status"] = status_code
+            start_outcome["payload"] = json.loads(raw)
+
+        worker = threading.Thread(target=run_start)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(timeout=3), "start_battle 未进入阻塞段")
+            status_code, _, raw = self._request("/api/session/status?pid=4321")
+            self.assertEqual(status_code, 200)
+            self.assertEqual(json.loads(raw)["state_name"], "EnvironmentReady")
+        finally:
+            release.set()
+            worker.join(timeout=5)
+
+        self.assertEqual(start_outcome.get("status"), 200)
+        self.assertEqual(
+            start_outcome.get("payload", {}).get("accepted", {}).get("session"), 9
         )
 
 

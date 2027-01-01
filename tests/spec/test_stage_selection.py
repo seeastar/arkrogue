@@ -2,7 +2,7 @@
 
 import unittest
 
-from arkrogue.materials.catalog.stage_selection import build_stage_selection
+from arkrogue.materials.catalog.topics.rogue_6 import build_stage_selection
 from arkrogue.materials.catalog.data import Catalog
 from arkrogue.spec.battle_configuration import (
     ConfigurationError,

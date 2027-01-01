@@ -1,267 +1,21 @@
 import { clear, el } from "./dom.js";
-
-const ENUM_LABELS = {
-  normal: "普通区域",
-  portal: "特殊 / 传送区域",
-  UP: "向上",
-  RIGHT: "向右",
-  DOWN: "向下",
-  LEFT: "向左",
-  NORMAL: "普通",
-  SP: "岁兽残识",
-  SKY: "岁兽残识",
-  FAIL_R5_SKY: "岁兽残识失败",
-};
-
-function lookupSchema(topicSchema, pointerPath) {
-  const parts = pointerPath.replace(/^\/topic\/?/, "").split("/").filter(Boolean);
-  let node = topicSchema;
-  for (const part of parts) {
-    if (!node || !node.properties || !node.properties[part]) return null;
-    node = node.properties[part];
-  }
-  return node;
-}
-
-function getNestedValue(obj, pointerPath) {
-  const parts = pointerPath.replace(/^\/topic\/?/, "").split("/").filter(Boolean);
-  let cur = obj;
-  for (const part of parts) {
-    if (!cur || typeof cur !== "object") return undefined;
-    cur = cur[part];
-  }
-  return cur;
-}
-
-function setNestedValue(obj, pointerPath, value) {
-  const parts = pointerPath.replace(/^\/topic\/?/, "").split("/").filter(Boolean);
-  if (parts.length === 0) return;
-  let cur = obj;
-  for (let i = 0; i < parts.length - 1; i++) {
-    const key = parts[i];
-    if (!cur[key] || typeof cur[key] !== "object") cur[key] = {};
-    cur = cur[key];
-  }
-  const leaf = parts[parts.length - 1];
-  if (value === undefined || value === "" || value === null) {
-    delete cur[leaf];
-  } else {
-    cur[leaf] = value;
-  }
-}
-
-function resolveCatalogSource(extensions, source) {
-  if (!source || !extensions) return null;
-  const parts = source.split(".");
-  let cur = extensions[parts[0]];
-  for (let i = 1; i < parts.length; i++) {
-    if (!cur || typeof cur !== "object") return null;
-    cur = cur[parts[i]];
-  }
-  return Array.isArray(cur) ? cur : null;
-}
-
-function optionValueAndLabel(row) {
-  if (typeof row === "string" || typeof row === "number") {
-    return [String(row), String(row)];
-  }
-  const value = row.grade ?? row.id ?? row.code ?? row.name ?? "";
-  const title = row.name || row.title || row.label || String(value);
-  return [String(value), title];
-}
-
-function getCurrentGradeMeta(extensions, form) {
-  const grades =
-    extensions?.exploration?.grade_details ||
-    extensions?.exploration?.grades ||
-    [];
-  const grade = form.topic?.exploration?.grade;
-  if (grade == null || grade === "") return null;
-  return grades.find((g) => Number(g.grade) === Number(grade)) || null;
-}
-
-function groupMainWeathers(rows) {
-  const byType = new Map();
-  for (const row of rows || []) {
-    const key = row.type || row.name;
-    if (!byType.has(key)) {
-      byType.set(key, { type: key, name: row.name, items: [] });
-    }
-    byType.get(key).items.push(row);
-  }
-  return Array.from(byType.values());
-}
-
-function pickWeatherForPhase(group, phase) {
-  if (!group) return null;
-  if (phase && phase !== "无") {
-    const exact = group.items.find((item) => item.phase === phase);
-    if (exact) return exact;
-  }
-  return group.items[0] || null;
-}
-
-function currentWeatherMeta(extensions, form) {
-  const exploration = form.topic?.exploration;
-  if (!exploration?.in_weather || typeof exploration.main_weather_id !== "string") {
-    return null;
-  }
-  const rows = extensions?.exploration?.main_weathers || [];
-  return rows.find((row) => row.id === exploration.main_weather_id) || null;
-}
-
-function isWeatherFieldEnabled(extensions, form, fieldPath, validation = null) {
-  const topicSummary = validation?.summary?.topic;
-  if (topicSummary && typeof topicSummary === "object") {
-    if (fieldPath === "/topic/wind_direction" && typeof topicSummary.wind_available === "boolean") {
-      return topicSummary.wind_available;
-    }
-    if (
-      fieldPath === "/topic/blackflow_group" &&
-      typeof topicSummary.blackflow_available === "boolean"
-    ) {
-      return topicSummary.blackflow_available;
-    }
-  }
-  const weather = currentWeatherMeta(extensions, form);
-  return Boolean(
-    weather && Array.isArray(weather.enables_fields) && weather.enables_fields.includes(fieldPath)
-  );
-}
-
-function pruneInactiveWeatherOverrides(extensions, form) {
-  if (!form.topic || typeof form.topic !== "object") return;
-  if (!isWeatherFieldEnabled(extensions, form, "/topic/blackflow_group")) {
-    delete form.topic.blackflow_group;
-  }
-  if (!isWeatherFieldEnabled(extensions, form, "/topic/wind_direction")) {
-    delete form.topic.wind_direction;
-  }
-}
-
-function syncWeatherWithGrade(extensions, form) {
-  const gradeMeta = getCurrentGradeMeta(extensions, form);
-  const phase = gradeMeta?.weather_phase;
-  const currentId = form.topic?.exploration?.main_weather_id;
-  if (!currentId) {
-    pruneInactiveWeatherOverrides(extensions, form);
-    return;
-  }
-  if (phase === "无") {
-    delete form.topic.exploration.main_weather_id;
-    delete form.topic.exploration.in_weather;
-    delete form.topic.exploration.is_weather_source;
-    pruneInactiveWeatherOverrides(extensions, form);
-    return;
-  }
-  if (phase) {
-    const rows = extensions?.exploration?.main_weathers || [];
-    const currentRow = rows.find((r) => r.id === currentId);
-    if (currentRow) {
-      const target = rows.find(
-        (r) =>
-          (r.type || r.name) === (currentRow.type || currentRow.name) &&
-          r.phase === phase
-      );
-      if (target) {
-        form.topic.exploration.main_weather_id = target.id;
-      }
-    }
-  }
-  pruneInactiveWeatherOverrides(extensions, form);
-}
-
-function syncWrathWithGrade(extensions, form) {
-  const current = form.topic?.wrath;
-  if (!Array.isArray(current) || current.length === 0) return;
-  const groups = extensions?.exploration?.wrath_groups || [];
-  if (groups.length === 0) return;
-  const gradeMeta = getCurrentGradeMeta(extensions, form);
-  const gradeNum = Number(gradeMeta?.grade ?? form.topic?.exploration?.grade ?? 0);
-  const phaseLevel = gradeNum >= 12 ? "3" : gradeNum >= 6 ? "2" : "1";
-
-  const next = [];
-  for (const id of current) {
-    let replaced = id;
-    for (const grp of groups) {
-      if (grp.pacified && grp.pacified.id === id) {
-        replaced = id;
-        break;
-      }
-      let matched = null;
-      for (const lvl of ["1", "2", "3"]) {
-        const hit = (grp.levels?.[lvl] || []).find((row) => row.id === id);
-        if (hit) {
-          matched = hit;
-          break;
-        }
-      }
-      if (matched) {
-        const candidates = grp.levels?.[phaseLevel] || [];
-        if (candidates.length > 0) {
-          const sameBranch = candidates.find(
-            (c) => c.branch_label && c.branch_label === matched.branch_label
-          );
-          replaced = (sameBranch || candidates[0]).id;
-        }
-        break;
-      }
-    }
-    if (!next.includes(replaced)) next.push(replaced);
-  }
-  form.topic.wrath = next;
-}
-
-function makeSearchableList({ placeholder, items, filterText, onFilterText, renderItem }) {
-  let composing = false;
-  const input = el("input", {
-    type: "search",
-    value: filterText || "",
-    placeholder,
-    "aria-label": placeholder,
-  });
-  const list = el("div", { className: "pick-list", style: "max-height:150px;" });
-
-  const paintList = (text) => {
-    const q = (text || "").trim().toLowerCase();
-    const matched = items.filter((item) => {
-      if (!q) return true;
-      return `${item.name || ""} ${item.description || ""} ${item.battle_trigger || ""} ${item.id || ""}`
-        .toLowerCase()
-        .includes(q);
-    });
-    clear(list);
-    if (matched.length === 0) {
-      list.append(el("div", { className: "empty-note", text: "无匹配项" }));
-      return;
-    }
-    for (const row of matched.slice(0, 60)) {
-      list.append(renderItem(row));
-    }
-  };
-
-  input.addEventListener("compositionstart", () => {
-    composing = true;
-  });
-  input.addEventListener("compositionend", () => {
-    composing = false;
-    onFilterText(input.value);
-    paintList(input.value);
-  });
-  input.addEventListener("input", () => {
-    if (!composing) {
-      onFilterText(input.value);
-      paintList(input.value);
-    }
-  });
-
-  paintList(filterText || "");
-  return el("div", { className: "form-stack" }, input, list);
-}
+import {
+  ENUM_LABELS,
+  getCurrentGradeMeta,
+  getNestedValue,
+  lookupSchema,
+  makeSearchableList,
+  optionValueAndLabel,
+  resolveCatalogSource,
+  setNestedValue,
+} from "./topics/helpers.js";
+import { getTopicRenderer } from "./topics/index.js";
 
 function renderTopicField(
   field,
+  topicDescriptor,
   topicSchema,
+  topicRenderer,
   extensions,
   form,
   filters,
@@ -272,291 +26,33 @@ function renderTopicField(
   if (field.path === "/topic/is_hunting") {
     return null;
   }
-  if (
-    field.path === "/topic/wind_direction" &&
-    !isWeatherFieldEnabled(extensions, form, "/topic/wind_direction", validation)
-  ) {
-    return null;
-  }
-  if (field.path === "/topic/blackflow_group") {
-    if (!isWeatherFieldEnabled(extensions, form, "/topic/blackflow_group", validation)) {
-      return null;
-    }
-    const currentValue = getNestedValue(form.topic, field.path);
-    const helpText = field.description || "";
-    const validatedCandidates = validation?.summary?.topic?.blackflow_candidates;
-    const hasValidated = Array.isArray(validatedCandidates);
-    const hasStageGroups = hasValidated || Array.isArray(stageDetail?.blackflow_groups);
-    const groups = hasValidated
-      ? validatedCandidates
-      : Array.isArray(stageDetail?.blackflow_groups)
-        ? stageDetail.blackflow_groups
-        : [];
-
-    if (hasStageGroups && groups.length > 0) {
-      const hasCurrent =
-        currentValue != null &&
-        currentValue !== "" &&
-        groups.some((row) => row.group === currentValue);
-      return el(
-        "label",
-        { className: "field", title: helpText },
-        el("span", { text: field.label }),
-        el(
-          "select",
-          {
-            onChange: (e) => {
-              setNestedValue(form.topic, field.path, e.target.value || undefined);
-              onFormChange();
-            },
-          },
-          [
-            el("option", {
-              value: "",
-              selected: !currentValue,
-              text: "未指定（不开启额外猎犬组）",
-            }),
-            ...(currentValue && !hasCurrent
-              ? [
-                  el("option", {
-                    value: String(currentValue),
-                    selected: true,
-                    text: `${currentValue}（当前关卡不可用）`,
-                  }),
-                ]
-              : []),
-            ...groups.map((row, idx) =>
-              el("option", {
-                value: row.group,
-                title: row.group,
-                selected: currentValue === row.group,
-                text: `第 ${idx + 1} 组（新增黑流猎犬 ${row.hound_count} 只）`,
-              })
-            ),
-          ]
-        ),
-        helpText ? el("span", { className: "field-help", text: helpText }) : null
-      );
-    }
-
-    if (hasStageGroups && groups.length === 0 && !currentValue) {
-      return el(
-        "div",
-        { className: "field", title: helpText },
-        el("span", { text: field.label }),
-        el("div", {
-          className: "info-note",
-          text: "当前关卡无可用黑流猎犬候选隐藏组，不启用额外隐藏组。",
-        })
-      );
-    }
-
-    return el(
-      "label",
-      { className: "field", title: helpText },
-      el("span", { text: field.label }),
-      el("input", {
-        type: "text",
-        placeholder: "留空不开启额外猎犬组",
-        value: currentValue ?? "",
-        onChange: (e) => {
-          setNestedValue(form.topic, field.path, e.target.value.trim() || undefined);
-          onFormChange();
-        },
-      }),
-      helpText ? el("span", { className: "field-help", text: helpText }) : null
-    );
-  }
   const schema = lookupSchema(topicSchema, field.path) || {};
   const currentValue = getNestedValue(form.topic, field.path);
   const sourceRows = resolveCatalogSource(extensions, field.source);
   const helpText = field.description || "";
 
-  // 界园作战区域类型：极简二选一（普通区域 / 岁兽残识，残识默认开启失败保护与残识结算）
-  if (field.path === "/topic/sky" && form.topicId === "rogue_5") {
-    const zoneId = form.topic?.exploration?.zone_id || "";
-    const isSky =
-      form.topic?.sky?.zone_type === "SP" ||
-      form.topic?.sky?.sp_zone_node_type === "SKY" ||
-      zoneId.startsWith("zone_sky_");
-    return el(
-      "label",
-      { className: "field", title: helpText },
-      el("span", { text: field.label }),
-      el(
-        "select",
-        {
-          onChange: (e) => {
-            const mode = e.target.value;
-            if (mode === "sky") {
-              form.topic.sky = {
-                zone_type: "SP",
-                sp_zone_node_type: "SKY",
-                fail_protect: true,
-                battle_fail_display: "FAIL_R5_SKY",
-              };
-              if (!zoneId || !zoneId.startsWith("zone_sky_")) {
-                const skyZone = (extensions?.exploration?.zones || []).find((z) => z.is_sky);
-                if (skyZone) {
-                  setNestedValue(form.topic, "/topic/exploration/zone_id", skyZone.id);
-                }
-              }
-            } else {
-              delete form.topic.sky;
-              if (zoneId.startsWith("zone_sky_")) {
-                setNestedValue(form.topic, "/topic/exploration/zone_id", undefined);
-              }
-            }
-            onFormChange();
-          },
-        },
-        [
-          el("option", { value: "normal", selected: !isSky, text: "普通区域" }),
-          el("option", { value: "sky", selected: isSky, text: "岁兽残识（默认开启失败保护）" }),
-        ]
-      ),
-      helpText ? el("span", { className: "field-help", text: helpText }) : null
-    );
+  const custom = topicRenderer?.renderField?.({
+    field,
+    schema,
+    currentValue,
+    sourceRows,
+    extensions,
+    form,
+    filters,
+    onFormChange,
+    stageDetail,
+    validation,
+  });
+  if (custom !== undefined) {
+    return custom;
   }
 
-  // 区域选择：合并重复区域项，自动同步区域类型并在普通区域预填楼层 / 普通区域次数
-  if (field.path === "/topic/exploration/zone_id" && sourceRows) {
-    if (form.topicId === "rogue_5") {
-      return el(
-        "label",
-        { className: "field", title: helpText },
-        el("span", { text: field.label }),
-        el(
-          "select",
-          {
-            onChange: (e) => {
-              const zoneId = e.target.value;
-              if (!zoneId) {
-                setNestedValue(form.topic, field.path, undefined);
-              } else {
-                setNestedValue(form.topic, field.path, zoneId);
-                const chosen = sourceRows.find((r) => r.id === zoneId);
-                if (chosen?.is_sky) {
-                  form.topic.sky = {
-                    zone_type: "SP",
-                    sp_zone_node_type: "SKY",
-                    fail_protect: true,
-                    battle_fail_display: "FAIL_R5_SKY",
-                  };
-                } else {
-                  delete form.topic.sky;
-                  if (chosen?.floor != null) {
-                    setNestedValue(
-                      form.topic,
-                      "/topic/exploration/normal_zone_visits",
-                      chosen.floor
-                    );
-                  }
-                }
-              }
-              onFormChange();
-            },
-          },
-          [
-            el("option", { value: "", selected: !currentValue, text: "未指定" }),
-            ...sourceRows.map((row) =>
-              el("option", {
-                value: row.id,
-                selected: currentValue === row.id,
-                text: row.label || row.name,
-              })
-            ),
-          ]
-        ),
-        helpText ? el("span", { className: "field-help", text: helpText }) : null
-      );
-    }
-    const options = [];
-    const seenNormalNames = new Map();
-    let portalOption = null;
-    for (const row of sourceRows) {
-      if (row.region_kind === "portal") {
-        if (!portalOption) {
-          portalOption = {
-            id: row.id,
-            label: `${row.name}（黑潭）`,
-            region_kind: "portal",
-            ids: new Set([row.id]),
-          };
-          options.push(portalOption);
-        } else {
-          portalOption.ids.add(row.id);
-        }
-      } else if (!seenNormalNames.has(row.name)) {
-        const entry = {
-          id: row.id,
-          label: row.name,
-          region_kind: row.region_kind || "normal",
-          ids: new Set([row.id]),
-        };
-        seenNormalNames.set(row.name, entry);
-        options.push(entry);
-      } else {
-        seenNormalNames.get(row.name).ids.add(row.id);
-      }
-    }
-    return el(
-      "label",
-      { className: "field", title: helpText },
-      el("span", { text: field.label }),
-      el(
-        "select",
-        {
-          onChange: (e) => {
-            const zoneId = e.target.value;
-            if (!zoneId) {
-              setNestedValue(form.topic, field.path, undefined);
-              onFormChange();
-              return;
-            }
-            setNestedValue(form.topic, field.path, zoneId);
-            const zoneRow = sourceRows.find((z) => z.id === zoneId);
-            if (zoneRow?.region_kind) {
-              setNestedValue(form.topic, "/topic/exploration/region_kind", zoneRow.region_kind);
-              if (zoneRow.region_kind === "normal") {
-                const m = /^zone_(\d+)/.exec(zoneId) || /(\d+)/.exec(zoneId);
-                const inferredFloor = m ? Number(m[1]) : null;
-                if (inferredFloor && inferredFloor >= 1) {
-                  setNestedValue(form.topic, "/topic/exploration/floor", inferredFloor);
-                  setNestedValue(form.topic, "/topic/exploration/zone_index", inferredFloor - 1);
-                  setNestedValue(
-                    form.topic,
-                    "/topic/exploration/normal_zone_visits",
-                    inferredFloor
-                  );
-                }
-              }
-            }
-            onFormChange();
-          },
-        },
-        [
-          el("option", { value: "", selected: !currentValue, text: "未指定" }),
-          ...options.map((opt) =>
-            el("option", {
-              value: opt.id,
-              selected: Boolean(currentValue && opt.ids.has(currentValue)),
-              text: opt.label,
-            })
-          ),
-        ]
-      ),
-      helpText ? el("span", { className: "field-help", text: helpText }) : null
-    );
-  }
-
-  // 难度等级（黑流树海：保密等级 + 实托邦联动；界园：请君入园 + 岁时联动）
+  // 难度等级（声明式文案 + 主题渲染器联动回调）
   if (field.path === "/topic/exploration/grade" && sourceRows) {
     const gradeRows = extensions?.exploration?.grade_details || sourceRows;
-    const isSui = form.topicId === "rogue_5";
     const selectedGrade = getCurrentGradeMeta(extensions, form);
-    const gradeTitle = isSui ? "请君入园（难度）" : "保密等级（难度）";
-    const gradePrefix = isSui ? "难度" : "保密等级";
+    const gradeTitle = topicDescriptor?.ui?.grade_label || field.label;
+    const gradePrefix = topicDescriptor?.ui?.grade_prefix || "难度";
     return el(
       "div",
       { className: "form-stack", style: "grid-column: 1 / -1;" },
@@ -574,11 +70,7 @@ function renderTopicField(
                 field.path,
                 raw === "" ? undefined : Number(raw)
               );
-              if (isSui) {
-                syncWrathWithGrade(extensions, form);
-              } else {
-                syncWeatherWithGrade(extensions, form);
-              }
+              topicRenderer?.onGradeChange?.(extensions, form);
               onFormChange();
             },
           },
@@ -614,539 +106,7 @@ function renderTopicField(
     );
   }
 
-  // 界园岁时：按 12 组聚合，随请君入园难度自动匹配朦胧/真切/入髓，支持勾选已醒觉与职业分支
-  if (field.path === "/topic/wrath" && Array.isArray(sourceRows)) {
-    const gradeMeta = getCurrentGradeMeta(extensions, form);
-    const gradeNum = Number(gradeMeta?.grade ?? form.topic?.exploration?.grade ?? 0);
-    const phaseLevel = gradeNum >= 12 ? "3" : gradeNum >= 6 ? "2" : "1";
-    const phaseName = gradeMeta?.wrath_phase || (phaseLevel === "3" ? "入髓" : phaseLevel === "2" ? "真切" : "朦胧");
-    const selectedIds = Array.isArray(currentValue) ? currentValue : [];
-
-    const findSelectedInGroup = (group) => {
-      if (group.pacified && selectedIds.includes(group.pacified.id)) {
-        return { id: group.pacified.id, pacified: true, row: group.pacified };
-      }
-      for (const lvl of ["1", "2", "3"]) {
-        for (const row of group.levels?.[lvl] || []) {
-          if (selectedIds.includes(row.id)) {
-            return { id: row.id, pacified: false, row };
-          }
-        }
-      }
-      return null;
-    };
-
-    const setGroupSelection = (group, nextId) => {
-      const groupIds = new Set();
-      if (group.pacified) groupIds.add(group.pacified.id);
-      for (const lvl of ["1", "2", "3"]) {
-        for (const row of group.levels?.[lvl] || []) {
-          groupIds.add(row.id);
-        }
-      }
-      const next = selectedIds.filter((id) => !groupIds.has(id));
-      if (nextId) next.push(nextId);
-      setNestedValue(form.topic, field.path, next.length ? next : undefined);
-      onFormChange();
-    };
-
-    return el(
-      "div",
-      { className: "form-stack", style: "grid-column: 1 / -1;" },
-      el(
-        "div",
-        { className: "row-inline", style: "justify-content:space-between;" },
-        el("span", {
-          className: "muted",
-          text: `岁时（当前难度 ${gradeNum} 自动对应：${phaseName} · 已选 ${selectedIds.length} 组）`,
-        }),
-        selectedIds.length > 0
-          ? el("button", {
-              type: "button",
-              className: "btn btn-sm btn-ghost",
-              text: "清空岁时",
-              onClick: () => {
-                setNestedValue(form.topic, field.path, undefined);
-                onFormChange();
-              },
-            })
-          : null
-      ),
-      el(
-        "div",
-        { className: "form-stack", style: "gap:6px;" },
-        sourceRows.map((group) => {
-          const active = findSelectedInGroup(group);
-          const phaseCandidates =
-            group.levels?.[phaseLevel]?.length
-              ? group.levels[phaseLevel]
-              : group.levels?.["1"] || group.levels?.["2"] || group.levels?.["3"] || [];
-          const defaultEntry = phaseCandidates[0] || group.pacified;
-          const activeDesc = active
-            ? active.row.description
-            : defaultEntry?.description || "";
-          const hasBranches = !active?.pacified && phaseCandidates.length > 1;
-
-          return el(
-            "div",
-            {
-              className: "sub-card",
-              style: "margin:0;padding:8px 10px;",
-              title: activeDesc,
-            },
-            el(
-              "div",
-              { className: "row-inline", style: "justify-content:space-between;flex-wrap:wrap;gap:8px;" },
-              el(
-                "label",
-                { className: "check-row", style: "font-weight:600;" },
-                el("input", {
-                  type: "checkbox",
-                  checked: Boolean(active),
-                  onChange: (e) => {
-                    if (e.target.checked && defaultEntry) {
-                      setGroupSelection(group, defaultEntry.id);
-                    } else {
-                      setGroupSelection(group, null);
-                    }
-                  },
-                }),
-                el("span", { text: group.name }),
-                active
-                  ? el("span", {
-                      className: active.pacified ? "badge badge-ok" : "badge badge-warn",
-                      text: active.pacified ? "醒觉" : active.row.level_name || phaseName,
-                    })
-                  : null
-              ),
-              active
-                ? el(
-                    "div",
-                    { className: "row-inline", style: "gap:10px;" },
-                    hasBranches
-                      ? el(
-                          "select",
-                          {
-                            className: "compact-select",
-                            "aria-label": `${group.name}目标分支`,
-                            onChange: (e) => setGroupSelection(group, e.target.value),
-                          },
-                          phaseCandidates.map((cand) =>
-                            el("option", {
-                              value: cand.id,
-                              selected: cand.id === active.id,
-                              text: cand.branch_label || cand.description || cand.id,
-                            })
-                          )
-                        )
-                      : null,
-                    group.pacified
-                      ? el(
-                          "label",
-                          { className: "check-row", style: "font-size:12px;" },
-                          el("input", {
-                            type: "checkbox",
-                            checked: active.pacified,
-                            onChange: (e) => {
-                              if (e.target.checked) {
-                                setGroupSelection(group, group.pacified.id);
-                              } else if (defaultEntry) {
-                                setGroupSelection(group, defaultEntry.id);
-                              }
-                            },
-                          }),
-                          el("span", { text: "已醒觉" })
-                        )
-                      : null
-                  )
-                : null
-            ),
-            activeDesc
-              ? el("div", {
-                  className: "field-help",
-                  style: "margin-top:4px;",
-                  text: activeDesc,
-                })
-              : null
-          );
-        })
-      )
-    );
-  }
-
-  // 界园通宝与品相：两步解耦（先选通宝本体，再单独配置品相与层数）
-  if (field.path === "/topic/copper/active_effects" && Array.isArray(sourceRows)) {
-    const gilds = extensions?.exploration?.gilds || [];
-    const gildById = new Map(gilds.map((g) => [g.id, g]));
-    const activeItems = Array.isArray(currentValue) ? currentValue : [];
-    const copperIdToMeta = new Map();
-    for (const grp of sourceRows) {
-      if (grp.base_id) {
-        copperIdToMeta.set(grp.base_id, { group: grp, gildId: "" });
-      }
-      for (const [gildId, cid] of Object.entries(grp.variants_by_gild || {})) {
-        copperIdToMeta.set(cid, { group: grp, gildId });
-      }
-    }
-
-    const updateItems = (next) => {
-      setNestedValue(form.topic, field.path, next.length ? next : undefined);
-      onFormChange();
-    };
-
-    const filterInput = el("input", {
-      type: "search",
-      placeholder: "搜索通宝中文名或效果（共 " + sourceRows.length + " 种通宝本体）",
-      value: filters.copper || "",
-    });
-    const pickList = el("div", { className: "pick-list", style: "max-height:170px;" });
-
-    const drawPick = () => {
-      clear(pickList);
-      const q = (filterInput.value || "").trim().toLowerCase();
-      const matches = sourceRows.filter((grp) => {
-        if (!q) return true;
-        return `${grp.name} ${grp.usage} ${grp.group_id}`.toLowerCase().includes(q);
-      });
-      if (matches.length === 0) {
-        pickList.append(el("div", { className: "empty-note", text: "无匹配通宝" }));
-        return;
-      }
-      for (const grp of matches.slice(0, 60)) {
-        const firstGildId = Object.keys(grp.variants_by_gild || {})[0] || "";
-        const defaultCid = grp.base_id || (firstGildId ? grp.variants_by_gild[firstGildId] : "");
-        if (!defaultCid) continue;
-        pickList.append(
-          el(
-            "button",
-            {
-              type: "button",
-              className: "pick-item",
-              title: grp.description || grp.usage || grp.group_id,
-              onClick: () => updateItems([...activeItems, { id: defaultCid, layer: 1 }]),
-            },
-            el("span", { className: "pick-item-title", text: `+ ${grp.name}` }),
-            el("span", { className: "pick-item-meta", text: grp.usage || "支持附加品相效果" })
-          )
-        );
-      }
-    };
-
-    let composing = false;
-    filterInput.addEventListener("compositionstart", () => {
-      composing = true;
-    });
-    filterInput.addEventListener("compositionend", () => {
-      composing = false;
-      filters.copper = filterInput.value;
-      drawPick();
-    });
-    filterInput.addEventListener("blur", () => {
-      composing = false;
-    });
-    filterInput.addEventListener("input", () => {
-      if (!composing) {
-        filters.copper = filterInput.value;
-        drawPick();
-      }
-    });
-    drawPick();
-
-    const selectedWrap = el("div", { className: "form-stack", style: "gap:6px;" });
-    activeItems.forEach((item, idx) => {
-      const meta = copperIdToMeta.get(item.id);
-      const grp = meta?.group;
-      const curGildId = meta?.gildId || "";
-      const gildOptions = [];
-      if (grp?.base_id) {
-        gildOptions.push(["", "无品相", "仅生效通宝本体效果"]);
-      }
-      if (grp?.variants_by_gild) {
-        for (const gildId of Object.keys(grp.variants_by_gild)) {
-          const g = gildById.get(gildId);
-          gildOptions.push([gildId, g?.name || gildId, g?.description || ""]);
-        }
-      }
-      const curGildMeta = curGildId ? gildById.get(curGildId) : null;
-      selectedWrap.append(
-        el(
-          "div",
-          { className: "sub-card", style: "margin:0;padding:8px 10px;" },
-          el(
-            "div",
-            { className: "row-inline", style: "justify-content:space-between;flex-wrap:wrap;gap:8px;" },
-            el(
-              "div",
-              {},
-              el("strong", { text: grp ? grp.name : item.id, title: item.id }),
-              curGildMeta
-                ? el("span", {
-                    className: "badge badge-info",
-                    style: "margin-left:6px;",
-                    text: curGildMeta.name,
-                    title: curGildMeta.description,
-                  })
-                : null
-            ),
-            el(
-              "div",
-              { className: "row-inline", style: "gap:8px;" },
-              gildOptions.length > 0
-                ? el(
-                    "select",
-                    {
-                      className: "compact-select",
-                      "aria-label": "通宝品相",
-                      onChange: (e) => {
-                        const targetGild = e.target.value;
-                        const nextId = targetGild
-                          ? grp.variants_by_gild[targetGild]
-                          : grp.base_id;
-                        if (nextId) {
-                          const next = activeItems.map((row, i) =>
-                            i === idx ? { ...row, id: nextId } : row
-                          );
-                          updateItems(next);
-                        }
-                      },
-                    },
-                    gildOptions.map(([gid, label, tip]) =>
-                      el("option", { value: gid, text: label, title: tip, selected: gid === curGildId })
-                    )
-                  )
-                : null,
-              el(
-                "label",
-                { className: "row-inline", style: "gap:4px;font-size:12px;" },
-                el("span", { className: "muted", text: "层数" }),
-                el("input", {
-                  type: "number",
-                  min: 1,
-                  style: "width:64px;",
-                  value: item.layer ?? 1,
-                  onChange: (e) => {
-                    const n = Math.max(1, Number(e.target.value) || 1);
-                    const next = activeItems.map((row, i) =>
-                      i === idx ? { ...row, layer: n } : row
-                    );
-                    updateItems(next);
-                  },
-                })
-              ),
-              el("button", {
-                type: "button",
-                className: "btn btn-sm btn-ghost",
-                text: "移除",
-                onClick: () => updateItems(activeItems.filter((_, i) => i !== idx)),
-              })
-            )
-          ),
-          grp?.usage || curGildMeta?.description
-            ? el("div", {
-                className: "field-help",
-                style: "margin-top:4px;",
-                text: [grp?.usage, curGildMeta ? `${curGildMeta.name}：${curGildMeta.description}` : ""]
-                  .filter(Boolean)
-                  .join(" · "),
-              })
-            : null
-        )
-      );
-    });
-
-    return el(
-      "div",
-      { className: "form-stack", style: "grid-column: 1 / -1;" },
-      el("span", {
-        className: "muted",
-        text: `已选生效通宝（${activeItems.length} 枚，先选通宝本体再配置品相）`,
-      }),
-      filterInput,
-      pickList,
-      selectedWrap
-    );
-  }
-
-  // 实托邦理念：按理念去重，与保密等级阶段联动
-  if (field.path === "/topic/exploration/main_weather_id" && sourceRows) {
-    const gradeMeta = getCurrentGradeMeta(extensions, form);
-    const phase = gradeMeta?.weather_phase || null;
-    const disabled = phase === "无";
-    const groups = groupMainWeathers(sourceRows);
-    const currentRow = sourceRows.find((r) => r.id === currentValue) || null;
-    const currentType = currentRow ? currentRow.type || currentRow.name : "";
-
-    return el(
-      "div",
-      { className: "form-stack", style: "grid-column: 1 / -1;" },
-      el(
-        "label",
-        { className: "field", style: "max-width:320px;" },
-        el("span", {
-          text: `实托邦理念${phase && phase !== "无" ? `（当前难度自动对应：${phase}）` : ""}`,
-        }),
-        el(
-          "select",
-          {
-            disabled,
-            onChange: (e) => {
-              const chosenType = e.target.value;
-              if (!chosenType) {
-                setNestedValue(form.topic, field.path, undefined);
-              } else {
-                const group = groups.find((g) => g.type === chosenType);
-                const match = pickWeatherForPhase(group, phase);
-                setNestedValue(form.topic, field.path, match ? match.id : undefined);
-              }
-              pruneInactiveWeatherOverrides(extensions, form);
-              onFormChange();
-            },
-          },
-          [
-            el("option", {
-              value: "",
-              selected: !currentType,
-              text: disabled ? "当前保密等级未开启实托邦理念" : "未指定",
-            }),
-            ...groups.map((g) =>
-              el("option", {
-                value: g.type,
-                selected: currentType === g.type,
-                text: g.name,
-              })
-            ),
-          ]
-        )
-      ),
-      currentRow?.description
-        ? el("div", {
-            className: "info-note",
-            text: `${currentRow.name}${currentRow.phase ? `（${currentRow.phase}）` : ""}：${currentRow.description}`,
-          })
-        : null
-    );
-  }
-
-  // 实托邦方针：带中文效果说明
-  if (field.path === "/topic/exploration/sub_weather_id" && sourceRows) {
-    const currentRow = sourceRows.find((r) => r.id === currentValue) || null;
-    return el(
-      "div",
-      { className: "form-stack", style: "grid-column: 1 / -1;" },
-      el(
-        "label",
-        { className: "field", style: "max-width:320px;" },
-        el("span", { text: "实托邦方针" }),
-        el(
-          "select",
-          {
-            onChange: (e) => {
-              setNestedValue(form.topic, field.path, e.target.value || undefined);
-              onFormChange();
-            },
-          },
-          [
-            el("option", { value: "", selected: !currentValue, text: "未指定" }),
-            ...sourceRows.map((row) =>
-              el("option", {
-                value: row.id,
-                selected: currentValue === row.id,
-                text: row.name,
-              })
-            ),
-          ]
-        )
-      ),
-      currentRow?.description
-        ? el("div", { className: "info-note", text: `${currentRow.name}：${currentRow.description}` })
-        : null
-    );
-  }
-
-  // 零件库存：带 IME 中文检索 + 效果提示
-  if (field.path === "/topic/scraps/items") {
-    const items = currentValue && typeof currentValue === "object" ? currentValue : {};
-    const wrap = el("div", { className: "form-stack", style: "grid-column: 1 / -1;" });
-    wrap.append(el("span", { className: "muted", text: "零件与数量（支持按名称或效果检索）" }));
-
-    if (sourceRows && sourceRows.length > 0) {
-      wrap.append(
-        makeSearchableList({
-          placeholder: "搜索零件名称或效果，点击添加到库存（如 白模鸟 / 恋心草）",
-          items: sourceRows,
-          filterText: filters.scrap,
-          onFilterText: (text) => {
-            filters.scrap = text;
-          },
-          renderItem: (row) =>
-            el(
-              "button",
-              {
-                type: "button",
-                className: "pick-item",
-                title: `${row.name} (${row.id})`,
-                onClick: () => {
-                  const next = { ...items, [row.id]: (Number(items[row.id]) || 0) + 1 };
-                  setNestedValue(form.topic, field.path, next);
-                  onFormChange();
-                },
-              },
-              el("span", { className: "pick-item-title", text: `+ ${row.name}` }),
-              row.battle_trigger || row.description
-                ? el("span", {
-                    className: "pick-item-desc",
-                    text: row.battle_trigger || row.description,
-                  })
-                : null
-            ),
-        })
-      );
-    }
-
-    const chips = el("div", { className: "chip-list" });
-    for (const [scrapId, count] of Object.entries(items)) {
-      const match = (sourceRows || []).find((r) => (r.id || r) === scrapId);
-      chips.append(
-        el(
-          "div",
-          {
-            className: "chip",
-            title: match?.battle_trigger || match?.description || scrapId,
-          },
-          el("span", { text: match?.name || scrapId }),
-          el("input", {
-            type: "number",
-            min: 1,
-            max: 99,
-            value: count,
-            onChange: (e) => {
-              const next = { ...items, [scrapId]: Math.max(1, Number(e.target.value || 1)) };
-              setNestedValue(form.topic, field.path, next);
-              onFormChange();
-            },
-          }),
-          el("button", {
-            type: "button",
-            className: "btn-icon",
-            text: "✕",
-            onClick: () => {
-              const next = { ...items };
-              delete next[scrapId];
-              setNestedValue(form.topic, field.path, Object.keys(next).length ? next : undefined);
-              onFormChange();
-            },
-          })
-        )
-      );
-    }
-    if (chips.childElementCount === 0) {
-      chips.append(el("span", { className: "muted", text: "尚未添加零件。" }));
-    }
-    wrap.append(chips);
-    return wrap;
-  }
-
-  // 数组多选（生命游戏支持一键全选，乌托邦不支持全选）
+  // 数组多选（成长树支持一键全选）
   if (schema.type === "array" && sourceRows) {
     const selected = Array.isArray(currentValue) ? currentValue : [];
     const allowSelectAll = field.path === "/topic/exploration/developments";
@@ -1185,7 +145,7 @@ function renderTopicField(
         : null
     );
 
-    const wrap = el(
+    return el(
       "div",
       { className: "form-stack", style: "grid-column: 1 / -1;" },
       header,
@@ -1222,7 +182,6 @@ function renderTopicField(
         })
       )
     );
-    return wrap;
   }
 
   // 布尔开关
@@ -1238,9 +197,6 @@ function renderTopicField(
           checked: Boolean(currentValue),
           onChange: (e) => {
             setNestedValue(form.topic, field.path, e.target.checked ? true : undefined);
-            if (field.path === "/topic/exploration/in_weather") {
-              pruneInactiveWeatherOverrides(extensions, form);
-            }
             onFormChange();
           },
         }),
@@ -1388,17 +344,21 @@ export function renderAdvancedPanel(container, ctx) {
   } = ctx;
 
   const accordion = el("div", { className: "accordion" });
+  const topicRenderer = getTopicRenderer(topicDescriptor?.id || form.topicId);
+
+  const hiddenPaths = new Set(["/topic/is_hunting", "/topic/variant"]);
+  for (const flag of topicDescriptor?.ui?.operator_flags || []) {
+    if (typeof flag.target === "string" && flag.target.startsWith("topic:")) {
+      hiddenPaths.add("/topic/" + flag.target.slice(6));
+    }
+  }
 
   // 按 topicDescriptor.fields 分组动态渲染主题扩展（所有主题统一管线）
   const fields = topicDescriptor?.fields || [];
   const topicSchema = topicDescriptor?.topic_schema || {};
   const grouped = new Map();
   for (const field of fields) {
-    if (
-      field.path === "/topic/is_hunting" ||
-      field.path === "/topic/variant" ||
-      field.path === "/topic/candle/holders"
-    ) {
+    if (hiddenPaths.has(field.path)) {
       continue;
     }
     const group = field.group || "主题扩展";
@@ -1411,7 +371,9 @@ export function renderAdvancedPanel(container, ctx) {
     for (const field of groupFields) {
       const node = renderTopicField(
         field,
+        topicDescriptor,
         topicSchema,
+        topicRenderer,
         catalogExtensions,
         form,
         filters,
@@ -1436,6 +398,7 @@ export function renderAdvancedPanel(container, ctx) {
   }
 
   // 入场状态与随机种子（精简标签确保底部严格对齐）
+  const autoEntryDefaults = topicDescriptor?.ui?.entry_defaults === null;
   const entryGrid = el(
     "div",
     { className: "form-grid" },
@@ -1459,8 +422,13 @@ export function renderAdvancedPanel(container, ctx) {
         el("input", {
           type: "number",
           min,
-          placeholder: key === "initial_cost" ? "留空沿用原版"
-            : topicDescriptor?.id === "rogue_5" ? "按难度取值 " + (catalogExtensions?.exploration?.grades?.[form.topic.exploration?.grade ?? 0]?.entry?.[key] ?? "") : "",
+          placeholder:
+            key === "initial_cost"
+              ? "留空沿用原版"
+              : autoEntryDefaults
+                ? "按难度取值 " +
+                  (catalogExtensions?.exploration?.grades?.[form.topic?.exploration?.grade ?? 0]?.entry?.[key] ?? "")
+                : "",
           value: form.entry[key] ?? "",
           onChange: (e) => {
             form.entry[key] = e.target.value === "" ? "" : Number(e.target.value);

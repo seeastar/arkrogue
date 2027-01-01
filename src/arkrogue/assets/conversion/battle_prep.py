@@ -11,7 +11,6 @@ from arkrogue.core.state_access import preparation_lease
 from arkrogue.assets.conversion.store import atomic_json, inventory_record
 from arkrogue.core.layout import ResourceLayout
 from arkrogue.core.battle_wire import check_input_file_size
-from arkrogue.core.contracts import validate
 
 import datetime
 import json
@@ -143,11 +142,9 @@ def _prepare(args, *, timings=None) -> dict:
     def selected_plan(snapshot):
         nonlocal planning
         frozen = json.loads(snapshot.read_bytes())
-        validate(
-            "player/battle-input.schema.json",
-            frozen,
-            code="configuration.frozen_input_invalid",
-        )
+        from arkrogue.core.contracts import validate_battle_input
+
+        validate_battle_input(frozen)
         prepared = supplied.get(sha256(snapshot))
         if prepared is None:
             if planning is None:

@@ -187,6 +187,8 @@ struct BattleConfiguration {
     std::string stage_code;
     std::string level_id;
     std::int32_t difficulty;
+    bool normal = false;
+    std::int32_t diff_group = 0;
     std::int32_t node_type = 0;
     std::vector<OperatorInput> operators;
     std::int32_t seed;

@@ -1,0 +1,11 @@
+import { rogue5Renderer } from "./rogue-5.js";
+import { rogue6Renderer } from "./rogue-6.js";
+
+const RENDERERS = {
+  rogue_6: rogue6Renderer,
+  rogue_5: rogue5Renderer,
+};
+
+export function getTopicRenderer(topicId) {
+  return RENDERERS[topicId] || null;
+}

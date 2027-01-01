@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "arkplayer-normal-battle-input-v1"
+    },
+    "material_version": {
+      "$ref": "battle-input.schema.json#/properties/material_version"
+    },
+    "source_manifest_sha256": {
+      "$ref": "battle-input.schema.json#/properties/source_manifest_sha256"
+    },
+    "catalog_sha256": {
+      "$ref": "battle-input.schema.json#/properties/catalog_sha256"
+    },
+    "config_sha256": {
+      "$ref": "battle-input.schema.json#/properties/config_sha256"
+    },
+    "operators": {
+      "$ref": "battle-input.schema.json#/properties/operators"
+    },
+    "rune_packages": {
+      "$ref": "battle-input.schema.json#/properties/rune_packages"
+    },
+    "stage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "level_id": {
+          "type": "string"
+        },
+        "difficulty": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            4,
+            8,
+            15
+          ]
+        },
+        "diff_group": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            4,
+            7
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "code",
+        "level_id",
+        "difficulty",
+        "diff_group"
+      ],
+      "additionalProperties": false
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "schema",
+    "material_version",
+    "source_manifest_sha256",
+    "catalog_sha256",
+    "config_sha256",
+    "operators",
+    "stage",
+    "seed"
+  ],
+  "additionalProperties": false
+}

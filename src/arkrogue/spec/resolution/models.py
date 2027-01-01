@@ -44,14 +44,12 @@ class ValidatedConfiguration:
 
     @classmethod
     def from_frozen(cls, value):
-        from arkrogue.core.contracts import validate
+        from arkrogue.core.contracts import validate_battle_input
         from arkrogue.core.errors import DomainError
 
-        validate(
-            "player/battle-input.schema.json",
-            value,
-            code="configuration.frozen_input_invalid",
-        )
+        validate_battle_input(value)
+        if "roguelike" not in value:
+            return cls(JsonValue.of({}), JsonValue.of(value), "frozen-input")
         topic_entry = value.get("roguelike", {}).get("topic_entry", {})
         applied = {r["id"] for r in value["roguelike"]["relics"]}
         squad = value["roguelike"].get("squad")

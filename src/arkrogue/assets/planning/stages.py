@@ -412,6 +412,15 @@ class StagesPlanningMixin:
     def level_predefined_characters(self, data, mode_id=None):
         # GatherFromLevelData (72834) always touches the base character instances.
         # LoadComposeHardPredefine (34313) only replaces the character card array.
+        from arkrogue.core.wire_ids import NORMAL_BATTLE_INPUT_SCHEMA
+
+        if self.snapshot.get("schema") == NORMAL_BATTLE_INPUT_SCHEMA:
+            for field in ("predefines", "hardPredefines"):
+                if (data.get(field) or {}).get("characterCards"):
+                    self.issue(
+                        f"LevelData.{field}.characterCards",
+                        "普通关卡的预设卡牌尚未接入",
+                    )
         sources = [("predefines", "characterInsts")]
         options = data.get("predefined_card_options") or {}
         difficulty = self.snapshot.get("stage", {}).get("difficulty")

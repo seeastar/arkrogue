@@ -5,6 +5,9 @@ from enum import IntEnum
 from arkrogue.core.wire_ids import INPUT_FILE_LIMIT as INPUT_FILE_LIMIT
 from arkrogue.core.wire_ids import BATTLE_INPUT_SCHEMA as BATTLE_INPUT_SCHEMA
 from arkrogue.core.wire_ids import (
+    NORMAL_BATTLE_INPUT_SCHEMA as NORMAL_BATTLE_INPUT_SCHEMA,
+)
+from arkrogue.core.wire_ids import (
     PREPARED_RESOURCES_SCHEMA as PREPARED_RESOURCES_SCHEMA,
 )
 from arkrogue.core.wire_ids import RUNTIME_PROFILE as RUNTIME_PROFILE

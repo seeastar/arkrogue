@@ -45,6 +45,21 @@ def validate(name, value, *, code="contract.invalid"):
         )
 
 
+def validate_battle_input(value):
+    from arkrogue.core.wire_ids import NORMAL_BATTLE_INPUT_SCHEMA
+
+    normal = (
+        isinstance(value, dict) and value.get("schema") == NORMAL_BATTLE_INPUT_SCHEMA
+    )
+    validate(
+        "player/normal-battle-input.schema.json"
+        if normal
+        else "player/battle-input.schema.json",
+        value,
+        code="configuration.frozen_input_invalid",
+    )
+
+
 BOX_TYPES = {
     "trap_321_shnbox": "普通恶笼草",
     "trap_322_shrbox": "珍稀恶笼草",

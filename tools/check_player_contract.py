@@ -40,6 +40,9 @@ def outputs(protocol):
         (ROOT / "schemas/player/battle-input.schema.json").read_text("utf-8")
     )
     battle_input = battle_schema["properties"]["schema"]["const"]
+    normal_input = json.loads(
+        (ROOT / "schemas/player/normal-battle-input.schema.json").read_text("utf-8")
+    )["properties"]["schema"]["const"]
     observation_schema = json.loads(
         (ROOT / "schemas/player/observation.schema.json").read_text("utf-8")
     )["properties"]["schema"]["const"]
@@ -50,6 +53,7 @@ def outputs(protocol):
     for name, value in {
         "INPUT_FILE_LIMIT": protocol["input_file_limit"],
         "BATTLE_INPUT_SCHEMA": battle_input,
+        "NORMAL_BATTLE_INPUT_SCHEMA": normal_input,
         "PREPARED_RESOURCES_SCHEMA": protocol["prepared_resources_schema"],
         "RUNTIME_PROFILE": protocol["runtime_profile"],
     }.items():
@@ -67,6 +71,7 @@ def outputs(protocol):
     cpp += f"inline constexpr int PlayerProtocolVersion = {protocol['version']};\n"
     cpp += f"inline constexpr unsigned int PlayerInputFileLimit = {protocol['input_file_limit']};\n"
     cpp += f'inline constexpr std::string_view BattleInputSchema = "{battle_input}";\n'
+    cpp += f'inline constexpr std::string_view NormalBattleInputSchema = "{normal_input}";\n'
     cpp += f'inline constexpr std::string_view PlayerObservationSchema = "{observation_schema}";\n'
     cpp += (
         f'inline constexpr std::string_view PlayerDevChannelSchema = "{dev_schema}";\n'

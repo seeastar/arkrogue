@@ -2,31 +2,12 @@
 
 from .topics import ensure_builtin_topics
 
-_LEGACY_EXPORTS = (
-    "SOURCE",
-    "REVISION",
-    "COMBAT_LAYERS",
-    "CATEGORIES",
-    "BOSS_FAMILIES",
-    "SPECIAL_STAGES",
-    "INCIDENT_HUNTING_GROUPS",
-    "build_stage_selection",
-)
 __all__ = (
-    *_LEGACY_EXPORTS,
     "register_stage_selector",
     "unregister_stage_selector",
     "select_stages",
 )
 _selectors = {}
-
-
-def __getattr__(name):
-    if name in _LEGACY_EXPORTS:
-        from .topics import rogue_6
-
-        return getattr(rogue_6, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def register_stage_selector(topic_id, selector):

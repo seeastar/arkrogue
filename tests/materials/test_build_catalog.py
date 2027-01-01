@@ -9,9 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from arkrogue.materials.catalog.topic_extractors import (
+    extract_topic_extensions,
+)
+from arkrogue.materials.catalog.topics.rogue_6 import (
     exploration_catalog,
     scrap_catalog,
-    extract_topic_extensions,
 )
 from arkrogue.materials.formats import table_schema
 from arkrogue.core.layout import ResourceLayout

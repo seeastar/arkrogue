@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import copy
 import hashlib
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,7 @@ class ArkRogue:
         self.progress = progress or (lambda *args, **kwargs: None)
         self._catalogs = self._resources()
         self._version_cache = None
+        self._version_lock = threading.RLock()
 
     def close(self):
         self._catalogs.close()
@@ -38,6 +40,25 @@ class ArkRogue:
 
     def __exit__(self, *exc):
         self.close()
+
+    def discover_topics(self, *, include_stages=False):
+        from arkrogue.materials.catalog.discovery import discover_topics
+
+        result = discover_topics(self.state, include_stages=include_stages)
+        registered = {row["id"] for row in self.list_topics()}
+        for topic in result["topics"]:
+            topic["registered"] = topic["id"] in registered
+        return result
+
+    def preview_stage(self, identifier, *, hard=False):
+        from arkrogue.materials.catalog.discovery import preview_stage
+
+        return preview_stage(self.state, identifier, hard=hard)
+
+    def stage_catalog(self):
+        from arkrogue.materials.catalog.discovery import load_stage_catalog
+
+        return load_stage_catalog(self.state)
 
     def _resources(self, unity=None, *, slot_index=0):
         from arkrogue.assets.manager import AssetManager
@@ -80,9 +101,10 @@ class ArkRogue:
                 )
             ),
         )
-        if self._version_cache is None or self._version_cache[0] != stamp:
-            self._version_cache = stamp, load_context(self.state, directory)
-        return self._version_cache[1]
+        with self._version_lock:
+            if self._version_cache is None or self._version_cache[0] != stamp:
+                self._version_cache = stamp, load_context(self.state, directory)
+            return self._version_cache[1]
 
     def _resolve_runtime(
         self,
@@ -262,7 +284,7 @@ class ArkRogue:
             finally:
                 resources.close()
 
-    def ensure_catalogs_up_to_date(self):
+    def ensure_catalogs_up_to_date(self, *, missing_topic=None):
         from arkrogue.materials.catalog.index_db import ensure_catalog_index
         from arkrogue.materials.context import installed_material_directory
         from arkrogue.materials.installation import MaterialInstallation
@@ -274,6 +296,11 @@ class ArkRogue:
         installation = MaterialInstallation(
             self.state, dependencies=self.paths.dependencies
         )
+        if (
+            missing_topic
+            and installation.layout.topic_catalog(directory, missing_topic).is_file()
+        ):
+            return False
         topic_ids = tuple(topic.ID for topic in list_topics())
         before = {
             t: (
@@ -652,24 +679,45 @@ class ArkRogue:
         if request["kind"] == "spec":
             return self.validate(request["value"], overrides=request.get("overrides"))
         snapshot = request["value"]
+        from arkrogue.core.wire_ids import NORMAL_BATTLE_INPUT_SCHEMA
+
+        normal = request["kind"] == "normal" or (
+            request["kind"] == "frozen"
+            and isinstance(snapshot, dict)
+            and snapshot.get("schema") == NORMAL_BATTLE_INPUT_SCHEMA
+        )
         try:
-            _check_frozen_schema(snapshot)
+            if normal:
+                if (
+                    not isinstance(snapshot, dict)
+                    or snapshot.get("schema") != NORMAL_BATTLE_INPUT_SCHEMA
+                ):
+                    raise DomainError(
+                        "普通关卡输入格式错误", code="cli.frozen_schema", path="/schema"
+                    )
+            else:
+                _check_frozen_schema(snapshot)
             ValidatedConfiguration.from_frozen(snapshot)
             encode_battle_input(snapshot)
         except DomainError as error:
             return validation_result([issue(error.path or "/", error.code, str(error))])
         version = self._version()
-        topic_id = snapshot["roguelike"]["topic_id"]
         try:
-            catalog = self._catalogs.catalog(
-                version, topic_id=get_topic(topic_id).ID, read_only=True
-            )
+            if normal:
+                catalog = self._catalogs.catalog_common(version)
+            else:
+                topic_id = snapshot["roguelike"]["topic_id"]
+                catalog = self._catalogs.catalog(
+                    version, topic_id=get_topic(topic_id).ID, read_only=True
+                )
         except (FileNotFoundError, DomainError) as error:
             return validation_result(
                 [
                     issue(
-                        "/roguelike/topic_id",
-                        "configuration.topic_unavailable",
+                        "/catalog_sha256" if normal else "/roguelike/topic_id",
+                        "configuration.catalog_unavailable"
+                        if normal
+                        else "configuration.topic_unavailable",
                         str(error),
                     )
                 ]
@@ -691,7 +739,21 @@ class ArkRogue:
         if mismatches:
             return validation_result(mismatches)
         return validation_result(
-            summary=summarize_frozen_input(snapshot), battle_input=snapshot
+            summary={
+                "stage": snapshot["stage"],
+                "operator_count": len(snapshot["operators"]),
+                "operators": [
+                    {"id": row["id"], "name": row["id"]}
+                    for row in snapshot["operators"]
+                ],
+                "effects": [
+                    {"category": "规则包", "name": row["id"] or f"第 {index} 项"}
+                    for index, row in enumerate(snapshot.get("rune_packages", []), 1)
+                ],
+            }
+            if normal
+            else summarize_frozen_input(snapshot),
+            battle_input=snapshot,
         )
 
     def _frozen(self, request):
@@ -704,11 +766,12 @@ class ArkRogue:
     def _start(
         self, host, resources, version, request, topic_id, *, axis=None, **caches
     ):
+        from arkrogue.assets.planning.mode_spec import battle_resource_mode
         from arkrogue.core.battle_wire import encode_battle_input
 
         idle = host.require_idle()
         frozen = self._frozen(request)
-        if frozen["roguelike"]["topic_id"] != topic_id:
+        if battle_resource_mode(frozen) != topic_id:
             raise DomainError(
                 f"常驻 Player 使用主题 {topic_id}，请启动对应主题的会话",
                 code="player.topic_mismatch",
@@ -1323,6 +1386,56 @@ class ArkRogue:
             control=False,
         )
 
+    def freeze_normal(self, identifier, operators, *, hard=False, seed=0):
+        from arkrogue.core.state_access import state_lease
+        from arkrogue.player.normal import normal_input
+        from arkrogue.spec.compiler import compile_roster
+
+        with state_lease(self.state, shared=True):
+            version = self._version()
+            stage = self.stage_catalog().resolve(identifier, hard=hard)
+            common = self._catalogs.catalog_common(version)
+            return normal_input(
+                stage,
+                compile_roster(operators, common),
+                seed,
+                material_version=version.material_version,
+                manifest_sha256=version.manifest_sha256,
+                catalog_sha256=common.sha256,
+            )
+
+    def run_normal(
+        self,
+        identifier,
+        operators,
+        *,
+        hard=False,
+        seed=0,
+        script_path=None,
+        publish=None,
+        **flags,
+    ):
+        from arkrogue.player.lua_runner import load_lua_script, read_lua_report
+
+        frozen = self.freeze_normal(identifier, operators, hard=hard, seed=seed)
+        request = {"kind": "normal", "value": frozen}
+        if script_path is not None:
+            request["lua_script"] = load_lua_script(script_path)
+        if flags.get("headless"):
+            flags.setdefault("battle_timeout", 600)
+
+        def dispatch(event):
+            if event["event"] == "finished" and "lua_script" in request:
+                read_lua_report(event, frozen, request["lua_script"])
+                event = {
+                    **event,
+                    "report": str(Path(event["record"]).with_suffix(".lua.json")),
+                }
+            if publish:
+                publish(event)
+
+        self._run(request, publish=dispatch, resident=False, **flags)
+
     def run(self, spec=None, *, frozen=None, publish=None, pause=False, **flags):
         if pause and not flags.get("control"):
             raise ValueError("--pause-on-start 需要 --enable-control")
@@ -1416,6 +1529,7 @@ class ArkRogue:
     ):
         from arkrogue.assets.conversion.store import close_conversion_session
         from arkrogue.assets.deploy.unity_runtime import resolve_unity_runtime
+        from arkrogue.assets.planning.mode_spec import NORMAL_MODE, battle_resource_mode
         from arkrogue.assets.planning.planner import close_planning_cache
         from arkrogue.core.state_access import state_lease, acquire_runtime_slot
         from arkrogue.materials.verification import FileVerifier
@@ -1446,12 +1560,14 @@ class ArkRogue:
             version = self._version()
             if request is not None:
                 frozen = self._frozen(request)
-                actual_topic = frozen["roguelike"]["topic_id"]
+                actual_topic = battle_resource_mode(frozen)
                 if topic_id is not None and topic_id != actual_topic:
                     raise ValueError("指定主题与战斗输入的主题不一致")
                 topic_id = actual_topic
-                request = {**request, "kind": "frozen", "value": frozen}
-            topic_id = self._topic(topic_id, version=version).ID
+                if request["kind"] != "normal":
+                    request = {**request, "kind": "frozen", "value": frozen}
+            elif topic_id != NORMAL_MODE:
+                topic_id = self._topic(topic_id, version=version).ID
             with FileVerifier(self.state) as verifier:
                 unity = resolve_unity_runtime(
                     self.state, allow_download=False, verifier=verifier

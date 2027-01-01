@@ -178,6 +178,7 @@ class BattleDetails:
         codec_source=CODEC_SOURCE,
         check_same_thread=True,
         persist_schema=True,
+        stages=None,
     ):
         self.state = state
         self.version = version
@@ -186,11 +187,15 @@ class BattleDetails:
         self.catalog = catalog
         collection = getattr(catalog.data, "collection", None)
         if collection is None:
-            self.stages = catalog.data["stages"]
             self.operators = catalog.data["operators"]
         else:
-            self.stages = collection("stages") if "stages" in catalog.data else {}
             self.operators = collection("operators")
+        if stages is not None:
+            self.stages = stages
+        elif collection is None:
+            self.stages = catalog.data["stages"]
+        else:
+            self.stages = collection("stages") if "stages" in catalog.data else {}
         key = material_directory(state=self.state, version=self.version)
         directory = ResourceLayout(self.state).catalog(key)
         self.reader = CatalogReader(
@@ -243,6 +248,8 @@ class BattleDetails:
         self.index.connection.close()
 
     def _level(self, key):
+        if key in self.stages:
+            return self.stages[key]
         identity, sep, variant = key.partition("@")
         stage = self.stages[identity]
         if not sep:
