@@ -16,7 +16,7 @@ ArkRogue 在 Windows x64 上用独立 Player 运行《明日方舟》集成战�
 
 ArkRogue 内置零依赖的本机浏览器配置界面，无需编写 JSON 即可可视化完成选关、编队、练度调整、常驻窗口启停与连续切关：
 
-1. **准备与解压**：确保本机《明日方舟》PC 客户端已完成热更新并已安装 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.4.0-rc.1)。
+1. **准备与解压**：确保本机《明日方舟》PC 客户端已完成热更新并已安装 Microsoft Visual C++ x64 运行组件，解压 [Windows x64 便携包](https://github.com/seeastar/arkrogue/releases/tag/v0.4.0)。
 2. **首次初始化 / 热更新同步**：双击目录中的 `arkrogue-setup.cmd`（或在 PowerShell 执行 `./arkrogue.cmd setup`），自动探测官服 / B 服客户端并拉取校验独立的 `unity-runtime-v1` 运行包；官方游戏热更新或版本升级后，先退出常驻窗口再双击一次即可同步材料。
 3. **打开界面并开战**：双击目录中的 `arkrogue-ui.cmd`（或运行 `./arkrogue.cmd ui`）打开浏览器，点击顶部「启动常驻窗口」，选好主题、关卡与编队后点击「开始战斗」；打完自动回到就绪态，直接换关续打。
 
