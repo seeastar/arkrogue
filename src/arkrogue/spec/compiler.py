@@ -437,7 +437,7 @@ def normalize_spec(spec):
     return result
 
 
-def _apply_overrides(spec, overrides):
+def apply_spec_overrides(spec, overrides):
     result = normalize_spec(spec)
     if "stage" in overrides:
         result["stage"] = {"id": overrides["stage"]}
@@ -464,7 +464,7 @@ def inspect_spec(spec, catalog, *, overrides=None, stage_details=None):
     if not isinstance(spec, dict):
         return validation_result(schema_errors)
     if overrides:
-        spec = _apply_overrides(spec, overrides)
+        spec = apply_spec_overrides(spec, overrides)
         schema_errors += [
             item
             for item in schema_issues(schema, spec, "cli.spec_invalid")
@@ -583,7 +583,7 @@ def compile_spec(spec, catalog, *, overrides=None, stage_details=None):
             if overrides:
                 validate(
                     SPEC_SCHEMA,
-                    _apply_overrides(spec, overrides),
+                    apply_spec_overrides(spec, overrides),
                     code="cli.spec_invalid",
                 )
         raise ConfigurationError(

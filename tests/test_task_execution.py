@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from uuid import uuid4
 
-from arkrogue.task_execution import paired
+from arkrogue.app.task_execution import paired
 from arkrogue.tasks.store import digest, encode, open_task, write
 
 

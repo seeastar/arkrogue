@@ -17,7 +17,7 @@ from arkrogue.player.runtime_config import (
     resolve_runtime_options,
 )
 from arkrogue.tasks.store import digest, encode, write
-from arkrogue.task_execution import (
+from .task_execution import (
     candidate,
     execute,
     freeze,

@@ -1,10 +1,12 @@
 # ArkRogue 架构
 
-ArkRogue 通过 Windows x64 命令行协调四个引擎，并在独立 Player 中启动原版战斗。入口为 `arkrogue.cmd`、`arkr.cmd` 和 `python -m arkrogue`。
+ArkRogue 在 Windows x64 上提供命令行和本地 Web 界面，通过独立 Player 启动原版战斗。命令行入口为 `arkrogue.cmd`、`arkr.cmd` 和 `python -m arkrogue`。
 
 | 模块 | 职责 |
 | --- | --- |
-| `cli` | 解析请求并编排安装、编配、资源接入和战斗会话 |
+| `cli` | 解析命令行参数，调用应用门面和各模块的公开接口，输出结果与诊断 |
+| `ui` | 提供本地 Web 页面与 HTTP 接口，只依赖 `app` 和 `core`，通过应用门面执行请求 |
+| `app` | 提供 `ArkRogue` 门面，协调材料、规格、资源、Player 和攻略任务，管理目录缓存与会话 |
 | `materials` | 发现客户端，校验身份和签名，固定材料，生成目录并登记版本 |
 | `spec` | 通过主题注册表校验规格，使用只读目录和关卡回调编译冻结输入及诊断 |
 | `assets` | 规划、转换和部署公共环境与单场资源，校验共享库存并回收缓存 |
@@ -13,7 +15,11 @@ ArkRogue 通过 Windows x64 命令行协调四个引擎，并在独立 Player �
 | `core` | 提供路径、文件、租约、错误和跨模块契约 |
 | `release` | 锁定发行依赖和外部组件 |
 
-CLI 和外部 Python 界面通过公开门面 `arkrogue.ArkRogue` 调用同一套功能。目录发现使用 `status`、`list_topics`、`describe_topic`、`query_catalog`，战前配置使用 `draft_spec`、`validate` 和 `brief`，无头空过侦察使用 `scout`，Native Lua 控轴使用 `run_lua`，固定编队扫参使用 `sweep_lua`，运行和观察使用 `run`、`serve`、`start`、`session`、`observe` 和 `control`。门面复用已解析目录，按文件身份检测更新，并支持用 `with ArkRogue(state)` 释放关卡读取器。资源引擎读取材料引擎提供的固定文件和目录。规格引擎接收只读输入。Player 宿主通过 ResourceBridge 接收部署、准备记录和场景映射能力。候选 Player 到达 `EnvironmentReady` 并发布场景映射后，材料引擎原子启用该版本。
+`src/arkrogue/` 顶层只保留包入口和命令行启动文件。命令行、Web 界面和外部 Python 调用者共用 [arkrogue.ArkRogue 门面](src/arkrogue/app/__init__.py)。`app` 包按运行环境、目录查询、规格校验、战斗会话、Lua 执行和回放划分职责。攻略任务的执行、导入和交付由 `app` 协调，任务存储和搜索规则由 `tasks` 管理。
+
+目录发现使用 `status`、`list_topics`、`describe_topic`、`query_catalog`。单关摘要缺少地图预览时，`query_catalog` 会尝试从关卡地图数据补齐预览。战前配置使用 `draft_spec`、`validate` 和 `brief`，无头空过侦察使用 `scout`，Native Lua 控轴使用 `run_lua`，固定编队扫参使用 `sweep_lua`。运行和观察使用 `run`、`serve`、`start`、`session`、`observe` 和 `control`。常驻 Player 的后台启动和回放下载文件名分别由 `launch_detached_serve` 和 `replay_filename` 提供。
+
+门面复用已解析目录，按文件身份检测更新，并支持用 `with ArkRogue(state)` 释放关卡读取器。资源引擎读取材料引擎提供的固定文件和目录。规格引擎接收只读输入。Player 宿主通过 ResourceBridge 接收部署、准备记录和场景映射能力。候选 Player 到达 `EnvironmentReady` 并发布场景映射后，材料引擎原子启用该版本。
 
 公共干员等资料位于 `catalog/<版本>/common-catalog.json`，各主题位于 `catalog/<版本>/topics/<主题编号>.json`。材料层读取签名原表并运行目录提取器。规格层注册各主题的 Schema、字段元数据、编译与摘要规则，并把主题资源清单通过门面传给资源引擎。组合目录摘要取公共文件和所选主题文件的 SHA-256，用冒号拼接后再计算 SHA-256。编辑或新增其他主题的目录不会改变当前主题的组合摘要。
 

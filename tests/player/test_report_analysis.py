@@ -3,7 +3,7 @@
 import unittest
 
 from arkrogue.cli.app import _parser
-from arkrogue.cli.lua_cmd import _trace_options
+from arkrogue.cli.lua_cmd import trace_options
 from arkrogue.player.report_analysis import diff_reports, inspect_report, progress
 
 
@@ -166,7 +166,7 @@ class ReportTests(unittest.TestCase):
         parser = _parser()
 
         def parse(*args):
-            return _trace_options(
+            return trace_options(
                 parser.parse_args(
                     ["lua", "run", "solve.lua", "--spec", "spec.json", *args]
                 )

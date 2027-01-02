@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from arkrogue.app import ArkRogue, _preview_single_operator
 from arkrogue.cli.app import _parser
 from arkrogue.ui.server import TOKEN_PLACEHOLDER, create_ui_server
+from tests.cli.test_spec_adapter import rules_catalog
 
 
 class _StubService:
@@ -66,49 +68,6 @@ class _StubService:
         self.calls.append(
             ("query_catalog", kind, identifier, topic_id, query, limit, full)
         )
-        if kind == "stage":
-            if full:
-                return {
-                    "stage": {"stage_id": identifier},
-                    "details": {
-                        "geometry": {
-                            "mapData": {
-                                "map": [[0, 1], [2, 3]],
-                                "tiles": [
-                                    {"tileKey": "tile_start", "heightType": 0},
-                                    {"tileKey": "tile_road", "heightType": 0},
-                                    {"tileKey": "tile_wall", "heightType": 1},
-                                    {"tileKey": "tile_end", "heightType": 0},
-                                ],
-                            }
-                        }
-                    },
-                }
-            return {
-                "stage": {"stage_id": identifier},
-                "hints": {
-                    "has_hunting_variant": False,
-                    "box_candidate_count": 1,
-                    "special_enemy_event_count": 1,
-                },
-                "box_candidates": [
-                    {
-                        "type": "trap_323_shsbox",
-                        "type_name": "宝箱",
-                        "row": 1,
-                        "col": 4,
-                        "exclusive_group": None,
-                    }
-                ],
-                "events": [
-                    {
-                        "id": "1:0:0",
-                        "enemy_id": "enemy_1000",
-                        "enemy_name": "特殊敌人",
-                        "special": True,
-                    }
-                ],
-            }
         return [{"id": "ro6_n_1_2", "stage_id": "ro6_n_1_2", "name": "猎犬病原"}]
 
     def validate(self, spec):
@@ -241,10 +200,35 @@ class UiServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["data"][0]["stage_id"], "ro6_n_1_2")
 
-        status, _, raw = self._request("/api/catalog/stage/ro6_n_1_2?topic=rogue_6")
+        details = {
+            "enemies": [],
+            "geometry": {
+                "mapData": {
+                    "map": [[0, 1], [2, 3]],
+                    "tiles": [
+                        {"tileKey": "tile_start", "heightType": 0},
+                        {"tileKey": "tile_road", "heightType": 0},
+                        {"tileKey": "tile_wall", "heightType": 1},
+                        {"tileKey": "tile_end", "heightType": 0},
+                    ],
+                }
+            },
+        }
+        with (
+            TemporaryDirectory() as state,
+            ArkRogue(state=state) as app,
+            patch.object(app, "_version"),
+            patch.object(app._catalogs, "catalog", return_value=rules_catalog()),
+            patch.object(app._catalogs, "stage_details", return_value=details) as load,
+            patch.object(self.service, "query_catalog", app.query_catalog),
+        ):
+            status, _, raw = self._request(
+                "/api/catalog/stage/fixture_stage?topic=rogue_6"
+            )
+            load.assert_called_once()
         self.assertEqual(status, 200)
         stage_data = json.loads(raw)["data"]
-        self.assertEqual(stage_data["stage"]["stage_id"], "ro6_n_1_2")
+        self.assertEqual(stage_data["stage"]["stage_id"], "fixture_stage")
         self.assertEqual(
             stage_data["map_preview"],
             {"rows": 2, "cols": 2, "grid": ["SR", "WE"]},

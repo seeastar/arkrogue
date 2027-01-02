@@ -1,8 +1,155 @@
-"""Resolve replay display names at the application boundary."""
+"""Archive, inspect and play back recorded battles and their guides."""
+
+import json
 
 from arkrogue.core.contracts import BOX_TYPES
 from arkrogue.player.replay_guide import build_replay_guide
 from arkrogue.spec.battle_configuration import catalog_collection
+
+from .validation import _battle_request
+
+
+def _archive_replay(self, path, frozen, spec):
+    from arkrogue.core.layout import os_path
+    from arkrogue.player.replay_bundle import make_replay_bundle, save_auto_replay
+
+    ops = os_path(str(path) + ".ops.json")
+    if not ops.is_file():
+        return
+    outcome = json.loads(os_path(path).read_bytes())["outcome"]
+    if outcome not in ("win", "lose"):
+        return
+    replay = json.loads(ops.read_bytes())
+    if spec is not None:
+        spec = dict(spec, seed=frozen["roguelike"]["seed"])
+    result = self._validated_request(_battle_request(spec, None if spec else frozen))
+    guide = build_session_guide(
+        self, replay, spec=spec, frozen=frozen, summary=result["summary"]
+    )
+    bundle = make_replay_bundle(
+        replay,
+        frozen=frozen,
+        spec=spec,
+        guide=guide,
+        topic_name=self._topic(frozen["roguelike"]["topic_id"]).NAME,
+        outcome=outcome,
+        profile=self._version().adapter_profile,
+    )
+    return save_auto_replay(self.state, bundle)
+
+
+def list_replays(self):
+    from arkrogue.player.replay_bundle import list_replays
+
+    return list_replays(self.state)
+
+
+def get_replay(self, bucket, replay_id=None):
+    from arkrogue.player.replay_bundle import load_replay
+
+    return load_replay(self.state, bucket, replay_id)
+
+
+def replay_filename(self, bundle):
+    from arkrogue.player.replay_bundle import format_replay_filename
+
+    return format_replay_filename(bundle)
+
+
+def save_permanent_replay(self, bundle, *, name=None):
+    from arkrogue.player.replay_bundle import save_permanent_replay
+
+    return save_permanent_replay(self.state, bundle, name=name)
+
+
+def promote_auto_replay(self, auto_id=None, *, name=None):
+    from arkrogue.player.replay_bundle import promote_auto_replay
+
+    return promote_auto_replay(self.state, auto_id, name=name)
+
+
+def rename_permanent_replay(self, replay_id, name):
+    from arkrogue.player.replay_bundle import rename_permanent_replay
+
+    return rename_permanent_replay(self.state, replay_id, name)
+
+
+def delete_replay(self, bucket, replay_id):
+    from arkrogue.player.replay_bundle import delete_replay
+
+    return delete_replay(self.state, bucket, replay_id)
+
+
+def render_replay_guide(self, bundle):
+    from arkrogue.player.replay_bundle import (
+        validate_replay_bundle,
+        format_guide_filename,
+    )
+    from arkrogue.player.replay_guide import render_replay_guide_markdown
+
+    validate_replay_bundle(bundle)
+    if "guide" not in bundle:
+        try:
+            guide = build_replay_guide(
+                bundle["replay"], spec=bundle["spec"], frozen=bundle["frozen"]
+            )
+        except (KeyError, TypeError, AttributeError, IndexError) as error:
+            raise ValueError("回放配置无法还原操作轴，请核对主题选项和编队") from error
+        bundle = dict(bundle, guide=guide)
+    return dict(
+        guide=bundle["guide"],
+        markdown=render_replay_guide_markdown(bundle),
+        filename=format_guide_filename(bundle),
+    )
+
+
+def _compile_replay(self, bundle):
+    from arkrogue.player.replay_bundle import (
+        validate_replay_bundle,
+        check_replay_compatibility,
+    )
+
+    validate_replay_bundle(bundle)
+    result = self._validated_request(_battle_request(bundle["spec"], bundle["frozen"]))
+    frozen = result["battle_input"]
+    warnings = check_replay_compatibility(bundle, frozen, self._version())
+    return frozen, result["summary"], warnings
+
+
+def inspect_replay(self, bundle):
+
+    frozen, summary, warnings = self._compile_replay(bundle)
+    if "guide" not in bundle:
+        spec = bundle["spec"]
+        guide = build_session_guide(
+            self,
+            bundle["replay"],
+            spec=spec,
+            frozen=frozen,
+            summary=summary,
+        )
+        bundle = dict(bundle, guide=guide)
+    return dict(self.render_replay_guide(bundle), warnings=warnings)
+
+
+def start_replay(self, bundle, *, pid=None):
+    frozen, _, warnings = self._compile_replay(bundle)
+    result = self.session(
+        "start", pid=pid, kind="frozen", value=frozen, replay=bundle["replay"]
+    )
+    return dict(result, warnings=warnings)
+
+
+def run_replay(self, bundle, *, publish=None, **flags):
+    frozen, _, warnings = self._compile_replay(bundle)
+    for warning in warnings:
+        self.progress(warning)
+    self._run(
+        dict(kind="frozen", value=frozen, replay=bundle["replay"]),
+        publish=publish,
+        resident=False,
+        **flags,
+    )
 
 
 def _catalog_labels(rows, names):

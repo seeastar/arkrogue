@@ -458,7 +458,7 @@ def main(argv=None):
                         **inputs, include_roster_options=args.roster_options
                     )
                 elif args.task:
-                    from arkrogue.task_execution import scout
+                    from arkrogue.app.task_execution import scout
 
                     result = scout(
                         service,
@@ -612,8 +612,6 @@ def main(argv=None):
                 raise ValueError("--count 需要 --detach 且不能指定 --spec 或 --frozen")
             flags = _host_flags(args, service)
             if args.detach:
-                from arkrogue.player.resident import launch_detached
-
                 foreground = []
                 tokens = iter(remaining)
                 for arg in tokens:
@@ -626,7 +624,7 @@ def main(argv=None):
                         continue
                     foreground.append(arg)
                 _publish(
-                    launch_detached(service.state, foreground, count=args.count or 1)
+                    service.launch_detached_serve(foreground, count=args.count or 1)
                 )
             else:
                 request = _battle_request(args, service)
@@ -649,9 +647,9 @@ def main(argv=None):
             print(format_preflight_stderr(result), file=sys.stderr, flush=True)
             source = {}
             if request["kind"] == "spec":
-                from arkrogue.spec.compiler import _apply_overrides
+                from arkrogue.app.validation import apply_spec_overrides
 
-                source["source_spec"] = _apply_overrides(
+                source["source_spec"] = apply_spec_overrides(
                     request["value"], request.get("overrides", {})
                 )
             if args.command == "run":

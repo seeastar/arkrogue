@@ -560,7 +560,7 @@ def _sweep(args, service):
     return {"schema": "arkrogue-lua-sweep-v1", "runs": rows}
 
 
-def _trace_options(args):
+def trace_options(args):
     if not args.trace_unit and not args.trace_window:
         return None
     match = re.fullmatch(r"([0-9]+)-([0-9]+)", args.trace_window or "")
@@ -611,7 +611,7 @@ def lua_command(args, service, publish):
             clock_mode=args.clock_mode,
         )
         params = _params(args)
-        trace = _trace_options(args)
+        trace = trace_options(args)
         report = service.run_lua(
             args.script,
             frozen=frozen,

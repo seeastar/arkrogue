@@ -5,7 +5,7 @@ import sqlite3
 
 from arkrogue.tasks.store import open_task, encode
 from arkrogue.tasks.presentation import report_text, summary_text, compare, event_text
-from arkrogue.task_execution import setup, freeze, candidate, recover, environment
+from arkrogue.app.task_execution import setup, freeze, candidate, recover, environment
 from .app import add_runtime_flags
 from .json_input import json_path
 
@@ -195,7 +195,7 @@ def command(args, service, load, publish):
             ):
                 raise ValueError("允许调整的参数名不能为空、重复或含空白")
             if action == "import":
-                from arkrogue.task_import import migrate
+                from arkrogue.app.task_import import migrate
 
                 publish(
                     migrate(
@@ -307,18 +307,18 @@ def command(args, service, load, publish):
 
                 publish(close_task(service.state, task.owner_id))
             elif action == "export":
-                from arkrogue.task_delivery import export
+                from arkrogue.app.task_delivery import export
 
                 publish(export(task, args.ref, args.out))
             else:
                 if args.speed_scale is not None and not 1 <= args.speed_scale <= 100:
                     raise ValueError("倍率应在 1 到 100 之间")
                 if action == "verify":
-                    from arkrogue.task_delivery import verify
+                    from arkrogue.app.task_delivery import verify
 
                     s = verify(service, task, args)
                 else:
-                    from .lua_cmd import _trace_options
+                    from .lua_cmd import trace_options
 
                     s = setup(
                         service,
@@ -346,7 +346,7 @@ def command(args, service, load, publish):
                         runtime_config=args.runtime_config,
                         force=args.force,
                         preview=args.preview,
-                        trace=_trace_options(args),
+                        trace=trace_options(args),
                     )
                 keys = "task round status executed reused wins qualified groups_passed incomplete aborted stop_reason report_ref budget size seeds attempts passed pass_rate task_rate failed zero_loss mode normal errors divergences standard jitter base"
                 if args.json or getattr(args, "preview", False) or action == "verify":

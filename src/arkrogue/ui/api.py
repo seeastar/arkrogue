@@ -28,27 +28,12 @@ def _parse_bool(value, *, default=False):
     raise ValueError("开关参数必须为布尔值")
 
 
-def _extract_map_preview(full_stage):
-    from arkrogue.materials.catalog.battle_details import extract_map_preview
-
-    details = (full_stage or {}).get("details")
-    if not isinstance(details, dict):
-        return None
-    return extract_map_preview(details.get("geometry"))
-
-
-def _default_launcher(state, arguments):
-    from arkrogue.player.resident import launch_detached
-
-    return launch_detached(state, arguments)
-
-
 class UiController:
     """Thread-safe JSON API controller backed by the public ArkRogue facade."""
 
     def __init__(self, service, *, launcher=None):
         self._service = service
-        self._launcher = launcher or _default_launcher
+        self._launcher = launcher
         self._catalog_lock = threading.RLock()
         self._battle_lock = threading.Lock()
         self._serve_lock = threading.Lock()
@@ -93,24 +78,6 @@ class UiController:
                 limit=parsed_limit,
                 full=bool(full),
             )
-            if (
-                kind == "stage"
-                and not full
-                and isinstance(data, dict)
-                and not data.get("map_preview")
-            ):
-                try:
-                    full_stage = self._service.query_catalog(
-                        "stage",
-                        identifier,
-                        topic_id=topic_id or None,
-                        full=True,
-                    )
-                    preview = _extract_map_preview(full_stage)
-                    if preview is not None:
-                        data = {**data, "map_preview": preview}
-                except (OSError, RuntimeError, ValueError):
-                    pass
         return {"kind": kind, "data": data}
 
     def validate_spec(self, payload):
@@ -192,7 +159,9 @@ class UiController:
                 recovery="等待当前启动完成后再操作。",
             )
         try:
-            return self._launcher(self._service.state, arguments)
+            if self._launcher is not None:
+                return self._launcher(self._service.state, arguments)
+            return self._service.launch_detached_serve(arguments)
         finally:
             self._serve_lock.release()
 
@@ -214,12 +183,10 @@ class UiController:
         return self._service.list_replays()
 
     def get_replay(self, bucket, replay_id, *, guide=False):
-        from arkrogue.player.replay_bundle import format_replay_filename
-
         bundle = self._service.get_replay(bucket, replay_id)
         if guide:
             return self._service.render_replay_guide(bundle)
-        return {"bundle": bundle, "filename": format_replay_filename(bundle)}
+        return {"bundle": bundle, "filename": self._service.replay_filename(bundle)}
 
     def replay_action(self, action, payload):
         if not isinstance(payload, dict):

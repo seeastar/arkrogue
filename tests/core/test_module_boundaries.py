@@ -1,4 +1,4 @@
-"""Keep lower-level packages independent of their callers."""
+"""Check package dependencies and application entry points."""
 
 import ast
 from importlib.util import resolve_name
@@ -17,6 +17,8 @@ ALLOWED_IMPORTS = {
     "player": {"core"},
     "tasks": {"core"},
     "assets": {"core", "materials"},
+    "app": {"core", "materials", "spec", "assets", "player", "tasks"},
+    "ui": {"core", "app"},
 }
 # C++ native capability guard in player/native/battle_record.inl is intentionally
 # outside this Python/JS scan scope.
@@ -53,7 +55,36 @@ def imported_modules(tree, package):
 
 
 class ModuleBoundaryTests(TestCase):
-    def test_lower_level_packages_only_import_allowed_modules(self):
+    def test_package_root_has_no_stray_modules(self):
+        self.assertEqual(
+            {path.name for path in PACKAGE.glob("*.py")},
+            {"__init__.py", "__main__.py"},
+        )
+
+    def test_cli_imports_public_names(self):
+        violations = []
+        for path in sorted((PACKAGE / "cli").rglob("*.py")):
+            relative = path.relative_to(PACKAGE.parent)
+            package = ".".join(relative.parent.parts)
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    module = resolve_name(
+                        "." * node.level + (node.module or ""), package
+                    )
+                    names = [f"{module}.{alias.name}" for alias in node.names]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    if name.startswith("arkrogue.") and any(
+                        part.startswith("_") for part in name.split(".")
+                    ):
+                        violations.append(f"{relative}:{node.lineno} imports {name}")
+        self.assertEqual(violations, [])
+
+    def test_packages_only_import_allowed_modules(self):
         violations = []
         for layer, allowed in ALLOWED_IMPORTS.items():
             for path in sorted((PACKAGE / layer).rglob("*.py")):

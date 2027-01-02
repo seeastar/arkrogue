@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from arkrogue import ArkRogue
 from arkrogue.cli.app import main
 from arkrogue.cli.lua_cmd import _verify
 from arkrogue.player.pool import run_lua_pool
@@ -202,7 +203,10 @@ class PoolTests(TestCase):
 
     def test_resident_cli(self):
         with (
-            patch("arkrogue.cli.app.ArkRogue", return_value=self.service),
+            TemporaryDirectory() as state,
+            ArkRogue(state=state) as service,
+            patch("arkrogue.cli.app.ArkRogue", return_value=service),
+            patch.object(service, "session") as session,
             patch("arkrogue.cli.app._publish"),
             patch("arkrogue.player.resident.launch_detached") as launch,
         ):
@@ -210,9 +214,7 @@ class PoolTests(TestCase):
                 main(["serve", "--count", "2", "--detach", "--headless"]), 0
             )
             launch.assert_called_once_with(
-                self.service.state, ["serve", "--headless"], count=2
+                service.state, ["serve", "--headless"], count=2
             )
             self.assertEqual(main(["session", "quit", "--all"]), 0)
-            self.service.session.assert_called_once_with(
-                "quit", pid=None, all_sessions=True
-            )
+            session.assert_called_once_with("quit", pid=None, all_sessions=True)
