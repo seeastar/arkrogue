@@ -282,7 +282,7 @@ function jumpToSpecPath(rawPath, message = "") {
     if (bestField) {
       openAccordionByKey(`topic:${bestField.group}`);
     } else if (path.startsWith("/topic/exploration")) {
-      openAccordionByKey("topic:探索");
+      openAccordionByKey("topic:探索与成长");
     }
   }
 

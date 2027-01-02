@@ -140,39 +140,45 @@ def wrath_phase(grade):
 
 def describe():
     fields = (
-        shared.ACTIVE_TOOL_FIELD,
         (
             "/topic/exploration/grade",
             "请君入园",
-            "探索",
+            "探索与成长",
             "exploration.grades",
             "请君入园难度等级（0–18），决定基础敌人强化、入场状态与岁时阶段。",
         ),
         (
             "/topic/exploration/zone_id",
             "当前区域",
-            "探索",
+            "探索与成长",
             "exploration.zones",
             "当前所在探索区域。",
         ),
         (
             "/topic/exploration/normal_zone_visits",
             "累计进入普通区域次数",
-            "探索",
+            "探索与成长",
             None,
             "难度 4 起必填，用于计算经过普通区域的难度强化。",
         ),
         (
             "/topic/sky",
             "作战区域类型",
-            "探索",
+            "探索与成长",
             None,
             "普通区域或岁兽残识（进入岁兽残识时默认开启原版战斗失败保护与残识结算）。",
         ),
         (
+            "/topic/temporary_operators",
+            "残识支援干员",
+            "探索与成长",
+            None,
+            "携带「罗德岛应急救援车」进入岁兽残识时，指定 1 名临时支援干员（支持 ID 或练度对象）。",
+        ),
+        (
             "/topic/exploration/developments",
             "古今学识",
-            "探索",
+            "探索与成长",
             "exploration.developments",
             "局外成长树节点，默认全选。",
         ),
@@ -190,15 +196,9 @@ def describe():
             "exploration.copper_groups",
             "先选择通宝本体，再单独配置品相与生效层数。",
         ),
+        shared.ACTIVE_TOOL_FIELD,
         ("/topic/variant", "地图版本", "关卡", None, "手动指定同关卡的替换地图序号。"),
         ("/topic/candle/holders", "伺烛客", "干员", None, "已燃烛的参战干员。"),
-        (
-            "/topic/temporary_operators",
-            "残识支援干员",
-            "干员",
-            None,
-            "携带「罗德岛应急救援车」进入岁兽残识时，指定 1 名临时支援干员（支持 ID 或练度对象）。",
-        ),
     )
     return dict(
         id=ID,
@@ -218,7 +218,7 @@ def describe():
         catalog_extensions=["exploration"],
         ui={
             "experimental": True,
-            "advanced_subtitle": "探索、岁时、通宝、入场状态与随机种子",
+            "advanced_subtitle": "探索与成长、岁时、通宝、战术道具与入场状态",
             "grade_label": "请君入园（难度）",
             "grade_prefix": "难度",
             "entry_defaults": None,

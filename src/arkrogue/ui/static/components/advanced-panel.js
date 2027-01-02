@@ -436,6 +436,7 @@ export function renderAdvancedPanel(container, ctx) {
 
   for (const [groupName, groupFields] of grouped.entries()) {
     const grid = el("div", { className: "form-grid" });
+    let renderedCount = 0;
     for (const field of groupFields) {
       const node = renderTopicField(
         field,
@@ -452,7 +453,11 @@ export function renderAdvancedPanel(container, ctx) {
       if (node) {
         node.dataset.specPath = field.path;
         grid.append(node);
+        renderedCount += 1;
       }
+    }
+    if (renderedCount === 0) {
+      continue;
     }
     accordion.append(
       makeDetails(

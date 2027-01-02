@@ -10,6 +10,7 @@ import { rogue3Renderer, selectChaos } from "../../src/arkrogue/ui/static/compon
 import { rogue4Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-4.js";
 import { rogue5Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-5.js";
 import { rogue6Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-6.js";
+import { renderAdvancedPanel } from "../../src/arkrogue/ui/static/components/advanced-panel.js";
 import { renderRelicsPanel } from "../../src/arkrogue/ui/static/components/relics-panel.js";
 import {
   boxTileChoice,
@@ -1200,10 +1201,153 @@ test("rogue_3 and rogue_4 render inline effect descriptions and exploration badg
       filters: {},
       onFormChange: () => {},
     });
-    const disasterCards = findAll(disasterNode, (n) => String(n.className || "").includes("sub-card"));
+    const disasterGrid = findAll(disasterNode, (n) =>
+      String(n.className || "").split(" ").includes("effect-check-grid")
+    );
+    assert.equal(disasterGrid.length, 1);
+    const disasterCards = findAll(disasterNode, (n) =>
+      String(n.className || "").includes("effect-check-card")
+    );
     assert.ok(collectTexts(disasterCards[0]).includes("拥挤年代"));
     assert.ok(collectTexts(disasterCards[1]).includes("哲学年代"));
     assert.ok(collectTexts(disasterCards[1]).includes("仅探索"));
+  });
+});
+
+test("rogue_4 merges duplicate portal zones into one option while preserving imported ids", () => {
+  withFakeDom(({ findAll }) => {
+    const form = createEmptyState("rogue_4", ROGUE_4_DESCRIPTOR);
+    form.topic.exploration = { zone_id: "zone_portal_end_3" };
+    const zones = [
+      { id: "zone_1", name: "熔魂之始", label: "第 1 层 · 熔魂之始", floor: 1, is_portal: false },
+      { id: "zone_2", name: "锻铁根须", label: "第 2 层 · 锻铁根须", floor: 2, is_portal: false },
+      { id: "zone_portal_end_1", name: "诡谲断章", label: "诡谲断章 · 结局 1", floor: null, is_portal: true },
+      { id: "zone_portal_end_3", name: "无终安息", label: "无终安息 · 结局 3", floor: null, is_portal: true },
+      { id: "zone_portal_normal_1", name: "诡谲断章", label: "诡谲断章 · 常规 1", floor: null, is_portal: true },
+      { id: "zone_portal_normal_2", name: "诡谲断章", label: "诡谲断章 · 常规 2", floor: null, is_portal: true },
+    ];
+    const rendered = rogue4Renderer.renderField({
+      field: { path: "/topic/exploration/zone_id", label: "当前区域", description: "" },
+      currentValue: "zone_portal_end_3",
+      sourceRows: zones,
+      extensions: {},
+      form,
+      filters: {},
+      onFormChange: () => {},
+    });
+    const options = findAll(rendered, (n) => n.tag === "option");
+    // 未指定 + 2 个普通层 + 1 个合并后的诡谲断章
+    assert.equal(options.length, 4);
+    const portalOpt = options[3];
+    assert.equal(portalOpt.attrs.value, "zone_portal_normal_1");
+    assert.equal(portalOpt.attrs.selected, "");
+    assert.equal(portalOpt.textContent, "诡谲断章（特殊 / 传送区域）");
+
+    const select = findAll(rendered, (n) => n.tag === "select")[0];
+    select.listeners.change({ target: { value: "zone_2" } });
+    assert.equal(form.topic.exploration.zone_id, "zone_2");
+    assert.equal(form.topic.exploration.normal_zone_visits, 2);
+
+    select.listeners.change({ target: { value: "zone_portal_normal_1" } });
+    assert.equal(form.topic.exploration.zone_id, "zone_portal_normal_1");
+  });
+});
+
+test("rogue_5 renders wrath in compact grid and advanced panel skips empty groups", () => {
+  withFakeDom(({ FakeNode, collectTexts, findAll }) => {
+    const form = createEmptyState("rogue_5", ROGUE_5_DESCRIPTOR);
+    const wrathNode = rogue5Renderer.renderField({
+      field: { path: "/topic/wrath", label: "岁时", description: "" },
+      currentValue: [],
+      sourceRows: [
+        {
+          group: "rogue_5_wrath_3",
+          name: "仅探索岁时",
+          battle_effect: false,
+          pacified_battle_effect: false,
+          levels: { 1: [{ id: "w3_1", level: 1, level_name: "朦胧", description: "探索效果", battle_effect: false }] },
+        },
+        {
+          group: "rogue_5_wrath_1",
+          name: "战斗岁时",
+          battle_effect: true,
+          pacified_battle_effect: true,
+          levels: { 1: [{ id: "w1_1", level: 1, level_name: "朦胧", description: "战斗效果", battle_effect: true }] },
+        },
+      ],
+      extensions: {},
+      form,
+      filters: {},
+      onFormChange: () => {},
+    });
+    assert.equal(
+      findAll(wrathNode, (n) => String(n.className || "").split(" ").includes("effect-check-grid")).length,
+      1
+    );
+    const cards = findAll(wrathNode, (n) => String(n.className || "").includes("effect-check-card"));
+    assert.equal(cards.length, 2);
+    assert.ok(collectTexts(cards[0]).includes("战斗岁时"));
+    assert.ok(collectTexts(cards[1]).includes("仅探索"));
+
+    // 当一个分组内所有字段均条件隐藏返回 null 时，advancedPanel 不应生成空折叠面板
+    const container = new FakeNode("div");
+    const descriptor = {
+      ...ROGUE_5_DESCRIPTOR,
+      fields: [
+        { path: "/topic/exploration/grade", label: "请君入园", group: "探索与成长", source: "exploration.grades", description: "" },
+        { path: "/topic/temporary_operators", label: "残识支援干员", group: "空分组测试", source: null, description: "" },
+      ],
+      topic_schema: {
+        properties: {
+          exploration: { properties: { grade: { type: "integer" } } },
+          temporary_operators: { type: "array" },
+        },
+      },
+    };
+    renderAdvancedPanel(container, {
+      topicDescriptor: descriptor,
+      catalogExtensions: { exploration: { grades: [{ grade: 0 }] } },
+      operatorsCatalog: [],
+      relicsCatalog: [],
+      stageDetail: null,
+      validation: null,
+      filters: {},
+      form,
+      openAccordions: new Set(),
+      onToggleAccordion: () => {},
+      onFormChange: () => {},
+    });
+    const summaries = findAll(container, (n) => n.tag === "summary").map((n) => n.textContent);
+    assert.ok(summaries.includes("主题参数 · 探索与成长"));
+    assert.ok(!summaries.includes("主题参数 · 空分组测试"));
+  });
+});
+
+test("rogue_6 blackflow_group guides user to pick a stage when stageId is empty", () => {
+  withFakeDom(({ collectTexts, findAll }) => {
+    const form = createEmptyState("rogue_6", ROGUE_6_DESCRIPTOR);
+    form.topic.exploration = { main_weather_id: "rogue_6_weather_1_a", in_weather: true };
+    const extensions = {
+      exploration: {
+        main_weathers: [
+          { id: "rogue_6_weather_1_a", name: "黑流地脉", enables_fields: ["/topic/blackflow_group"] },
+        ],
+      },
+    };
+    const rendered = rogue6Renderer.renderField({
+      field: { path: "/topic/blackflow_group", label: "黑流地脉出怪组", description: "" },
+      currentValue: undefined,
+      sourceRows: null,
+      extensions,
+      form,
+      filters: {},
+      onFormChange: () => {},
+      stageDetail: null,
+      validation: null,
+    });
+    const input = findAll(rendered, (n) => n.tag === "input")[0];
+    assert.ok(String(input.placeholder || input.attrs.placeholder || "").includes("请先选择关卡"));
+    assert.ok(collectTexts(rendered).some((t) => t.includes("选关后此处将切换为")));
   });
 });
 

@@ -67,6 +67,34 @@ export const rogue4Renderer = {
     const helpText = field.description || "";
 
     if (field.path === "/topic/exploration/zone_id" && sourceRows) {
+      const options = [];
+      let portalOption = null;
+      for (const row of sourceRows) {
+        if (row.is_portal) {
+          if (!portalOption) {
+            portalOption = {
+              id: row.id,
+              label: "诡谲断章（特殊 / 传送区域）",
+              is_portal: true,
+              ids: new Set([row.id]),
+            };
+            options.push(portalOption);
+          } else {
+            portalOption.ids.add(row.id);
+            if (row.id === "zone_portal_normal_1") {
+              portalOption.id = row.id;
+            }
+          }
+        } else {
+          options.push({
+            id: row.id,
+            label: row.label || row.name,
+            floor: row.floor,
+            is_portal: false,
+            ids: new Set([row.id]),
+          });
+        }
+      }
       return el(
         "label",
         { className: "field", title: helpText },
@@ -80,7 +108,7 @@ export const rogue4Renderer = {
                 setNestedValue(form.topic, field.path, undefined);
               } else {
                 setNestedValue(form.topic, field.path, zoneId);
-                const chosen = sourceRows.find((r) => r.id === zoneId);
+                const chosen = options.find((r) => r.id === zoneId || r.ids.has(zoneId));
                 if (chosen && !chosen.is_portal && chosen.floor != null) {
                   setNestedValue(
                     form.topic,
@@ -94,11 +122,11 @@ export const rogue4Renderer = {
           },
           [
             el("option", { value: "", selected: !currentValue, text: "未指定" }),
-            ...sourceRows.map((row) =>
+            ...options.map((opt) =>
               el("option", {
-                value: row.id,
-                selected: currentValue === row.id,
-                text: row.label || row.name,
+                value: opt.id,
+                selected: Boolean(currentValue && opt.ids.has(currentValue)),
+                text: opt.label,
               })
             ),
           ]
@@ -183,7 +211,7 @@ export const rogue4Renderer = {
         ),
         el(
           "div",
-          { className: "form-stack", style: "gap:6px;" },
+          { className: "effect-check-grid" },
           [
             ...sourceRows.filter((g) => g.battle_effect !== false),
             ...sourceRows.filter((g) => g.battle_effect === false),
@@ -202,19 +230,17 @@ export const rogue4Renderer = {
             return el(
               "div",
               {
-                className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
-                style: "margin:0;padding:8px 10px;",
+                className: `effect-check-card effect-check-card-interactive${
+                  active ? " is-selected" : ""
+                }${exploreOnly ? " is-exploration-only" : ""}`,
                 title: activeDesc,
               },
               el(
                 "div",
-                {
-                  className: "row-inline",
-                  style: "justify-content:space-between;flex-wrap:wrap;gap:8px;",
-                },
+                { className: "effect-check-head effect-check-head-spread" },
                 el(
                   "label",
-                  { className: "check-row", style: "font-weight:600;" },
+                  { className: "check-row effect-check-toggle" },
                   el("input", {
                     type: "checkbox",
                     checked: Boolean(active),
@@ -226,7 +252,7 @@ export const rogue4Renderer = {
                       }
                     },
                   }),
-                  el("span", { text: group.name }),
+                  el("span", { className: "effect-check-name", text: group.name }),
                   exploreOnly
                     ? el("span", { className: "badge badge-muted", text: "仅探索" })
                     : null,
@@ -260,8 +286,7 @@ export const rogue4Renderer = {
               ),
               activeDesc
                 ? el("div", {
-                    className: "field-help",
-                    style: "margin-top:4px;",
+                    className: "effect-check-desc",
                     text: activeDesc,
                   })
                 : null

@@ -204,20 +204,30 @@ export const rogue6Renderer = {
         );
       }
 
+      const missingStage = !form.stageId;
+      const fallbackPlaceholder = missingStage
+        ? "请先选择关卡（选关后可下拉选取，留空不开启）"
+        : "留空不开启额外猎犬组（或填写隐藏组 ID）";
+      const fallbackHelp = missingStage
+        ? "请先在上方选择关卡，选关后此处将切换为本关候选猎犬组下拉框；留空只保留黑流地脉属性倍率，不开启额外猎犬隐藏组。"
+        : helpText
+          ? `${helpText}（也可直接填写关卡隐藏组 ID，如 shsdgo）。`
+          : "留空不开启额外猎犬隐藏组，或填写本关可用的隐藏组 ID。";
+
       return el(
         "label",
-        { className: "field", title: helpText },
+        { className: "field", title: fallbackHelp },
         el("span", { text: field.label }),
         el("input", {
           type: "text",
-          placeholder: "留空不开启额外猎犬组",
+          placeholder: fallbackPlaceholder,
           value: currentValue ?? "",
           onChange: (e) => {
             setNestedValue(form.topic, field.path, e.target.value.trim() || undefined);
             onFormChange();
           },
         }),
-        helpText ? el("span", { className: "field-help", text: helpText }) : null
+        el("span", { className: "field-help", text: fallbackHelp })
       );
     }
 

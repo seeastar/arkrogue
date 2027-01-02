@@ -1287,6 +1287,35 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex-wrap: wrap;
+}
+
+.effect-check-head-spread {
+  justify-content: space-between;
+}
+
+.effect-check-card-interactive {
+  cursor: default;
+}
+
+.effect-check-toggle {
+  gap: 7px;
+  min-width: 0;
+}
+
+.effect-check-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-left: 22px;
+  margin-top: 2px;
+}
+
+.effect-check-card .compact-select {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
 }
 
 .effect-check-head input[type="checkbox"] {

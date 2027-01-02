@@ -263,7 +263,7 @@ export const rogue5Renderer = {
         ),
         el(
           "div",
-          { className: "form-stack", style: "gap:6px;" },
+          { className: "effect-check-grid" },
           [
             ...sourceRows.filter((g) => g.battle_effect !== false || g.pacified_battle_effect !== false),
             ...sourceRows.filter((g) => g.battle_effect === false && g.pacified_battle_effect === false),
@@ -290,16 +290,17 @@ export const rogue5Renderer = {
             return el(
               "div",
               {
-                className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
-                style: "margin:0;padding:8px 10px;",
+                className: `effect-check-card effect-check-card-interactive${
+                  active ? " is-selected" : ""
+                }${exploreOnly ? " is-exploration-only" : ""}`,
                 title: activeDesc,
               },
               el(
                 "div",
-                { className: "row-inline", style: "justify-content:space-between;flex-wrap:wrap;gap:8px;" },
+                { className: "effect-check-head effect-check-head-spread" },
                 el(
                   "label",
-                  { className: "check-row", style: "font-weight:600;" },
+                  { className: "check-row effect-check-toggle" },
                   el("input", {
                     type: "checkbox",
                     checked: Boolean(active),
@@ -311,7 +312,7 @@ export const rogue5Renderer = {
                       }
                     },
                   }),
-                  el("span", { text: group.name }),
+                  el("span", { className: "effect-check-name", text: group.name }),
                   exploreOnly
                     ? el("span", { className: "badge badge-muted", text: exploreBadgeText })
                     : null,
@@ -321,53 +322,52 @@ export const rogue5Renderer = {
                         text: active.pacified ? "醒觉" : active.row.level_name || phaseName,
                       })
                     : null
-                ),
-                active
-                  ? el(
-                      "div",
-                      { className: "row-inline", style: "gap:10px;" },
-                      hasBranches
-                        ? el(
-                            "select",
-                            {
-                              className: "compact-select",
-                              "aria-label": `${group.name}目标分支`,
-                              onChange: (e) => setGroupSelection(group, e.target.value),
-                            },
-                            phaseCandidates.map((cand) =>
-                              el("option", {
-                                value: cand.id,
-                                selected: cand.id === active.id,
-                                text: cand.branch_label || cand.description || cand.id,
-                              })
-                            )
-                          )
-                        : null,
-                      group.pacified
-                        ? el(
-                            "label",
-                            { className: "check-row", style: "font-size:12px;" },
-                            el("input", {
-                              type: "checkbox",
-                              checked: active.pacified,
-                              onChange: (e) => {
-                                if (e.target.checked) {
-                                  setGroupSelection(group, group.pacified.id);
-                                } else if (defaultEntry) {
-                                  setGroupSelection(group, defaultEntry.id);
-                                }
-                              },
-                            }),
-                            el("span", { text: "已醒觉" })
-                          )
-                        : null
-                    )
-                  : null
+                )
               ),
+              active && (hasBranches || group.pacified)
+                ? el(
+                    "div",
+                    { className: "effect-check-controls" },
+                    hasBranches
+                      ? el(
+                          "select",
+                          {
+                            className: "compact-select",
+                            "aria-label": `${group.name}目标分支`,
+                            onChange: (e) => setGroupSelection(group, e.target.value),
+                          },
+                          phaseCandidates.map((cand) =>
+                            el("option", {
+                              value: cand.id,
+                              selected: cand.id === active.id,
+                              text: cand.branch_label || cand.description || cand.id,
+                            })
+                          )
+                        )
+                      : null,
+                    group.pacified
+                      ? el(
+                          "label",
+                          { className: "check-row", style: "font-size:12px;" },
+                          el("input", {
+                            type: "checkbox",
+                            checked: active.pacified,
+                            onChange: (e) => {
+                              if (e.target.checked) {
+                                setGroupSelection(group, group.pacified.id);
+                              } else if (defaultEntry) {
+                                setGroupSelection(group, defaultEntry.id);
+                              }
+                            },
+                          }),
+                          el("span", { text: "已醒觉" })
+                        )
+                      : null
+                  )
+                : null,
               activeDesc
                 ? el("div", {
-                    className: "field-help",
-                    style: "margin-top:4px;",
+                    className: "effect-check-desc",
                     text: activeDesc,
                   })
                 : null

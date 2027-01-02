@@ -10,6 +10,7 @@ from arkrogue.spec.topics.effects import (
     development_has_battle_effect,
     format_development_description,
 )
+from arkrogue.spec.topics.registry import list_topics
 from arkrogue.spec.topics.rogue_5.topic import _build_copper_groups
 from arkrogue.spec.topics.rogue_6 import catalog_views as r6_catalog_views
 from arkrogue.spec.topics.rogue_6 import topic as r6_topic
@@ -307,3 +308,54 @@ class TopicUiConsistencyTests(unittest.TestCase):
         self.assertFalse(devs_by_id["rogue_6_outbuff_1"]["battle_effect"])
         self.assertEqual(devs_by_id["rogue_6_difficulty_1"]["enable_grade"], 3)
         self.assertTrue(devs_by_id["rogue_6_difficulty_1"]["battle_effect"])
+
+    def test_all_topics_share_unified_advanced_panel_group_order(self):
+        topics = list_topics()
+        self.assertEqual(
+            {topic.ID for topic in topics},
+            {"rogue_1", "rogue_2", "rogue_3", "rogue_4", "rogue_5", "rogue_6"},
+        )
+        for topic in topics:
+            desc = topic.describe()
+            hidden = {"/topic/is_hunting", "/topic/variant"}
+            for flag in desc["ui"].get("operator_flags") or ():
+                target = flag.get("target") or ""
+                if target.startswith("topic:"):
+                    hidden.add("/topic/" + target[6:])
+            groups = []
+            for field in desc["fields"]:
+                if field["path"] in hidden:
+                    continue
+                group = field.get("group") or "主题扩展"
+                if group not in groups:
+                    groups.append(group)
+            self.assertEqual(
+                groups[0],
+                "探索与成长",
+                f"{topic.ID} 首分组应为 探索与成长，实际：{groups}",
+            )
+            self.assertEqual(
+                groups[-1],
+                "战术道具",
+                f"{topic.ID} 战术道具应位于主题特色之后，实际：{groups}",
+            )
+            if topic.ID == "rogue_5":
+                self.assertNotIn("干员", groups)
+                temp_field = next(
+                    f
+                    for f in desc["fields"]
+                    if f["path"] == "/topic/temporary_operators"
+                )
+                self.assertEqual(temp_field["group"], "探索与成长")
+            if topic.ID == "rogue_6":
+                weather_paths = [
+                    f["path"] for f in desc["fields"] if f["group"] == "天气"
+                ]
+                self.assertLess(
+                    weather_paths.index("/topic/exploration/main_weather_id"),
+                    weather_paths.index("/topic/wind_direction"),
+                )
+                self.assertLess(
+                    weather_paths.index("/topic/exploration/main_weather_id"),
+                    weather_paths.index("/topic/blackflow_group"),
+                )

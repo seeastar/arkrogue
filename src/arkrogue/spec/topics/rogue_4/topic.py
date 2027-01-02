@@ -58,32 +58,31 @@ def disaster_phase(grade):
 
 def describe():
     fields = (
-        shared.ACTIVE_TOOL_FIELD,
         (
             "/topic/exploration/grade",
             "直面魂灵",
-            "探索",
+            "探索与成长",
             "exploration.grades",
             "直面魂灵难度等级（0–18），决定基础敌人强化、入场状态、年代阶段与思维负荷档位。",
         ),
         (
             "/topic/exploration/zone_id",
             "当前区域",
-            "探索",
+            "探索与成长",
             "exploration.zones",
             "携带断章专属藏品时必填。普通区域只计入论断层数，诡谲断章内同时启用专属效果。",
         ),
         (
             "/topic/exploration/normal_zone_visits",
             "累计进入普通区域次数",
-            "探索",
+            "探索与成长",
             None,
             "难度 5 起必填，用于计算经过普通区域的难度强化。",
         ),
         (
             "/topic/exploration/developments",
             "历史重构",
-            "探索",
+            "探索与成长",
             "exploration.developments",
             "局外成长树节点，默认全选。",
         ),
@@ -122,6 +121,7 @@ def describe():
             None,
             "勾选表示本场战前消耗了一缕灵感入场：触发「私人巫术终端」（攻速 +35）与「魂灵护送分队」（再部署 −12s）；未勾选时触发「原始痕迹」（费用 −6）。",
         ),
+        shared.ACTIVE_TOOL_FIELD,
         (
             "/topic/variant",
             "地图版本",
@@ -153,7 +153,7 @@ def describe():
         catalog_extensions=["exploration"],
         ui={
             "experimental": True,
-            "advanced_subtitle": "探索、年代、构想、思维负荷与随机种子",
+            "advanced_subtitle": "探索与成长、年代、构想、战术道具与入场状态",
             "grade_label": "直面魂灵（难度）",
             "grade_prefix": "难度",
             "entry_defaults": None,
