@@ -89,7 +89,7 @@ class PoolTests(TestCase):
         with (
             patch("arkrogue.player.pool.find_idle_residents", return_value=[1, 2]),
             patch(
-                "arkrogue.player.research_store.recover_bound_run",
+                "arkrogue.player.run_recovery.recover_bound_run",
                 return_value={"record": "report.json"},
             ) as recover,
             patch(

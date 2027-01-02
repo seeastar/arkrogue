@@ -1,9 +1,5 @@
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
-from arkrogue.player.ledger import history, history_table, record_experiment
 from arkrogue.player.sweep import grid_cases, encode_params, rank_key
 from arkrogue.player.report_analysis import progress
 
@@ -58,34 +54,3 @@ class SweepTests(unittest.TestCase):
         self.assertLess(key("win", 1, 10), key("lose", 0, 1))
         self.assertLess(key("win", 0, 10), key("win", 1, 1))
         self.assertLess(key("win", 0, 2), key("win", 0, 3))
-
-    def test_ledger(self):
-        frozen = {
-            "operators": [{"id": "a", "skill_index": 1}],
-            "stage": {"id": "s"},
-            "roguelike": {"seed": 10},
-        }
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "runs.jsonl"
-            for n in (1, 2):
-                report = {
-                    "progress": progress({"outcome": "win", "duration_frames": n}),
-                    "params": {"n": n},
-                }
-                record_experiment(
-                    path,
-                    "尝试 | 延迟",
-                    "run",
-                    frozen,
-                    report,
-                    Path(directory) / "latest.json",
-                )
-            entries = history(path, 1)
-            self.assertEqual(entries[0]["params"]["n"], 2)
-            self.assertEqual(len(history(path)), 2)
-            first = Path(history(path)[0]["report"])
-            self.assertEqual(json.loads(first.read_bytes())["params"]["n"], 1)
-            self.assertIn("S2", history_table(entries))
-            self.assertEqual(
-                json.loads(Path(entries[0]["report"]).read_bytes()), report
-            )

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from arkrogue.player.research_store import match_archive_pair
+from arkrogue.player.run_recovery import match_archive_pair
 from arkrogue.player.report_analysis import analyze_lua_report
 from arkrogue.tasks.store import encode, digest, open_task, root_for, write
 from arkrogue.tasks.plan import make_plan

@@ -1171,7 +1171,7 @@ class ArkRogue:
         records_directory=None,
     ):
         from arkrogue.player.lua_runner import load_lua_script, read_lua_report
-        from arkrogue.player.research_store import canonical_params_sha256
+        from arkrogue.player.run_recovery import canonical_params_sha256
         from arkrogue.player.scout import wait_for_record
         from arkrogue.player.sweep import encode_params
 
@@ -1226,7 +1226,7 @@ class ArkRogue:
                 )
             except BaseException:
                 if bound.get("pid") and bound.get("session"):
-                    from arkrogue.player.research_store import recover_bound_run
+                    from arkrogue.player.run_recovery import recover_bound_run
 
                     recovered = recover_bound_run(
                         records_dir,
@@ -1345,7 +1345,7 @@ class ArkRogue:
             ranking_metrics,
             annotate_neighbors,
         )
-        from arkrogue.player.research_store import canonical_params_sha256
+        from arkrogue.player.run_recovery import canonical_params_sha256
 
         scripts = {}
         selections = []

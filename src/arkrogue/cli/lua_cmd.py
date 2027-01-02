@@ -12,7 +12,7 @@ from arkrogue.cli.app import add_runtime_flags
 from arkrogue.cli.json_input import json_path
 from arkrogue.cli.session_cmd import instance_count
 from arkrogue.cli.report_cmd import add_report_commands, report_command
-from arkrogue.player.research_store import canonical_params_sha256, verified_params
+from arkrogue.player.run_recovery import canonical_params_sha256, verified_params
 from arkrogue.player.runtime_config import RuntimeOptions, resolve_runtime_options
 from arkrogue.player.sweep import ranking_table, rank_key, eligible, encode_params
 

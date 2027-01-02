@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from arkrogue.player.lua_runner import (
     load_lua_script,
     summarize_verification,
 )
-from arkrogue.player.research_store import ResearchStore, canonical_params_sha256
+from arkrogue.player.run_recovery import canonical_params_sha256
 from arkrogue.player.sweep import (
     aggregate_seed_runs,
     annotate_neighbors,
@@ -215,22 +216,22 @@ class SweepVerificationTests(TestCase):
             root = Path(tmp)
             script = root / "source.lua"
             script.write_bytes(b"function main() end")
+            run_id = "a" * 32
+            directory = root / "runs" / run_id
+            (directory / "raw").mkdir(parents=True)
+            params = {"col": 3}
+            payload = load_lua_script(script)
+            request = dict(
+                experiment_id=run_id, script_sha256=payload["sha256"], params=params
+            )
+            (directory / "request.json").write_bytes(json.dumps(request).encode())
+            (directory / "solve.lua").write_bytes(script.read_bytes())
             args = SimpleNamespace(
-                report=root / "out.json",
+                report=directory / "raw" / "out.lua.json",
                 mode="script",
                 params=None,
                 script=None,
             )
-            store = ResearchStore(research_dir=root)
-            params = {"col": 3}
-            payload = load_lua_script(script)
-            request = store.preregister_run(
-                script_path=script, frozen={}, params=params
-            )
-            run_id = request["experiment_id"]
-            args.report = store.run_dir(run_id) / "raw" / "out.lua.json"
-            store.bind_run(run_id, pid=123, session=5)
-            self.assertEqual(store.load_request(run_id)["binding"]["session"], 5)
             script.write_bytes(b"changed")
             baseline = dict(
                 script_path=str(script),

@@ -4,10 +4,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from concurrent.futures import ThreadPoolExecutor
 
 from arkrogue.core.state_access import acquire_runtime_slot, file_lock, state_lease
-from arkrogue.player.ledger import record_experiment
 from arkrogue.assets.deploy.connection import _deploy_boot_config
 from arkrogue.assets.manager import AssetManager
 
@@ -68,30 +66,35 @@ class ConcurrencyTests(TestCase):
         with acquire_runtime_slot(self.root) as again:
             self.assertEqual(first, again)
 
-    def test_concurrent_ledger(self):
-        ledger = self.root / "experiments.jsonl"
-        frozen = dict(stage=dict(id="x"), operators=[], roguelike=dict(seed=1))
-        report = dict(progress={})
-        code = f"from arkrogue.player.ledger import record_experiment;[record_experiment(root/'experiments.jsonl','a'*8192,'sweep',{frozen},{report},skip_write_report=True) for _ in range(12)]"
-        children = [self.child(code) for _ in range(2)]
-        with ThreadPoolExecutor(4) as pool:
-            list(
-                pool.map(
-                    lambda i: record_experiment(
-                        ledger, str(i), "sweep", frozen, report, skip_write_report=True
-                    ),
-                    range(12),
-                )
-            )
+    def test_concurrent_file_lock_append(self):
+        code = """
+import json
+import time
+
+print("ready", flush=True)
+for index in range(12):
+    row = json.dumps([worker, index, str(worker) * 8192])
+    with file_lock(root / "append.lock"), (root / "rows.jsonl").open("a") as stream:
+        stream.write(row[:4096])
+        stream.flush()
+        time.sleep(0.001)
+        print(row[4096:], file=stream)
+"""
+        with file_lock(self.root / "append.lock"):
+            children = [self.child(f"worker={worker}\n" + code) for worker in range(4)]
+            for child in children:
+                self.assertEqual(child.stdout.readline().strip(), "ready")
         for child in children:
             _, error = child.communicate(timeout=20)
             self.assertEqual(child.returncode, 0, error)
-        self.assertEqual(
-            len(
-                {json.loads(line)["run_id"] for line in ledger.read_text().splitlines()}
-            ),
-            36,
-        )
+        rows = (self.root / "rows.jsonl").read_text().splitlines()
+        self.assertEqual(len(rows), 48)
+        records = []
+        for line in rows:
+            worker, index, payload = json.loads(line)
+            self.assertEqual(payload, str(worker) * 8192)
+            records.append((worker, index))
+        self.assertCountEqual(records, [(w, i) for w in range(4) for i in range(12)])
 
     def test_boot_copy_and_slot_cleanup(self):
         from hashlib import sha256

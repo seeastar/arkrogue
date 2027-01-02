@@ -1,6 +1,5 @@
 """Regression tests for P0 reliability: v2 reports, integrity, modules, recovery and departures."""
 
-from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,7 +9,6 @@ import unittest
 from arkrogue.core.contracts import validate
 from arkrogue.core.errors import DomainError
 from arkrogue.player.control import PlayerClient
-from arkrogue.player.ledger import history, history_table
 from arkrogue.player.lua_runner import (
     format_human_guide,
     load_lua_script,
@@ -25,11 +23,7 @@ from arkrogue.player.report_analysis import (
     evaluate_integrity,
     inspect_report,
 )
-from arkrogue.player.research_store import (
-    ResearchStore,
-    canonical_params_sha256,
-    recover_runs,
-)
+from arkrogue.player.run_recovery import canonical_params_sha256
 from arkrogue.player.scout import wait_for_record
 from arkrogue.spec.compiler import resolve_module_diagnostics
 from arkrogue.spec.configuration_summary import compare_operator_configs
@@ -635,78 +629,6 @@ class RecoveryAndTransportTests(unittest.TestCase):
         rep_path.write_text(json.dumps(rep), encoding="utf-8")
         return arch_path, rep_path, snap_sha
 
-    def test_preregister_recover_idempotent_and_concurrent(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            research_dir = root / "research"
-            records_dir = root / "records"
-            records_dir.mkdir()
-            script = root / "solve.lua"
-            script.write_text("function main() end\n", encoding="utf-8")
-            script_sha = load_lua_script(script)["sha256"]
-            frozen = {
-                "stage": {"id": "s1"},
-                "operators": [{"id": "char_a", "skill_index": 2, "module": None}],
-                "roguelike": {"seed": 123},
-            }
-
-            store = ResearchStore(research_dir=research_dir)
-            # Case 1: interrupted before start receipt
-            req_before = store.preregister_run(
-                script_path=script, frozen=frozen, params={"a": 1}, hypothesis="before"
-            )
-            # Case 2: bound and dual files flushed; script overwritten later at original path
-            req_ok = store.preregister_run(
-                script_path=script, frozen=frozen, params={"a": 2}, hypothesis="ok"
-            )
-            store.bind_run(req_ok["run_id"], pid=200, session=5, launch_id="L1")
-            script.write_text(
-                "function main() api.wait_seconds(1) end\n", encoding="utf-8"
-            )
-            self._write_pair(
-                records_dir,
-                200,
-                5,
-                script_sha,
-                frozen,
-                exp_id=req_ok["run_id"],
-                params={"a": 2},
-            )
-            # Case 3: single file only (archive without lua report)
-            single = records_dir / "player-300-999-6.json"
-            single.write_text(json.dumps({"pid": 300, "session": 6}), encoding="utf-8")
-            # Case 4: orphan same-input different-script (like sample B)
-            self._write_pair(records_dir, 400, 7, "d" * 64, frozen, exp_id=None)
-
-            # Concurrent recover calls must produce exactly 1 ledger row for req_ok.
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                results = list(
-                    pool.map(
-                        lambda _: recover_runs(
-                            research_dir=research_dir, records_dir=records_dir
-                        ),
-                        range(2),
-                    )
-                )
-            self.assertTrue(all(r["new_battles_started"] == 0 for r in results))
-            entries = history(store.ledger_path, 20)
-            ok_entries = [e for e in entries if e["run_id"] == req_ok["run_id"]]
-            self.assertEqual(len(ok_entries), 1)
-            self.assertIn("无模组", history_table(ok_entries))
-            # Case 1 stays pending (missing_archives), Case 3 reported incomplete_pairs, Case 4 reported same_input_different_script.
-            last = recover_runs(research_dir=research_dir, records_dir=records_dir)
-            self.assertEqual(
-                last["missing_archives"][0]["run_id"], req_before["run_id"]
-            )
-            self.assertEqual(len(last["incomplete_pairs"]), 1)
-            orphan = [
-                u
-                for u in last["unmatched_archives"]
-                if u["pid"] == 400 and u["session"] == 7
-            ][0]
-            self.assertEqual(orphan["relation"], "same_input_different_script")
-            self.assertFalse(orphan["params_known"])
-
     def test_status_retries_transient_but_mutation_never_retries(self):
         calls = []
 
@@ -912,32 +834,7 @@ class P0PolishRegressionTests(unittest.TestCase):
         self.assertIn("experiment_id", schema["properties"])
         self.assertNotIn("experiment_id", schema["required"])
 
-    def test_history_table_semantic_columns_and_incomplete_guide_range(self):
-        entries = [
-            {
-                "timestamp": "2026-12-19T00:00:00+00:00",
-                "stage": "ro6_e_3_7",
-                "mode": "run",
-                "hypothesis": "test",
-                "operators": [{"id": "char_4230_mcnist", "skill": 3, "module": None}],
-                "params": {},
-                "progress": {
-                    "outcome": "lose",
-                    "leaked_count": 18,
-                    "died_unit_count": 156,
-                    "action_count": 13,
-                },
-                "integrity": {"status": "incomplete"},
-                "goal_losses": {"permanent_loss_total": 4, "temp_loss_total": 1},
-                "departure_summary": {"operator_died": 2},
-                "report": "runs/a/raw/r.lua.json",
-            }
-        ]
-        table = history_table(entries)
-        self.assertIn("耐久损 / 主力倒 / 操作", table)
-        self.assertIn("lose (incomplete)", table)
-        self.assertIn("4+1(部分) / 2 / 13", table)
-
+    def test_incomplete_guide_range(self):
         incomplete = _make_v2_report(
             outcome="lose",
             duration_frames=100,

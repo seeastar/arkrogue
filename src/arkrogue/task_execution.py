@@ -12,7 +12,7 @@ from arkrogue.player.lua_runner import (
     read_lua_report,
     first_divergence_frame,
 )
-from arkrogue.player.research_store import match_archive_pair
+from arkrogue.player.run_recovery import match_archive_pair
 from arkrogue.player.runtime_config import RuntimeOptions, resolve_runtime_options
 from arkrogue.player.sweep import encode_params
 from arkrogue.player.tactical_facts import facts

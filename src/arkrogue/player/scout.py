@@ -32,7 +32,7 @@ def wait_for_record(
 
     def _try_recover(reason):
         if records_dir is not None:
-            from .research_store import recover_bound_run
+            from .run_recovery import recover_bound_run
 
             recovered = recover_bound_run(
                 Path(records_dir),
