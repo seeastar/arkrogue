@@ -2,7 +2,9 @@ import { el } from "../dom.js";
 import {
   getCurrentGradeMeta,
   makeSearchableList,
+  renderEffectCardGrid,
   setNestedValue,
+  syncDifficultyDevelopmentsWithGrade,
 } from "./helpers.js";
 
 function groupMainWeathers(rows) {
@@ -99,6 +101,7 @@ function syncWeatherWithGrade(extensions, form) {
 export const rogue6Renderer = {
   onGradeChange(extensions, form) {
     syncWeatherWithGrade(extensions, form);
+    syncDifficultyDevelopmentsWithGrade(extensions, form);
   },
 
   validationWatchKey(validation) {
@@ -298,6 +301,30 @@ export const rogue6Renderer = {
       );
     }
 
+    if (field.path === "/topic/exploration/variations" && Array.isArray(sourceRows)) {
+      const selected = Array.isArray(currentValue) ? currentValue : [];
+      const regionKind = form.topic?.exploration?.region_kind;
+      const nonPortalHint =
+        regionKind === "normal"
+          ? el("div", {
+              className: "info-note",
+              text: "提示：乌托邦仅在黑潭（特殊/传送区域）生效；若需启用，请将上方「区域」切换为黑潭。",
+            })
+          : null;
+      return renderEffectCardGrid({
+        title: field.label,
+        subtitle: "仅黑潭区域生效，单选 1 项；战斗生效项置顶显示，标记「仅探索」的条目无战斗内数值效果。",
+        notice: nonPortalHint,
+        rows: sourceRows,
+        selectedIds: selected,
+        orderBattleFirst: true,
+        onToggle: (row, checked) => {
+          setNestedValue(form.topic, field.path, checked ? [row.id] : undefined);
+          onFormChange();
+        },
+      });
+    }
+
     if (field.path === "/topic/exploration/main_weather_id" && sourceRows) {
       const gradeMeta = getCurrentGradeMeta(extensions, form);
       const phase = gradeMeta?.weather_phase || null;
@@ -305,13 +332,17 @@ export const rogue6Renderer = {
       const groups = groupMainWeathers(sourceRows);
       const currentRow = sourceRows.find((r) => r.id === currentValue) || null;
       const currentType = currentRow ? currentRow.type || currentRow.name : "";
+      const orderedGroups = [
+        ...groups.filter((g) => g.items.some((item) => item.battle_effect !== false)),
+        ...groups.filter((g) => g.items.every((item) => item.battle_effect === false)),
+      ];
 
       return el(
         "div",
         { className: "form-stack", style: "grid-column: 1 / -1;" },
         el(
           "label",
-          { className: "field", style: "max-width:320px;" },
+          { className: "field", style: "max-width:340px;" },
           el("span", {
             text: `实托邦理念${phase && phase !== "无" ? `（当前难度自动对应：${phase}）` : ""}`,
           }),
@@ -338,56 +369,83 @@ export const rogue6Renderer = {
                 selected: !currentType,
                 text: disabled ? "当前保密等级未开启实托邦理念" : "未指定",
               }),
-              ...groups.map((g) =>
-                el("option", {
+              ...orderedGroups.map((g) => {
+                const isExploreOnly = g.items.every((item) => item.battle_effect === false);
+                return el("option", {
                   value: g.type,
                   selected: currentType === g.type,
-                  text: g.name,
-                })
-              ),
+                  text: isExploreOnly ? `${g.name}（仅探索）` : g.name,
+                });
+              }),
             ]
           )
         ),
         currentRow?.description
-          ? el("div", {
-              className: "info-note",
-              text: `${currentRow.name}${currentRow.phase ? `（${currentRow.phase}）` : ""}：${currentRow.description}`,
-            })
+          ? el(
+              "div",
+              { className: "info-note row-inline", style: "gap:6px;" },
+              currentRow.battle_effect === false
+                ? el("span", { className: "badge badge-muted", text: "仅探索" })
+                : null,
+              el("span", {
+                text: `${currentRow.name}${currentRow.phase ? `（${currentRow.phase}）` : ""}：${currentRow.description}`,
+              })
+            )
           : null
       );
     }
 
     if (field.path === "/topic/exploration/sub_weather_id" && sourceRows) {
+      const gradeMeta = getCurrentGradeMeta(extensions, form);
+      const gradeNum =
+        gradeMeta?.grade != null
+          ? Number(gradeMeta.grade)
+          : form.topic?.exploration?.grade != null
+            ? Number(form.topic.exploration.grade)
+            : null;
+      const disabled = gradeNum !== null && gradeNum < 6 && !currentValue;
       const currentRow = sourceRows.find((r) => r.id === currentValue) || null;
       return el(
         "div",
         { className: "form-stack", style: "grid-column: 1 / -1;" },
         el(
           "label",
-          { className: "field", style: "max-width:320px;" },
-          el("span", { text: "实托邦方针" }),
+          { className: "field", style: "max-width:340px;" },
+          el("span", { text: "实托邦方针（仅探索 · 过节点结算）" }),
           el(
             "select",
             {
+              disabled,
               onChange: (e) => {
                 setNestedValue(form.topic, field.path, e.target.value || undefined);
                 onFormChange();
               },
             },
             [
-              el("option", { value: "", selected: !currentValue, text: "未指定" }),
+              el("option", {
+                value: "",
+                selected: !currentValue,
+                text: disabled ? "保密等级 6 起启用实托邦方针" : "未指定",
+              }),
               ...sourceRows.map((row) =>
                 el("option", {
                   value: row.id,
                   selected: currentValue === row.id,
-                  text: row.name,
+                  text: `${row.name}（仅探索）`,
                 })
               ),
             ]
           )
         ),
         currentRow?.description
-          ? el("div", { className: "info-note", text: `${currentRow.name}：${currentRow.description}` })
+          ? el(
+              "div",
+              { className: "info-note row-inline", style: "gap:6px;" },
+              el("span", { className: "badge badge-muted", text: "仅探索" }),
+              el("span", {
+                text: `${currentRow.name}：${currentRow.description}（探索收益由入场资源承接）`,
+              })
+            )
           : null
       );
     }

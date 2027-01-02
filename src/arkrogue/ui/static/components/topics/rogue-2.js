@@ -1,5 +1,5 @@
 import { el } from "../dom.js";
-import { setNestedValue } from "./helpers.js";
+import { renderEffectCardGrid, setNestedValue } from "./helpers.js";
 
 function migrateDevelopments(form) {
   const topic = form.topic;
@@ -256,55 +256,20 @@ export const rogue2Renderer = {
       const rows = sourceRows || [];
       const subtitle =
         key === "squad_buffs"
-          ? "勾选本场已激活的启示；经验与随机藏品项仅探索适用，不注入战斗效果。"
-          : "勾选本层触发的大群的呼唤（回响）；标记「仅探索」的条目无战斗内数值效果。";
-      return el(
-        "div",
-        { className: "form-stack", style: "grid-column: 1 / -1;" },
-        el(
-          "div",
-          { className: "effect-section-header" },
-          el("span", { className: "effect-section-title", text: field.label }),
-          el("span", { className: "muted", text: subtitle })
-        ),
-        el(
-          "div",
-          { className: "effect-check-grid" },
-          rows.map((row) => {
-            const isChecked = selected.includes(row.id);
-            const isBattle = Boolean(row.battle_effect);
-            const desc = row.description || "";
-            return el(
-              "label",
-              {
-                className: `effect-check-card${isChecked ? " is-selected" : ""}${
-                  isBattle ? "" : " is-exploration-only"
-                }`,
-                title: desc ? `${row.name}：${desc}` : row.name,
-              },
-              el(
-                "div",
-                { className: "effect-check-head" },
-                el("input", {
-                  type: "checkbox",
-                  checked: isChecked,
-                  onChange: (event) => {
-                    form.topic[key] = toggleList(selected, row.id, event.target.checked);
-                    onFormChange();
-                  },
-                }),
-                el("span", { className: "effect-check-name", text: row.name }),
-                isBattle
-                  ? null
-                  : el("span", { className: "badge badge-muted", text: "仅探索" })
-              ),
-              desc
-                ? el("div", { className: "effect-check-desc", text: desc })
-                : null
-            );
-          })
-        )
-      );
+          ? "勾选本场已激活的启示；战斗生效项置顶显示，经验与随机藏品项仅探索适用。"
+          : "勾选本层触发的大群的呼唤（回响）；战斗生效项置顶显示，标记「仅探索」的条目无战斗内数值效果。";
+      return renderEffectCardGrid({
+        title: field.label,
+        subtitle,
+        rows,
+        selectedIds: selected,
+        orderBattleFirst: true,
+        isExplorationOnly: (row) => !row.battle_effect,
+        onToggle: (row, checked) => {
+          form.topic[key] = toggleList(selected, row.id, checked);
+          onFormChange();
+        },
+      });
     }
 
     return undefined;

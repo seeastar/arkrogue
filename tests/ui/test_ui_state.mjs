@@ -8,6 +8,9 @@ import { rogue1Renderer } from "../../src/arkrogue/ui/static/components/topics/r
 import { parseDiceRollInput, rogue2Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-2.js";
 import { rogue3Renderer, selectChaos } from "../../src/arkrogue/ui/static/components/topics/rogue-3.js";
 import { rogue4Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-4.js";
+import { rogue5Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-5.js";
+import { rogue6Renderer } from "../../src/arkrogue/ui/static/components/topics/rogue-6.js";
+import { renderRelicsPanel } from "../../src/arkrogue/ui/static/components/relics-panel.js";
 import {
   boxTileChoice,
   formatEmergencyDiffLines,
@@ -947,4 +950,302 @@ test("applyAutoFillZoneFromLayer respects topic_schema exploration fields", () =
   const r3Form = createEmptyState("rogue_3", r3Descriptor);
   applyAutoFillZoneFromLayer(r3Form, stageEntry, r3Descriptor, extensions);
   assert.deepEqual(r3Form.topic.exploration, { normal_zone_visits: 2 });
+
+  // rogue_6: 同时支持 zone_id、region_kind、floor、zone_index、normal_zone_visits
+  const r6Descriptor = {
+    id: "rogue_6",
+    ui: { auto_fill_zone_from_layer: true },
+    topic_schema: {
+      properties: {
+        exploration: {
+          properties: {
+            grade: {},
+            zone_id: {},
+            region_kind: {},
+            floor: {},
+            zone_index: {},
+            normal_zone_visits: {},
+          },
+        },
+      },
+    },
+  };
+  const r6Form = createEmptyState("rogue_6", r6Descriptor);
+  applyAutoFillZoneFromLayer(r6Form, stageEntry, r6Descriptor, extensions);
+  assert.deepEqual(r6Form.topic.exploration, {
+    zone_id: "zone_2",
+    region_kind: "normal",
+    floor: 2,
+    zone_index: 1,
+    normal_zone_visits: 2,
+  });
+});
+
+function withFakeDom(fn) {
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.attrs = {};
+      this.children = [];
+      this.listeners = {};
+      this.className = "";
+      this.textContent = "";
+      this.dataset = {};
+      this.value = "";
+      this.checked = false;
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+    addEventListener(type, handler) {
+      this.listeners[type] = handler;
+    }
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+    replaceChildren(...nodes) {
+      this.children = [...nodes];
+    }
+  }
+  const collectTexts = (node) => {
+    if (node == null) return [];
+    if (typeof node === "string") return [node];
+    return [
+      ...(node.textContent ? [node.textContent] : []),
+      ...node.children.flatMap(collectTexts),
+    ];
+  };
+  const findAll = (node, predicate) => {
+    if (!node || typeof node !== "object") return [];
+    const hits = predicate(node) ? [node] : [];
+    return [...hits, ...(node.children || []).flatMap((c) => findAll(c, predicate))];
+  };
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => text,
+  };
+  try {
+    return fn({ FakeNode, collectTexts, findAll });
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+}
+
+test("rogue_6 renders utopia descriptions with single-select and exploration badges", () => {
+  withFakeDom(({ collectTexts, findAll }) => {
+    const form = createEmptyState("rogue_6", ROGUE_6_DESCRIPTOR);
+    form.topic.exploration = { region_kind: "normal", grade: 3, developments: ["base"] };
+    const variations = [
+      { id: "variation_5", name: "“全知者盲区”", description: "每次移动后刷新节点", battle_effect: false },
+      { id: "variation_1", name: "“巨人摇篮”", description: "我方攻击力提升", battle_effect: true },
+    ];
+    const rendered = rogue6Renderer.renderField({
+      field: { path: "/topic/exploration/variations", label: "乌托邦", description: "" },
+      currentValue: [],
+      sourceRows: variations,
+      extensions: {},
+      form,
+      filters: {},
+      onFormChange: () => {},
+    });
+    const texts = collectTexts(rendered);
+    assert.ok(texts.includes("我方攻击力提升"));
+    assert.ok(texts.includes("每次移动后刷新节点"));
+    assert.ok(texts.includes("仅探索"));
+    assert.ok(texts.some((t) => t.includes("乌托邦仅在黑潭")));
+
+    const cards = findAll(rendered, (n) => String(n.className || "").includes("effect-check-card"));
+    assert.equal(cards.length, 2);
+    // 战斗项置顶
+    assert.ok(collectTexts(cards[0]).includes("“巨人摇篮”"));
+    assert.ok(collectTexts(cards[1]).includes("“全知者盲区”"));
+
+    // 单选互斥：勾选第二项应替换第一项
+    const inputs = findAll(rendered, (n) => n.tag === "input");
+    inputs[0].listeners.change({ target: { checked: true } });
+    assert.deepEqual(form.topic.exploration.variations, ["variation_1"]);
+    inputs[1].listeners.change({ target: { checked: true } });
+    assert.deepEqual(form.topic.exploration.variations, ["variation_5"]);
+
+    // 保密等级同步难度门槛节点
+    const ext = {
+      exploration: {
+        grades: Array.from({ length: 10 }, (_, g) => ({ grade: g })),
+        developments: [
+          { id: "base", front: [] },
+          { id: "gate3", front: ["base"], enable_grade: 3 },
+          { id: "gate6", front: ["base"], enable_grade: 6 },
+        ],
+      },
+    };
+    form.topic.exploration.grade = 6;
+    rogue6Renderer.onGradeChange(ext, form);
+    assert.deepEqual(form.topic.exploration.developments, ["base", "gate3", "gate6"]);
+  });
+});
+
+test("rogue_5 distinguishes battle vs exploration coppers, wrath, and writes temporary_operators as array", () => {
+  withFakeDom(({ collectTexts, findAll }) => {
+    const form = createEmptyState("rogue_5", ROGUE_5_DESCRIPTOR);
+    form.relics = [{ id: "rogue_5_relic_explore_4", layer: "" }];
+    form.topic.sky = { zone_type: "SP", sp_zone_node_type: "SKY" };
+
+    const tempField = rogue5Renderer.renderField({
+      field: { path: "/topic/temporary_operators", label: "残识支援干员", description: "" },
+      currentValue: undefined,
+      sourceRows: null,
+      extensions: {},
+      form,
+      filters: {},
+      onFormChange: () => {},
+    });
+    assert.ok(tempField);
+    const tempInput = findAll(tempField, (n) => n.tag === "input")[0];
+    tempInput.listeners.change({ target: { value: "维什戴尔" } });
+    assert.deepEqual(form.topic.temporary_operators, ["维什戴尔"]);
+    tempInput.listeners.change({ target: { value: "" } });
+    assert.equal(form.topic.temporary_operators, undefined);
+
+    const filters = { copper: "", copperBattleOnly: false };
+    const coppers = [
+      {
+        group_id: "rogue_5_copper_E_23",
+        name: "衡-钱盒底板",
+        usage: "加入钱盒时，源石锭+2",
+        base_id: "rogue_5_copper_E_23_a",
+        variants_by_gild: { rogue_5_gild_1: "rogue_5_copper_E_23_b" },
+        battle_effect: false,
+      },
+      {
+        group_id: "rogue_5_copper_B_02",
+        name: "厉-西廉贞",
+        usage: "精英及领袖敌人生命值、攻击力+10%",
+        base_id: "rogue_5_copper_B_02_a",
+        variants_by_gild: { rogue_5_gild_1: "rogue_5_copper_B_02_b" },
+        battle_effect: true,
+      },
+    ];
+    const extensions = {
+      exploration: {
+        gilds: [{ id: "rogue_5_gild_1", name: "锈色", description: "经过节点源石锭+1", battle_effect: false }],
+      },
+    };
+    const rendered = rogue5Renderer.renderField({
+      field: { path: "/topic/copper/active_effects", label: "通宝与品相", description: "" },
+      currentValue: [{ id: "rogue_5_copper_B_02_b", layer: 1 }],
+      sourceRows: coppers,
+      extensions,
+      form,
+      filters,
+      onFormChange: () => {},
+    });
+    const isPickBtn = (n) => n.tag === "button" && String(n.className || "").split(" ").includes("pick-item");
+    const pickButtons = findAll(rendered, isPickBtn);
+    assert.equal(pickButtons.length, 2);
+    assert.ok(collectTexts(pickButtons[0]).some((t) => t.includes("厉-西廉贞")));
+    assert.ok(collectTexts(pickButtons[1]).includes("仅探索"));
+    assert.ok(collectTexts(rendered).some((t) => t.includes("锈色（仅探索）")));
+
+    // 开启“仅看战斗生效”过滤
+    const toggle = findAll(rendered, (n) => n.tag === "input" && n.attrs.type === "checkbox")[0];
+    toggle.listeners.change({ target: { checked: true } });
+    const filteredButtons = findAll(rendered, isPickBtn);
+    assert.equal(filteredButtons.length, 1);
+    assert.ok(collectTexts(filteredButtons[0]).some((t) => t.includes("厉-西廉贞")));
+  });
+});
+
+test("rogue_3 and rogue_4 render inline effect descriptions and exploration badges", () => {
+  withFakeDom(({ collectTexts, findAll }) => {
+    const r3Form = createEmptyState("rogue_3", ROGUE_3_DESCRIPTOR);
+    const chaosNode = rogue3Renderer.renderField({
+      field: { path: "/topic/chaos", label: "坍缩范式", description: "" },
+      currentValue: [],
+      sourceRows: [
+        { id: "rogue_3_chaos_1", name: "去量化", description: "非战斗节点消耗增加", family: "rogue_3_chaos_1", battle_effect: false },
+        { id: "rogue_3_chaos_6", name: "气压异常", description: "部署费用回复降低20%", family: "rogue_3_chaos_6", battle_effect: true },
+      ],
+      form: r3Form,
+      onFormChange: () => {},
+    });
+    const chaosCards = findAll(chaosNode, (n) => String(n.className || "").includes("effect-check-card"));
+    assert.ok(collectTexts(chaosCards[0]).includes("部署费用回复降低20%"));
+    assert.ok(collectTexts(chaosCards[1]).includes("仅探索"));
+
+    const r4Form = createEmptyState("rogue_4", ROGUE_4_DESCRIPTOR);
+    const disasterNode = rogue4Renderer.renderField({
+      field: { path: "/topic/disasters", label: "年代", description: "" },
+      currentValue: [],
+      sourceRows: [
+        {
+          group: "rogue_4_disaster_7",
+          name: "哲学年代",
+          battle_effect: false,
+          levels: { 1: { id: "rogue_4_disaster_7_a", level: 1, level_name: "成型期", description: "仅探索" } },
+        },
+        {
+          group: "rogue_4_disaster_6",
+          name: "拥挤年代",
+          battle_effect: true,
+          levels: { 1: { id: "rogue_4_disaster_6_a", level: 1, level_name: "成型期", description: "可部署人数-1" } },
+        },
+      ],
+      extensions: {},
+      form: r4Form,
+      filters: {},
+      onFormChange: () => {},
+    });
+    const disasterCards = findAll(disasterNode, (n) => String(n.className || "").includes("sub-card"));
+    assert.ok(collectTexts(disasterCards[0]).includes("拥挤年代"));
+    assert.ok(collectTexts(disasterCards[1]).includes("哲学年代"));
+    assert.ok(collectTexts(disasterCards[1]).includes("仅探索"));
+  });
+});
+
+test("relics-panel orders battle relics first and supports battle-only filter", () => {
+  withFakeDom(({ FakeNode, collectTexts, findAll }) => {
+    const container = new FakeNode("div");
+    const form = createEmptyState("rogue_6", ROGUE_6_DESCRIPTOR);
+    const relicsCatalog = [
+      { id: "r_exp", name: "探索藏品", description: "获得源石锭+5", battle_effect: false, inputs: {} },
+      { id: "r_bat", name: "战斗藏品", description: "我方攻击力+20%", battle_effect: true, inputs: {} },
+    ];
+    let battleOnly = false;
+    renderRelicsPanel(container, {
+      squads: [],
+      relicsCatalog,
+      filterText: "",
+      battleOnly,
+      form,
+      onFilterChange: () => {},
+      onBattleOnlyChange: (v) => {
+        battleOnly = v;
+      },
+      onFormChange: () => {},
+    });
+    const isPickBtn = (n) => n.tag === "button" && String(n.className || "").split(" ").includes("pick-item");
+    const initialItems = findAll(container, isPickBtn);
+    assert.equal(initialItems.length, 2);
+    assert.ok(collectTexts(initialItems[0]).some((t) => t.includes("战斗藏品")));
+    assert.ok(collectTexts(initialItems[1]).includes("仅探索"));
+
+    renderRelicsPanel(container, {
+      squads: [],
+      relicsCatalog,
+      filterText: "",
+      battleOnly: true,
+      form,
+      onFilterChange: () => {},
+      onBattleOnlyChange: () => {},
+      onFormChange: () => {},
+    });
+    const filteredItems = findAll(container, isPickBtn);
+    assert.equal(filteredItems.length, 1);
+    assert.ok(collectTexts(filteredItems[0]).some((t) => t.includes("战斗藏品")));
+  });
 });

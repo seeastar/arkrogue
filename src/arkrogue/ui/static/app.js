@@ -41,8 +41,13 @@ const appState = {
     stage: "",
     operator: "",
     relic: "",
+    relicBattleOnly: false,
     scrap: "",
     charBuff: "",
+    copper: "",
+    copperBattleOnly: false,
+    fragmentBuffs: "",
+    fragmentBuffsBattleOnly: false,
   },
   openAccordions: new Set(),
   form: createEmptyState(""),
@@ -460,9 +465,13 @@ function renderRelicsRegion() {
     squads: appState.catalogs.squads,
     relicsCatalog: appState.catalogs.relics,
     filterText: appState.filters.relic,
+    battleOnly: appState.filters.relicBattleOnly,
     form: appState.form,
     onFilterChange: (text) => {
       appState.filters.relic = text;
+    },
+    onBattleOnlyChange: (checked) => {
+      appState.filters.relicBattleOnly = checked;
     },
     onFormChange: () => {
       renderStageRegion();
@@ -783,10 +792,13 @@ function resetAllFilters() {
   appState.filters.stage = "";
   appState.filters.operator = "";
   appState.filters.relic = "";
+  appState.filters.relicBattleOnly = false;
   appState.filters.scrap = "";
   appState.filters.charBuff = "";
   appState.filters.copper = "";
+  appState.filters.copperBattleOnly = false;
   appState.filters.fragmentBuffs = "";
+  appState.filters.fragmentBuffsBattleOnly = false;
 }
 
 async function fetchTopicSnapshot(topicId) {

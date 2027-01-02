@@ -3,7 +3,7 @@
 from arkrogue.spec.descriptions import plain, render_description, _eligible_candidates
 from arkrogue.spec.brief_panels import _PROFESSIONS, panel_interval, skill_parameters
 from arkrogue.spec.operator_attributes import FIELDS
-from arkrogue.spec.relic_inputs import relic_inputs
+from arkrogue.spec.relic_inputs import has_battle_effect, relic_inputs
 
 
 def profile(row, operator):
@@ -252,6 +252,7 @@ def catalog_rows(kind, catalog, *, rules=None, squad_description=None):
                 "id": key,
                 "name": row["name"],
                 "description": plain(row.get("usage")),
+                "battle_effect": has_battle_effect(row),
                 "inputs": inputs[key],
             }
             for key, row in data["relics"].items()

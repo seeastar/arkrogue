@@ -126,3 +126,114 @@ export function makeSearchableList({ placeholder, items, filterText, onFilterTex
   paintList(filterText || "");
   return el("div", { className: "form-stack" }, input, list);
 }
+
+export function syncDifficultyDevelopmentsWithGrade(extensions, form) {
+  const current = form?.topic?.exploration?.developments;
+  if (!Array.isArray(current) || current.length === 0) return;
+  const rows = extensions?.exploration?.developments;
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const gradeMeta = getCurrentGradeMeta(extensions, form);
+  const gradeNum = Number(gradeMeta?.grade ?? form.topic?.exploration?.grade ?? 0);
+
+  const nextSet = new Set(current);
+  for (const row of rows) {
+    if (row?.enable_grade == null) continue;
+    if (gradeNum < Number(row.enable_grade)) {
+      nextSet.delete(row.id);
+    }
+  }
+  for (const row of rows) {
+    if (row?.enable_grade == null) continue;
+    if (gradeNum >= Number(row.enable_grade)) {
+      const fronts = Array.isArray(row.front) ? row.front : [];
+      if (fronts.length === 0 || fronts.some((fid) => nextSet.has(fid))) {
+        nextSet.add(row.id);
+      }
+    }
+  }
+  const ordered = current.filter((id) => nextSet.has(id));
+  const seen = new Set(ordered);
+  for (const row of rows) {
+    if (nextSet.has(row.id) && !seen.has(row.id)) {
+      ordered.push(row.id);
+      seen.add(row.id);
+    }
+  }
+  form.topic.exploration.developments = ordered;
+}
+
+export function renderEffectCardGrid({
+  title,
+  subtitle = "",
+  notice = null,
+  rows = [],
+  selectedIds = [],
+  onToggle,
+  badgeForRow = null,
+  orderBattleFirst = true,
+  isExplorationOnly = null,
+}) {
+  const selectedSet = new Set(selectedIds || []);
+  const checkExploreOnly =
+    isExplorationOnly || ((row) => row.battle_effect === false);
+  const orderedRows = orderBattleFirst
+    ? [
+        ...rows.filter((row) => !checkExploreOnly(row)),
+        ...rows.filter((row) => checkExploreOnly(row)),
+      ]
+    : rows;
+
+  const resolveBadges = (row) => {
+    if (badgeForRow) {
+      const custom = badgeForRow(row);
+      if (Array.isArray(custom)) return custom.filter(Boolean);
+      return custom ? [custom] : [];
+    }
+    return checkExploreOnly(row)
+      ? [el("span", { className: "badge badge-muted", text: "仅探索" })]
+      : [];
+  };
+
+  return el(
+    "div",
+    { className: "form-stack", style: "grid-column: 1 / -1;" },
+    el(
+      "div",
+      { className: "effect-section-header" },
+      el("span", { className: "effect-section-title", text: title }),
+      subtitle ? el("span", { className: "muted", text: subtitle }) : null
+    ),
+    notice,
+    el(
+      "div",
+      { className: "effect-check-grid" },
+      orderedRows.map((row) => {
+        const isChecked = selectedSet.has(row.id);
+        const exploreOnly = checkExploreOnly(row);
+        const desc = row.description || "";
+        const badges = resolveBadges(row);
+        return el(
+          "label",
+          {
+            className: `effect-check-card${isChecked ? " is-selected" : ""}${
+              exploreOnly ? " is-exploration-only" : ""
+            }`,
+            title: desc ? `${row.name}：${desc}` : row.name,
+          },
+          el(
+            "div",
+            { className: "effect-check-head" },
+            el("input", {
+              type: "checkbox",
+              checked: isChecked,
+              onChange: (event) => onToggle(row, event.target.checked),
+            }),
+            el("span", { className: "effect-check-name", text: row.name }),
+            ...badges
+          ),
+          desc ? el("div", { className: "effect-check-desc", text: desc }) : null
+        );
+      })
+    )
+  );
+}

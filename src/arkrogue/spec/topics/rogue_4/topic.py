@@ -15,6 +15,7 @@ from arkrogue.spec.operator_pool import battle_entry
 from arkrogue.spec.stage_selection import resolve_stage_selection
 from .. import shared
 from ..effect_estimates import estimate_relic_effect
+from ..effects import development_has_battle_effect, format_development_description
 from ..resources import battle_resources
 from ..selection import _entry_targets, _selections
 from ..stage_view import stage_summary as stage_summary
@@ -612,6 +613,7 @@ def _build_disaster_groups(disasters_table):
             {
                 "group": gid,
                 "name": row.get("name") or gid,
+                "battle_effect": gid != "rogue_4_disaster_7",
                 "levels": {},
             },
         )
@@ -756,8 +758,12 @@ def catalog_rows(kind, catalog):
         if not row.get("is_consumable"):
             continue
         fid = row["id"]
-        status_tag = "仅结算" if fid in _SETTLEMENT_FRAGMENTS else None
-        fragment_buffs.append({**row, "status_tag": status_tag})
+        is_settlement = fid in _SETTLEMENT_FRAGMENTS
+        status_tag = "仅结算" if is_settlement else None
+        fragment_buffs.append(
+            {**row, "status_tag": status_tag, "battle_effect": not is_settlement}
+        )
+    fragment_buffs.sort(key=lambda item: 0 if item["battle_effect"] else 1)
     return dict(
         active_tools=list(ext.get("active_tools", {}).values()),
         grades=grades,
@@ -772,7 +778,7 @@ def catalog_rows(kind, catalog):
                     (dev_table.get(fid) or {}).get("buffName") or fid
                     for fid in (r.get("frontNodeId") or [])
                 ],
-                description="，".join(r.get("rawDesc") or [])
+                description=format_development_description(r)
                 + (
                     "（仅探索，单场不增加构想）"
                     if any(
@@ -784,6 +790,9 @@ def catalog_rows(kind, catalog):
                 effects=r["buffDisplayInfo"],
                 enable_grade=(diff_infos.get(k) or {}).get("enableGrade"),
                 enable_desc=(diff_infos.get(k) or {}).get("enableDesc") or "",
+                battle_effect=development_has_battle_effect(
+                    r, is_gate=k in diff_infos or k == "rogue_4_outbuff_70"
+                ),
             )
             for k, r in dev_table.items()
         ],

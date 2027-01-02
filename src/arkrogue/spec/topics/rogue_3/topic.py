@@ -13,11 +13,19 @@ from arkrogue.spec.operator_pool import battle_entry
 from arkrogue.spec.stage_selection import resolve_stage_selection
 from .. import shared
 from ..effect_estimates import estimate_relic_effect
+from ..effects import development_has_battle_effect, format_development_description
 from ..resources import battle_resources
 from ..selection import _entry_targets, _selections
 from ..stage_view import stage_summary as stage_summary
 from ..box_layout import compile_boxes
-from .effects import compile_effects, resolve_relics, TEMP_EFFECT, TOTEM_NAMES
+from .effects import (
+    TEMP_EFFECT,
+    TOTEM_NAMES,
+    chaos_buffs,
+    compile_effects,
+    resolve_relics,
+    variation_buffs,
+)
 from .stages import battle_stage, stage_hints as stage_hints
 from .schema import SCHEMA
 
@@ -399,11 +407,23 @@ def catalog_rows(kind, catalog):
                 name=v["name"],
                 description=v["functionDesc"],
                 family=v["prevChaosId"] or k,
+                battle_effect=bool(chaos_buffs(k)),
             )
             for k, v in ext["chaos"].items()
         ],
         variations=[
-            dict(id=k, name=v["desc"], description=k)
+            dict(
+                id=k,
+                name=(
+                    "行商异变"
+                    if k == "variation_shop"
+                    else "庇护异变"
+                    if k == "variation_shelter"
+                    else f"冰原异变 {v.get('outerName') or k.rsplit('_', 1)[-1]}"
+                ),
+                description=v["desc"],
+                battle_effect=bool(variation_buffs(k)),
+            )
             for k, v in ext["variations"].items()
         ],
         totem_effects=[
@@ -414,9 +434,11 @@ def catalog_rows(kind, catalog):
                 group="_".join(k.split("_")[:-1]) if "_" in k else k,
                 kind="synergy" if k.endswith(("_b", "_c")) else "base",
                 description=(
-                    f"{k}（协语附加效果，可与同色基础密文板组合）"
+                    "协语附加效果，可与同色基础密文板同时勾选"
                     if k.endswith(("_b", "_c"))
-                    else f"{k}（基础密文板效果）"
+                    else "基础密文板战斗效果"
+                    if k in TOTEM_NAMES and k != "node_effect_B_E1_a"
+                    else "仅探索适用，单场战斗无直接数值效果"
                 ),
             )
             for k, v in ext["totem_effects"].items()
@@ -430,10 +452,11 @@ def catalog_rows(kind, catalog):
                     (dev_table.get(fid) or {}).get("buffName") or fid
                     for fid in (r.get("frontNodeId") or [])
                 ],
-                description="，".join(r.get("rawDesc") or []),
+                description=format_development_description(r),
                 effects=r["buffDisplayInfo"],
                 enable_grade=(diff_infos.get(k) or {}).get("enableGrade"),
                 enable_desc=(diff_infos.get(k) or {}).get("enableDesc") or "",
+                battle_effect=development_has_battle_effect(r, is_gate=k in diff_infos),
             )
             for k, r in dev_table.items()
         ],

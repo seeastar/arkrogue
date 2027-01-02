@@ -11,8 +11,10 @@ from arkrogue.spec.diagnostics import issue
 from arkrogue.spec.operator_pool import battle_entry
 from arkrogue.spec.stage_selection import resolve_stage_selection
 from arkrogue.spec.catalog_views import catalog_rows as common_rows
+from arkrogue.spec.relic_inputs import has_battle_effect
 from .. import shared
 from ..effect_estimates import estimate_copper_effect, estimate_relic_effect
+from ..effects import development_has_battle_effect, format_development_description
 from ..resources import battle_resources
 from ..selection import _selections, _entry_targets
 from ..stage_view import stage_summary as stage_summary
@@ -241,7 +243,13 @@ def describe():
             "supports_level_variants": True,
             "auto_fill_zone_from_layer": True,
             "supports_box_layout": True,
-            "error_path_hints": [],
+            "error_path_hints": [
+                ["古今学识", "/topic/exploration/developments"],
+                ["岁时", "/topic/wrath"],
+                ["通宝", "/topic/copper/active_effects"],
+                ["伺烛客", "/topic/candle/holders"],
+                ["残识支援干员", "/topic/temporary_operators"],
+            ],
         },
         topic_schema=copy.deepcopy(SCHEMA),
         fields=[
@@ -766,6 +774,7 @@ def _build_wrath_groups(wrath_table):
                 "id": row["id"],
                 "level_name": row.get("levelName") or "醒觉",
                 "description": row.get("functionDesc") or "",
+                "battle_effect": group_id != "rogue_5_wrath_3",
             }
         else:
             lvl = str(row.get("level") or 1)
@@ -776,16 +785,25 @@ def _build_wrath_groups(wrath_table):
                     "level_name": row.get("levelName") or "",
                     "description": row.get("functionDesc") or "",
                     "branch_label": _wrath_branch_label(row.get("functionDesc")),
+                    "battle_effect": group_id
+                    not in ("rogue_5_wrath_3", "rogue_5_wrath_4"),
                 }
             )
+    for bucket in grouped.values():
+        gid = bucket["group"]
+        bucket["battle_effect"] = gid not in ("rogue_5_wrath_3", "rogue_5_wrath_4")
+        bucket["pacified_battle_effect"] = gid != "rogue_5_wrath_3"
     return list(grouped.values())
 
 
 def _build_copper_groups(ext):
+    copper_table = ext.get("copper") or {}
     copper_items = ext.get("copper_items") or {}
     gilds_table = ext.get("gild") or {}
+    extra_defs = ext.get("extra_definitions") or {}
     groups = {}
-    for cid, row in (ext.get("copper") or {}).items():
+    group_buff_ids = {}
+    for cid, row in copper_table.items():
         if not row.get("buffItemIdList"):
             continue
         gid = row.get("groupId") or cid
@@ -808,6 +826,50 @@ def _build_copper_groups(ext):
                 bucket["base_id"] = cid
         elif gild_id not in bucket["variants_by_gild"]:
             bucket["variants_by_gild"][gild_id] = cid
+        group_buff_ids.setdefault(gid, set()).update(row.get("buffItemIdList") or ())
+
+    # Original table occasionally assigns the un-gilded *_a row to a sibling groupId
+    # (e.g. rogue_5_copper_U_2_a -> group rogue_5_copper_U_1). Re-attach it when valid.
+    for gid, bucket in groups.items():
+        if bucket["base_id"] is None:
+            candidate = f"{gid}_a"
+            raw_base = copper_table.get(candidate)
+            if (
+                isinstance(raw_base, dict)
+                and raw_base.get("gildTypeId") is None
+                and raw_base.get("buffItemIdList")
+            ):
+                bucket["base_id"] = candidate
+                group_buff_ids.setdefault(gid, set()).update(
+                    raw_base.get("buffItemIdList") or ()
+                )
+
+    for gid, bucket in groups.items():
+        non_gild_buffs = [
+            bid
+            for bid in group_buff_ids.get(gid, ())
+            if not bid.startswith("rogue_5_gild_bat_")
+        ]
+        is_battle = any(
+            has_battle_effect(extra_defs.get(bid)) for bid in non_gild_buffs
+        )
+        bucket["battle_effect"] = is_battle
+        bucket["effect_scope"] = "battle" if is_battle else "exploration"
+
+    ordered_groups = sorted(
+        groups.values(), key=lambda item: 0 if item["battle_effect"] else 1
+    )
+    gild_battle_map = {}
+    for row in copper_table.values():
+        gid = row.get("gildTypeId")
+        if not gid:
+            continue
+        for bid in row.get("buffItemIdList") or ():
+            if bid.startswith("rogue_5_gild_bat_"):
+                if has_battle_effect(extra_defs.get(bid)):
+                    gild_battle_map[gid] = True
+                else:
+                    gild_battle_map.setdefault(gid, False)
     gilds = [
         {
             "id": gid,
@@ -816,10 +878,11 @@ def _build_copper_groups(ext):
             or row.get("description")
             or row.get("desc")
             or "",
+            "battle_effect": bool(gild_battle_map.get(gid, False)),
         }
         for gid, row in gilds_table.items()
     ]
-    return list(groups.values()), gilds
+    return ordered_groups, gilds
 
 
 def _build_zones(zones_table):
@@ -911,6 +974,7 @@ def catalog_rows(kind, catalog):
         for i in range(19)
     ]
     dev_table = ext["common_development"]["developments"]
+    diff_infos = ext["common_development"].get("developmentsDifficultyNodeInfos") or {}
     copper_groups, gilds = _build_copper_groups(ext)
     return dict(
         active_tools=list(ext.get("active_tools", {}).values()),
@@ -926,8 +990,13 @@ def catalog_rows(kind, catalog):
                     (dev_table.get(fid) or {}).get("buffName") or fid
                     for fid in (r.get("frontNodeId") or [])
                 ],
-                description="，".join(r.get("rawDesc") or []),
+                description=format_development_description(r),
                 effects=r["buffDisplayInfo"],
+                enable_grade=(diff_infos.get(k) or {}).get("enableGrade"),
+                enable_desc=(diff_infos.get(k) or {}).get("enableDesc") or "",
+                battle_effect=development_has_battle_effect(
+                    r, is_gate=k in diff_infos or k == "rogue_5_outbuff_57"
+                ),
             )
             for k, r in dev_table.items()
         ],

@@ -544,6 +544,24 @@ export function applyAutoFillZoneFromLayer(form, stageEntry, topicDescriptor, ex
   if (zoneRow) {
     form.topic.exploration ??= {};
     form.topic.exploration.zone_id = zoneRow.id;
+    if (
+      hasExplorationSchemaField(topicDescriptor, "region_kind") &&
+      !form.topic.exploration.region_kind
+    ) {
+      form.topic.exploration.region_kind = zoneRow.region_kind || "normal";
+    }
+    if (
+      hasExplorationSchemaField(topicDescriptor, "floor") &&
+      form.topic.exploration.floor == null
+    ) {
+      form.topic.exploration.floor = layerFloor;
+    }
+    if (
+      hasExplorationSchemaField(topicDescriptor, "zone_index") &&
+      form.topic.exploration.zone_index == null
+    ) {
+      form.topic.exploration.zone_index = layerFloor - 1;
+    }
   }
   if (allowNormalVisits && !form.topic.exploration?.normal_zone_visits) {
     form.topic.exploration ??= {};

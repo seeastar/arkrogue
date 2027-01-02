@@ -139,3 +139,37 @@ class DevelopmentEffects:
             yield _record("char_attribute_mul", **attrs)
         if self.limit:
             yield _record("level_char_limit_add", value=self.limit)
+
+
+def format_development_description(node):
+    """Build a human-readable description from rawDesc or buffDisplayInfo."""
+    raw_desc = [str(part).strip() for part in (node.get("rawDesc") or ()) if part]
+    if raw_desc:
+        return "，".join(raw_desc)
+    parts = []
+    for display in node.get("buffDisplayInfo") or ():
+        if not isinstance(display, dict):
+            continue
+        label = display.get("tokenDesc") or display.get("displayType") or ""
+        num = display.get("displayNum")
+        if not label:
+            continue
+        if isinstance(num, (int, float)):
+            suffix = "%" if display.get("displayForm") == 1 else ""
+            parts.append(f"{label} {num:+g}{suffix}")
+        else:
+            parts.append(str(label))
+    return "，".join(parts)
+
+
+def development_has_battle_effect(node, *, is_gate=False):
+    """Return whether a development tree node affects a single battle."""
+    if is_gate:
+        return True
+    for display in node.get("buffDisplayInfo") or ():
+        if not isinstance(display, dict):
+            continue
+        kind = display.get("displayType") or ""
+        if kind.startswith("display_bat_") and kind != "display_bat_conceive":
+            return True
+    return False

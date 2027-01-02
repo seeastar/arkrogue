@@ -1,6 +1,9 @@
 """Select directory fields used to configure one battle."""
 
+import re
+
 from arkrogue.spec.catalog_views import catalog_rows as common_rows
+from ..effects import development_has_battle_effect, format_development_description
 from .blackflow import blackflow_stage_groups
 from .summary import battle_squad_description
 from .relic_rules import relic_rules
@@ -14,6 +17,19 @@ from arkrogue.spec.topics.rogue_6.triggered_scraps import (
 )
 from arkrogue.spec.random_spawns import has_wave_actions
 from ..stage_view import stage_summary as common_stage_summary
+
+
+_EXPLORATION_ONLY_VARIATIONS = frozenset(
+    {"variation_5", "variation_6", "variation_8", "variation_9"}
+)
+_EXPLORATION_ONLY_WEATHER_PREFIXES = ("rogue_6_weather_5_", "rogue_6_weather_9_")
+
+
+def _zone_floor(zone_id, is_portal):
+    if is_portal:
+        return None
+    match = re.match(r"^zone_(\d+)", str(zone_id or ""))
+    return int(match.group(1)) if match else None
 
 
 def _weather_enabled_fields(weather_id):
@@ -54,6 +70,11 @@ def exploration_catalog(data):
         for key, row in (data.get("theme_inputs") or {}).get("charBuffData", {}).items()
     ]
 
+    dev_table = exploration["common_development"]["developments"]
+    diff_infos = (
+        exploration["common_development"].get("developmentsDifficultyNodeInfos") or {}
+    )
+
     return {
         "active_tools": list(exploration.get("active_tools", {}).values()),
         "grades": [
@@ -86,23 +107,49 @@ def exploration_catalog(data):
             exploration["zones"],
             description="buffDescription",
             region_kind=lambda key, _: region_kind({"zone_id": key}, data),
+            floor=lambda key, _: _zone_floor(
+                key, region_kind({"zone_id": key}, data) == "portal"
+            ),
         ),
         "main_weathers": rows(
             exploration["main_weathers"],
             phase=lambda _, row: row["levelName"],
             type=lambda _, row: row.get("type"),
             enables_fields=lambda key, _: _weather_enabled_fields(key),
+            battle_effect=lambda key, _: (
+                not key.startswith(_EXPLORATION_ONLY_WEATHER_PREFIXES)
+            ),
         ),
-        "sub_weathers": rows(exploration["sub_weathers"], min_grade=lambda *_: 6),
+        "sub_weathers": rows(
+            exploration["sub_weathers"],
+            min_grade=lambda *_: 6,
+            battle_effect=lambda *_: False,
+        ),
         "variations": rows(
-            exploration["variations"], name="outerName", region_kind=lambda *_: "portal"
+            exploration["variations"],
+            name="outerName",
+            region_kind=lambda *_: "portal",
+            battle_effect=lambda key, _: key not in _EXPLORATION_ONLY_VARIATIONS,
         ),
-        "developments": rows(
-            exploration["common_development"]["developments"],
-            name="buffName",
-            description=None,
-            effects=lambda _, row: row.get("buffDisplayInfo") or [],
-        ),
+        "developments": [
+            {
+                "id": key,
+                "name": row.get("buffName") or key,
+                "front": row.get("frontNodeId") or [],
+                "front_names": [
+                    (dev_table.get(fid) or {}).get("buffName") or fid
+                    for fid in (row.get("frontNodeId") or ())
+                ],
+                "description": format_development_description(row),
+                "effects": row.get("buffDisplayInfo") or [],
+                "enable_grade": (diff_infos.get(key) or {}).get("enableGrade"),
+                "enable_desc": (diff_infos.get(key) or {}).get("enableDesc") or "",
+                "battle_effect": development_has_battle_effect(
+                    row, is_gate=key in diff_infos
+                ),
+            }
+            for key, row in dev_table.items()
+        ],
         "char_buffs": char_buffs,
     }
 

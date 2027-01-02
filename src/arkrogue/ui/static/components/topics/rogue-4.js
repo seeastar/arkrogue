@@ -1,5 +1,9 @@
 import { clear, el } from "../dom.js";
-import { getCurrentGradeMeta, setNestedValue } from "./helpers.js";
+import {
+  getCurrentGradeMeta,
+  setNestedValue,
+  syncDifficultyDevelopmentsWithGrade,
+} from "./helpers.js";
 
 function disasterPhaseLevel(gradeNum) {
   if (gradeNum >= 12) return "3";
@@ -43,39 +47,6 @@ function syncDisastersWithGrade(extensions, form) {
     if (!next.includes(replaced)) next.push(replaced);
   }
   form.topic.disasters = next;
-}
-
-function syncDifficultyDevelopmentsWithGrade(extensions, form) {
-  const current = form.topic?.exploration?.developments;
-  if (!Array.isArray(current) || current.length === 0) return;
-  const rows = extensions?.exploration?.developments;
-  if (!Array.isArray(rows) || rows.length === 0) return;
-  const gradeMeta = getCurrentGradeMeta(extensions, form);
-  const gradeNum = Number(gradeMeta?.grade ?? form.topic?.exploration?.grade ?? 0);
-
-  const nextSet = new Set(current);
-  for (const row of rows) {
-    if (row?.enable_grade == null) continue;
-    const req = Number(row.enable_grade);
-    if (gradeNum < req) {
-      nextSet.delete(row.id);
-    }
-  }
-  for (const row of rows) {
-    if (row?.enable_grade == null) continue;
-    const req = Number(row.enable_grade);
-    if (gradeNum >= req) {
-      const fronts = Array.isArray(row.front) ? row.front : [];
-      if (fronts.length === 0 || fronts.some((fid) => nextSet.has(fid))) {
-        nextSet.add(row.id);
-      }
-    }
-  }
-  const ordered = rows.map((row) => row.id).filter((id) => nextSet.has(id));
-  for (const id of nextSet) {
-    if (!ordered.includes(id)) ordered.push(id);
-  }
-  form.topic.exploration.developments = ordered;
 }
 
 export const rogue4Renderer = {
@@ -213,8 +184,12 @@ export const rogue4Renderer = {
         el(
           "div",
           { className: "form-stack", style: "gap:6px;" },
-          sourceRows.map((group) => {
+          [
+            ...sourceRows.filter((g) => g.battle_effect !== false),
+            ...sourceRows.filter((g) => g.battle_effect === false),
+          ].map((group) => {
             const active = findSelectedInGroup(group);
+            const exploreOnly = group.battle_effect === false;
             const defaultEntry =
               group.levels?.[phaseLevel] ||
               group.levels?.["1"] ||
@@ -227,7 +202,7 @@ export const rogue4Renderer = {
             return el(
               "div",
               {
-                className: "sub-card",
+                className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
                 style: "margin:0;padding:8px 10px;",
                 title: activeDesc,
               },
@@ -252,6 +227,9 @@ export const rogue4Renderer = {
                     },
                   }),
                   el("span", { text: group.name }),
+                  exploreOnly
+                    ? el("span", { className: "badge badge-muted", text: "仅探索" })
+                    : null,
                   active
                     ? el("span", {
                         className: "badge badge-warn",
@@ -307,12 +285,26 @@ export const rogue4Renderer = {
         placeholder: `搜索构想名称或效果（共 ${sourceRows.length} 种可消耗构想）`,
         value: filters.fragmentBuffs || "",
       });
+      const battleOnlyToggle = el(
+        "label",
+        { className: "check-row filter-toggle-label" },
+        el("input", {
+          type: "checkbox",
+          checked: Boolean(filters.fragmentBuffsBattleOnly),
+          onChange: (e) => {
+            filters.fragmentBuffsBattleOnly = e.target.checked;
+            drawPick();
+          },
+        }),
+        el("span", { text: "仅看战斗生效" })
+      );
       const pickList = el("div", { className: "pick-list", style: "max-height:170px;" });
 
-      const statusBadge = (tag) => {
+      const statusBadge = (row) => {
+        const tag = row?.status_tag || (row?.battle_effect === false ? "仅结算" : null);
         if (!tag) return null;
         return el("span", {
-          className: tag === "仅结算" ? "badge badge-info" : "badge badge-warn",
+          className: tag === "仅结算" || tag === "仅探索" ? "badge badge-muted" : "badge badge-warn",
           style: "margin-left:6px;",
           text: tag,
         });
@@ -321,22 +313,32 @@ export const rogue4Renderer = {
       const drawPick = () => {
         clear(pickList);
         const q = (filterInput.value || "").trim().toLowerCase();
+        const battleOnly = Boolean(filters.fragmentBuffsBattleOnly);
         const matches = sourceRows.filter((row) => {
+          if (battleOnly && row.battle_effect === false) return false;
           if (!q) return true;
           return `${row.name} ${row.desc} ${row.id}`.toLowerCase().includes(q);
         });
-        if (matches.length === 0) {
+        const ordered = [
+          ...matches.filter((r) => r.battle_effect !== false),
+          ...matches.filter((r) => r.battle_effect === false),
+        ];
+        if (ordered.length === 0) {
           pickList.append(el("div", { className: "empty-note", text: "无匹配构想" }));
           return;
         }
-        for (const row of matches.slice(0, 60)) {
+        for (const row of ordered.slice(0, 60)) {
           const picked = activeIds.includes(row.id);
+          const exploreOnly = row.battle_effect === false;
           pickList.append(
             el(
               "button",
               {
                 type: "button",
-                className: "pick-item" + (picked ? " is-selected" : ""),
+                className:
+                  "pick-item" +
+                  (picked ? " is-selected" : "") +
+                  (exploreOnly ? " is-exploration-only" : ""),
                 "aria-selected": picked ? "true" : "false",
                 title: row.desc || row.id,
                 onClick: () => {
@@ -351,7 +353,7 @@ export const rogue4Renderer = {
                 "span",
                 { className: "pick-item-title" },
                 el("span", { text: `${picked ? "✓ " : "+ "}${row.name}` }),
-                statusBadge(row.status_tag)
+                statusBadge(row)
               ),
               el("span", { className: "pick-item-meta", text: row.desc || row.id })
             )
@@ -382,10 +384,14 @@ export const rogue4Renderer = {
       const selectedWrap = el("div", { className: "form-stack", style: "gap:6px;" });
       activeIds.forEach((id) => {
         const meta = byId.get(id);
+        const exploreOnly = meta?.battle_effect === false;
         selectedWrap.append(
           el(
             "div",
-            { className: "sub-card", style: "margin:0;padding:8px 10px;" },
+            {
+              className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
+              style: "margin:0;padding:8px 10px;",
+            },
             el(
               "div",
               {
@@ -396,7 +402,7 @@ export const rogue4Renderer = {
                 "span",
                 {},
                 el("strong", { text: meta ? meta.name : id, title: id }),
-                statusBadge(meta?.status_tag)
+                statusBadge(meta)
               ),
               el("button", {
                 type: "button",
@@ -424,7 +430,7 @@ export const rogue4Renderer = {
           { className: "row-inline", style: "justify-content:space-between;" },
           el("span", {
             className: "muted",
-            text: `已选消耗构想（${activeIds.length} 项，同场按已生效构想直接施加）`,
+            text: `已选消耗构想（${activeIds.length} 项，战斗项置顶，同场按已生效构想直接施加）`,
           }),
           activeIds.length > 0
             ? el("button", {
@@ -435,7 +441,7 @@ export const rogue4Renderer = {
               })
             : null
         ),
-        filterInput,
+        el("div", { className: "filter-toggle-row" }, filterInput, battleOnlyToggle),
         pickList,
         selectedWrap
       );

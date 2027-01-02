@@ -1,4 +1,8 @@
 import { el } from "../dom.js";
+import {
+  renderEffectCardGrid,
+  syncDifficultyDevelopmentsWithGrade,
+} from "./helpers.js";
 
 const TEMP_EFFECT = "node_effect_R_E4_b";
 
@@ -22,19 +26,7 @@ export const rogue3Renderer = {
 
   onGradeChange(extensions, form) {
     migrateDevelopments(form);
-    const exploration = form.topic?.exploration;
-    const current = exploration?.developments;
-    const rows = extensions?.exploration?.developments;
-    if (!Array.isArray(current) || !current.length || !Array.isArray(rows)) return;
-    const grade = Number(exploration.grade ?? 0);
-    const selected = new Set(current);
-    for (const row of rows) {
-      if (row?.enable_grade == null) continue;
-      const front = Array.isArray(row.front) ? row.front : [];
-      if (grade < Number(row.enable_grade)) selected.delete(row.id);
-      else if (!front.length || front.some((id) => selected.has(id))) selected.add(row.id);
-    }
-    exploration.developments = [...selected];
+    syncDifficultyDevelopmentsWithGrade(extensions, form);
   },
 
   renderField({ field, currentValue, sourceRows, form, onFormChange }) {
@@ -55,44 +47,64 @@ export const rogue3Renderer = {
     }
     if (field.path === "/topic/totem_effects") {
       const selected = currentValue || [];
-      return el("div", { className: "form-stack", style: "grid-column: 1 / -1;" },
-        el("span", { text: field.description }),
-        el("div", { className: "chip-list" }, (sourceRows || [])
-          .filter((row) => row.battle_effect || selected.includes(row.id))
-          .map((row) => el("label", { className: "chip check-row", title: row.id },
-            el("input", {
-              type: "checkbox",
-              checked: selected.includes(row.id),
-              onChange: (event) => {
-                form.topic.totem_effects = event.target.checked
-                  ? [...selected, row.id]
-                  : selected.filter((id) => id !== row.id);
-                if (row.id === TEMP_EFFECT && !event.target.checked) delete form.topic.temporary_operators;
-                onFormChange();
-              },
-            }),
-            row.name
-          ))
-        )
+      const rows = (sourceRows || []).filter(
+        (row) => row.battle_effect || selected.includes(row.id)
       );
+      return renderEffectCardGrid({
+        title: field.label,
+        subtitle: "选择本场生效的密文板效果；协语附加效果可与同色基础密文板同时勾选。",
+        rows,
+        selectedIds: selected,
+        orderBattleFirst: true,
+        badgeForRow: (row) => {
+          const badges = [];
+          if (row.kind === "synergy") {
+            badges.push(el("span", { className: "badge badge-info", text: "协语" }));
+          }
+          if (row.battle_effect === false) {
+            badges.push(el("span", { className: "badge badge-muted", text: "仅探索" }));
+          }
+          return badges;
+        },
+        onToggle: (row, checked) => {
+          form.topic.totem_effects = checked
+            ? [...selected, row.id]
+            : selected.filter((id) => id !== row.id);
+          if (row.id === TEMP_EFFECT && !checked) {
+            delete form.topic.temporary_operators;
+          }
+          onFormChange();
+        },
+      });
+    }
+    if (field.path === "/topic/variations") {
+      const selected = currentValue || [];
+      return renderEffectCardGrid({
+        title: field.label,
+        subtitle: "勾选本层触发的冰原异变；战斗生效项置顶显示，标记「仅探索」的条目无战斗内数值效果。",
+        rows: sourceRows || [],
+        selectedIds: selected,
+        orderBattleFirst: true,
+        onToggle: (row, checked) => {
+          form.topic.variations = checked
+            ? [...new Set([...selected, row.id])]
+            : selected.filter((id) => id !== row.id);
+          onFormChange();
+        },
+      });
     }
     if (field.path !== "/topic/chaos") return undefined;
     const selected = currentValue || [];
-    return el("div", { className: "form-stack", style: "grid-column: 1 / -1;" },
-      el("span", { text: "坍缩范式（同源只能选择一个阶段）" }),
-      el("div", { className: "chip-list" }, (sourceRows || []).map((row) =>
-        el("label", { className: "chip check-row", title: row.description },
-          el("input", {
-            type: "checkbox",
-            checked: selected.includes(row.id),
-            onChange: (event) => {
-              form.topic.chaos = selectChaos(sourceRows, selected, row, event.target.checked);
-              onFormChange();
-            },
-          }),
-          row.name
-        )
-      ))
-    );
+    return renderEffectCardGrid({
+      title: field.label,
+      subtitle: "同源坍缩范式只能选择一个阶段；战斗生效项置顶显示，标记「仅探索」的条目无战斗内数值效果。",
+      rows: sourceRows || [],
+      selectedIds: selected,
+      orderBattleFirst: true,
+      onToggle: (row, checked) => {
+        form.topic.chaos = selectChaos(sourceRows || [], selected, row, checked);
+        onFormChange();
+      },
+    });
   },
 };

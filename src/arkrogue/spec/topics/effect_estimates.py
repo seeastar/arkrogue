@@ -9,6 +9,11 @@ _BB_STAT_LABELS = (
 )
 
 _RESOURCE_KEYS = {
+    "rogue_1_gold": ("gold", "源石锭"),
+    "rogue_2_gold": ("gold", "源石锭"),
+    "rogue_3_gold": ("gold", "源石锭"),
+    "rogue_4_gold": ("gold", "源石锭"),
+    "rogue_4_fragment": ("fragment_count", "构想"),
     "rogue_5_gold": ("gold", "源石锭"),
     "rogue_6_gold": ("gold", "源石锭"),
     "rogue_5_shield": ("shield", "护盾"),
@@ -97,6 +102,8 @@ def estimate_relic_effect(item, relic_input, rogue):
     if relic_input.get("state_driven"):
         res_field, res_label = _resource_from_blackboard(buffs)
         amount = rogue.get(res_field)
+        if amount is None:
+            amount = topic_entry.get(res_field)
         if amount is None:
             amount = entry.get(res_field) or 0
         amount = int(amount)

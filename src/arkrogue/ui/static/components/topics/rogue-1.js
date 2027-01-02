@@ -1,5 +1,5 @@
 import { el } from "../dom.js";
-import { setNestedValue } from "./helpers.js";
+import { renderEffectCardGrid, setNestedValue } from "./helpers.js";
 
 const TEMP_OPERATOR_CAPSULE_ID = "rogue_1_capsule_7";
 const ELITE_ONLY_FUSIONS = new Set(["variation_17"]);
@@ -167,61 +167,30 @@ export const rogue1Renderer = {
             ]
           : rows;
       const subtitle = {
-        variations: "勾选本层遭遇的幻觉；战斗幻觉与「敏感」直接注入战斗效果，其余探索项仅提示。",
-        fusions: "勾选正式调查 11 级起的幻觉融合；战斗融合直接注入战斗效果，标记「仅紧急」的条目仅在紧急作战生效。",
+        variations: "勾选本层遭遇的幻觉；战斗幻觉置顶显示，其余探索项仅提示。",
+        fusions: "勾选正式调查 11 级起的幻觉融合；战斗融合置顶显示，标记「仅紧急」的条目仅在紧急作战生效。",
         capsules: "勾选正式调查 6 级起的猩红剧目；战斗剧目置顶显示，标记「仅紧急」的条目仅在紧急作战生效。",
       }[key];
-      return el(
-        "div",
-        { className: "form-stack", style: "grid-column: 1 / -1;" },
-        el(
-          "div",
-          { className: "effect-section-header" },
-          el("span", { className: "effect-section-title", text: field.label }),
-          el("span", { className: "muted", text: subtitle })
-        ),
-        el(
-          "div",
-          { className: "effect-check-grid" },
-          orderedRows.map((row) => {
-            const isChecked = selected.includes(row.id);
-            const isBattle = Boolean(row.battle_effect);
-            const desc = row.description || "";
-            const badge = badgeForRow(key, row);
-            return el(
-              "label",
-              {
-                className: `effect-check-card${isChecked ? " is-selected" : ""}${
-                  isBattle ? "" : " is-exploration-only"
-                }`,
-                title: desc ? `${row.name}：${desc}` : row.name,
-              },
-              el(
-                "div",
-                { className: "effect-check-head" },
-                el("input", {
-                  type: "checkbox",
-                  checked: isChecked,
-                  onChange: (event) => {
-                    form.topic[key] = toggleList(selected, row.id, event.target.checked);
-                    if (
-                      key === "capsules" &&
-                      row.id === TEMP_OPERATOR_CAPSULE_ID &&
-                      !event.target.checked
-                    ) {
-                      delete form.topic.temporary_operators;
-                    }
-                    onFormChange();
-                  },
-                }),
-                el("span", { className: "effect-check-name", text: row.name }),
-                ...(Array.isArray(badge) ? badge : badge ? [badge] : [])
-              ),
-              desc ? el("div", { className: "effect-check-desc", text: desc }) : null
-            );
-          })
-        )
-      );
+      return renderEffectCardGrid({
+        title: field.label,
+        subtitle,
+        rows: orderedRows,
+        selectedIds: selected,
+        orderBattleFirst: key !== "capsules",
+        isExplorationOnly: (row) => !row.battle_effect,
+        badgeForRow: (row) => badgeForRow(key, row),
+        onToggle: (row, checked) => {
+          form.topic[key] = toggleList(selected, row.id, checked);
+          if (
+            key === "capsules" &&
+            row.id === TEMP_OPERATOR_CAPSULE_ID &&
+            !checked
+          ) {
+            delete form.topic.temporary_operators;
+          }
+          onFormChange();
+        },
+      });
     }
 
     return undefined;

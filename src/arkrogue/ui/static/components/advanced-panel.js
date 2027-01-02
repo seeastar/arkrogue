@@ -173,7 +173,9 @@ function renderTopicField(
       { className: "row-inline", style: "justify-content:space-between;" },
       el("span", {
         className: "muted",
-        text: `${field.label}（已选 ${selected.length} / ${sourceRows.length}）`,
+        text: `${field.label}（已选 ${selected.length} / ${sourceRows.length}${
+          allowSelectAll ? "；浅色项为仅探索节点，悬停查看详情" : ""
+        }）`,
       }),
       allowSelectAll
         ? el(
@@ -213,19 +215,22 @@ function renderTopicField(
           const checked = selected.includes(val);
           const gateLocked =
             row?.enable_grade != null && currentGrade < Number(row.enable_grade);
+          const exploreOnly = allowSelectAll && row?.battle_effect === false;
           const displayLabel =
             row?.enable_grade != null ? `${label}（难度≥${row.enable_grade}）` : label;
           const frontTip =
             Array.isArray(row.front_names) && row.front_names.length > 0
               ? `前置：${row.front_names.join(" / ")}`
               : "";
+          const scopeTip = exploreOnly ? "仅探索（无单场战斗属性加成）" : "";
           const gateTip = gateLocked ? "当前难度未达门槛，战斗中不生效" : "";
           const tip =
-            [row.description, frontTip, gateTip].filter(Boolean).join(" · ") || displayLabel;
+            [row.description, scopeTip, frontTip, gateTip].filter(Boolean).join(" · ") ||
+            displayLabel;
           return el(
             "label",
             {
-              className: "chip check-row",
+              className: `chip check-row${exploreOnly ? " is-exploration-only" : ""}`,
               title: tip,
               style: gateLocked ? "opacity: 0.65;" : "",
             },

@@ -140,6 +140,30 @@ _EXPLORATION_ONLY_KEYS = frozenset(
         "layer_node_in",
         "layer_meet_node_types",
         "relic_layer_reward",
+        "change_reward",
+        "copper_exchange",
+        "copper_exchange_cond",
+        "copper_layer_reward",
+        "copper_unlock_layer",
+        "copper_gain_count_down",
+        "copper_clear_count_down",
+        "copper_pop_out_prob",
+        "shop_discount_rarity",
+        "battle_extra_drop",
+        "battle_extra_reward",
+        "node_finish_reward",
+        "node_finish_cost",
+        "unlock_system",
+        "set_choice_dynamic_param",
+        "set_force_reroll_type_copper",
+        "extra_gain_on_gain_add",
+        "convert_a_to_b",
+        "gift_on_sacrifice",
+        "gift_on_buy",
+        "expedition_extra_pool_reward",
+        "secret_into_reward_once",
+        "player_level_up",
+        "count_a_extra_b",
     }
 )
 
@@ -170,6 +194,24 @@ RELIC_STATUS_LABELS = {
 }
 
 
+def has_battle_effect(item):
+    """Return whether a relic or extra buff definition carries any in-battle effect."""
+    buffs = (item or {}).get("buffs") or ()
+    keys = {b.get("key") for b in buffs if isinstance(b, dict) and b.get("key")}
+    if not keys:
+        return False
+    non_explore_keys = keys - _EXPLORATION_ONLY_KEYS
+    if not non_explore_keys:
+        return False
+    if non_explore_keys == {"char_attribute_mul"} and all(
+        all((p.get("value") or 0) == 0 for p in (b.get("blackboard") or ()))
+        for b in buffs
+        if b.get("key") == "char_attribute_mul"
+    ):
+        return False
+    return True
+
+
 def classify_relic_status(item, relic_meta, rogue, *, stage_details=None):
     """Classify how a selected relic takes effect in the current single battle."""
     buffs = item.get("buffs") or ()
@@ -177,25 +219,12 @@ def classify_relic_status(item, relic_meta, rogue, *, stage_details=None):
     entry = (rogue or {}).get("entry") or {}
     exploration = (rogue or {}).get("exploration") or {}
 
-    if not keys:
+    if not has_battle_effect(item):
         return "exploration_or_settlement", RELIC_STATUS_LABELS[
             "exploration_or_settlement"
         ]
 
-    # Check if relic only has exploration/settlement keys (or 0-value placeholder).
     non_explore_keys = keys - _EXPLORATION_ONLY_KEYS
-    if not non_explore_keys:
-        return "exploration_or_settlement", RELIC_STATUS_LABELS[
-            "exploration_or_settlement"
-        ]
-    if non_explore_keys == {"char_attribute_mul"} and all(
-        all((p.get("value") or 0) == 0 for p in (b.get("blackboard") or ()))
-        for b in buffs
-        if b.get("key") == "char_attribute_mul"
-    ):
-        return "exploration_or_settlement", RELIC_STATUS_LABELS[
-            "exploration_or_settlement"
-        ]
 
     if isinstance(relic_meta, dict):
         binding = relic_meta.get("binding")

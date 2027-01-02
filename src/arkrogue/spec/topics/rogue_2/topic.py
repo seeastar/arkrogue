@@ -15,6 +15,7 @@ from arkrogue.spec.stage_selection import resolve_stage_selection
 from .. import shared
 from ..box_layout import compile_boxes
 from ..effect_estimates import estimate_relic_effect
+from ..effects import development_has_battle_effect, format_development_description
 from ..resources import battle_resources
 from ..selection import _entry_targets, _selections
 from ..stage_view import stage_summary as stage_summary
@@ -669,8 +670,9 @@ def catalog_rows(kind, catalog):
                     (dev_table.get(fid) or {}).get("buffName") or fid
                     for fid in (r.get("frontNodeId") or [])
                 ],
-                description="，".join(r.get("rawDesc") or []),
+                description=format_development_description(r),
                 effects=r["buffDisplayInfo"],
+                battle_effect=development_has_battle_effect(r),
             )
             for k, r in dev_table.items()
         ],

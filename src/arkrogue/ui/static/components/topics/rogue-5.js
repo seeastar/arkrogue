@@ -1,5 +1,11 @@
 import { clear, el } from "../dom.js";
-import { getCurrentGradeMeta, setNestedValue } from "./helpers.js";
+import {
+  getCurrentGradeMeta,
+  setNestedValue,
+  syncDifficultyDevelopmentsWithGrade,
+} from "./helpers.js";
+
+const RESCUE_CAR_RELIC_ID = "rogue_5_relic_explore_4";
 
 function syncWrathWithGrade(extensions, form) {
   const current = form.topic?.wrath;
@@ -45,6 +51,7 @@ function syncWrathWithGrade(extensions, form) {
 export const rogue5Renderer = {
   onGradeChange(extensions, form) {
     syncWrathWithGrade(extensions, form);
+    syncDifficultyDevelopmentsWithGrade(extensions, form);
   },
 
   renderField({
@@ -155,6 +162,47 @@ export const rogue5Renderer = {
       );
     }
 
+    if (field.path === "/topic/temporary_operators") {
+      const zoneId = form.topic?.exploration?.zone_id || "";
+      const isSky =
+        form.topic?.sky?.zone_type === "SP" ||
+        form.topic?.sky?.sp_zone_node_type === "SKY" ||
+        zoneId.startsWith("zone_sky_");
+      const hasRescueCar = (form.relics || []).some(
+        (r) => r.id === RESCUE_CAR_RELIC_ID
+      );
+      const existing = Array.isArray(currentValue) ? currentValue : [];
+      if ((!hasRescueCar || !isSky) && existing.length === 0) {
+        return null;
+      }
+      const first = existing[0];
+      const displayVal =
+        typeof first === "string"
+          ? first
+          : first && typeof first === "object"
+            ? first.id || ""
+            : "";
+      return el(
+        "label",
+        { className: "field", title: helpText },
+        el("span", { text: field.label }),
+        el("input", {
+          value: displayVal,
+          placeholder: "一名临时支援干员的名称或编号",
+          onChange: (event) => {
+            const name = event.target.value.trim();
+            if (name) {
+              form.topic.temporary_operators = [name];
+            } else {
+              delete form.topic.temporary_operators;
+            }
+            onFormChange();
+          },
+        }),
+        helpText ? el("span", { className: "field-help", text: helpText }) : null
+      );
+    }
+
     if (field.path === "/topic/wrath" && Array.isArray(sourceRows)) {
       const gradeMeta = getCurrentGradeMeta(extensions, form);
       const gradeNum = Number(gradeMeta?.grade ?? form.topic?.exploration?.grade ?? 0);
@@ -216,7 +264,10 @@ export const rogue5Renderer = {
         el(
           "div",
           { className: "form-stack", style: "gap:6px;" },
-          sourceRows.map((group) => {
+          [
+            ...sourceRows.filter((g) => g.battle_effect !== false || g.pacified_battle_effect !== false),
+            ...sourceRows.filter((g) => g.battle_effect === false && g.pacified_battle_effect === false),
+          ].map((group) => {
             const active = findSelectedInGroup(group);
             const phaseCandidates =
               group.levels?.[phaseLevel]?.length
@@ -227,11 +278,19 @@ export const rogue5Renderer = {
               ? active.row.description
               : defaultEntry?.description || "";
             const hasBranches = !active?.pacified && phaseCandidates.length > 1;
+            const currentBattleEffect = active
+              ? active.row.battle_effect !== false
+              : group.battle_effect !== false;
+            const exploreOnly = !currentBattleEffect;
+            const exploreBadgeText =
+              !active && group.battle_effect === false && group.pacified_battle_effect !== false
+                ? "未醒觉仅探索"
+                : "仅探索";
 
             return el(
               "div",
               {
-                className: "sub-card",
+                className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
                 style: "margin:0;padding:8px 10px;",
                 title: activeDesc,
               },
@@ -253,6 +312,9 @@ export const rogue5Renderer = {
                     },
                   }),
                   el("span", { text: group.name }),
+                  exploreOnly
+                    ? el("span", { className: "badge badge-muted", text: exploreBadgeText })
+                    : null,
                   active
                     ? el("span", {
                         className: active.pacified ? "badge badge-ok" : "badge badge-warn",
@@ -334,38 +396,71 @@ export const rogue5Renderer = {
         onFormChange();
       };
 
+      const battleCount = sourceRows.filter((g) => g.battle_effect !== false).length;
+      const exploreCount = sourceRows.length - battleCount;
       const filterInput = el("input", {
         type: "search",
-        placeholder: "搜索通宝中文名或效果（共 " + sourceRows.length + " 种通宝本体）",
+        placeholder: `搜索通宝中文名或效果（共 ${sourceRows.length} 种，战斗有效 ${battleCount} / 仅探索 ${exploreCount}）`,
         value: filters.copper || "",
       });
-      const pickList = el("div", { className: "pick-list", style: "max-height:170px;" });
+      const battleOnlyToggle = el(
+        "label",
+        { className: "check-row filter-toggle-label" },
+        el("input", {
+          type: "checkbox",
+          checked: Boolean(filters.copperBattleOnly),
+          onChange: (e) => {
+            filters.copperBattleOnly = e.target.checked;
+            drawPick();
+          },
+        }),
+        el("span", { text: "仅看战斗生效" })
+      );
+      const pickList = el("div", { className: "pick-list", style: "max-height:190px;" });
 
       const drawPick = () => {
         clear(pickList);
         const q = (filterInput.value || "").trim().toLowerCase();
+        const battleOnly = Boolean(filters.copperBattleOnly);
         const matches = sourceRows.filter((grp) => {
+          if (battleOnly && grp.battle_effect === false) return false;
           if (!q) return true;
           return `${grp.name} ${grp.usage} ${grp.group_id}`.toLowerCase().includes(q);
         });
-        if (matches.length === 0) {
+        const ordered = [
+          ...matches.filter((g) => g.battle_effect !== false),
+          ...matches.filter((g) => g.battle_effect === false),
+        ];
+        if (ordered.length === 0) {
           pickList.append(el("div", { className: "empty-note", text: "无匹配通宝" }));
           return;
         }
-        for (const grp of matches.slice(0, 60)) {
+        for (const grp of ordered.slice(0, 80)) {
           const firstGildId = Object.keys(grp.variants_by_gild || {})[0] || "";
           const defaultCid = grp.base_id || (firstGildId ? grp.variants_by_gild[firstGildId] : "");
           if (!defaultCid) continue;
+          const exploreOnly = grp.battle_effect === false;
           pickList.append(
             el(
               "button",
               {
                 type: "button",
-                className: "pick-item",
+                className: `pick-item${exploreOnly ? " is-exploration-only" : ""}`,
                 title: grp.description || grp.usage || grp.group_id,
                 onClick: () => updateItems([...activeItems, { id: defaultCid, layer: 1 }]),
               },
-              el("span", { className: "pick-item-title", text: `+ ${grp.name}` }),
+              el(
+                "span",
+                { className: "pick-item-title" },
+                el("span", { text: `+ ${grp.name}` }),
+                exploreOnly
+                  ? el("span", {
+                      className: "badge badge-muted",
+                      style: "margin-left:6px;",
+                      text: "仅探索",
+                    })
+                  : null
+              ),
               el("span", { className: "pick-item-meta", text: grp.usage || "支持附加品相效果" })
             )
           );
@@ -397,6 +492,7 @@ export const rogue5Renderer = {
         const meta = copperIdToMeta.get(item.id);
         const grp = meta?.group;
         const curGildId = meta?.gildId || "";
+        const exploreOnly = grp?.battle_effect === false;
         const gildOptions = [];
         if (grp?.base_id) {
           gildOptions.push(["", "无品相", "仅生效通宝本体效果"]);
@@ -404,14 +500,20 @@ export const rogue5Renderer = {
         if (grp?.variants_by_gild) {
           for (const gildId of Object.keys(grp.variants_by_gild)) {
             const g = gildById.get(gildId);
-            gildOptions.push([gildId, g?.name || gildId, g?.description || ""]);
+            const gLabel = g
+              ? `${g.name}${g.battle_effect === false ? "（仅探索）" : ""}`
+              : gildId;
+            gildOptions.push([gildId, gLabel, g?.description || ""]);
           }
         }
         const curGildMeta = curGildId ? gildById.get(curGildId) : null;
         selectedWrap.append(
           el(
             "div",
-            { className: "sub-card", style: "margin:0;padding:8px 10px;" },
+            {
+              className: `sub-card${exploreOnly ? " is-exploration-only" : ""}`,
+              style: "margin:0;padding:8px 10px;",
+            },
             el(
               "div",
               { className: "row-inline", style: "justify-content:space-between;flex-wrap:wrap;gap:8px;" },
@@ -419,11 +521,21 @@ export const rogue5Renderer = {
                 "div",
                 {},
                 el("strong", { text: grp ? grp.name : item.id, title: item.id }),
+                exploreOnly
+                  ? el("span", {
+                      className: "badge badge-muted",
+                      style: "margin-left:6px;",
+                      text: "仅探索",
+                    })
+                  : null,
                 curGildMeta
                   ? el("span", {
-                      className: "badge badge-info",
+                      className: curGildMeta.battle_effect === false ? "badge badge-muted" : "badge badge-info",
                       style: "margin-left:6px;",
-                      text: curGildMeta.name,
+                      text:
+                        curGildMeta.battle_effect === false
+                          ? `${curGildMeta.name}·仅探索`
+                          : curGildMeta.name,
                       title: curGildMeta.description,
                     })
                   : null
@@ -499,9 +611,9 @@ export const rogue5Renderer = {
         { className: "form-stack", style: "grid-column: 1 / -1;" },
         el("span", {
           className: "muted",
-          text: `已选生效通宝（${activeItems.length} 枚，先选通宝本体再配置品相）`,
+          text: `已选生效通宝（${activeItems.length} 枚；战斗有效通宝置顶，品相均为探索/结算效果）`,
         }),
-        filterInput,
+        el("div", { className: "filter-toggle-row" }, filterInput, battleOnlyToggle),
         pickList,
         selectedWrap
       );

@@ -12,15 +12,20 @@ function relicHintTags(relicMeta) {
 }
 
 function renderRelicPickList(ui, ctx) {
-  const { relicsCatalog, filterText, form, onFormChange } = ctx;
+  const { relicsCatalog, filterText, battleOnly, form, onFormChange } = ctx;
   const query = (filterText || "").trim().toLowerCase();
   const filtered = (relicsCatalog || []).filter((r) => {
+    if (battleOnly && r.battle_effect === false) return false;
     if (!query) return true;
     return `${r.name} ${r.description || ""} ${r.id}`.toLowerCase().includes(query);
   });
+  const ordered = [
+    ...filtered.filter((r) => r.battle_effect !== false),
+    ...filtered.filter((r) => r.battle_effect === false),
+  ];
 
   clear(ui.pickList);
-  if (filtered.length === 0) {
+  if (ordered.length === 0) {
     ui.pickList.append(el("div", { className: "empty-note", text: "无匹配藏品" }));
     return;
   }
@@ -28,25 +33,38 @@ function renderRelicPickList(ui, ctx) {
   for (const item of form.relics || []) {
     selectedCounts.set(item.id, (selectedCounts.get(item.id) || 0) + 1);
   }
-  for (const relic of filtered.slice(0, 80)) {
+  for (const relic of ordered.slice(0, 80)) {
     const tags = relicHintTags(relic);
     const count = selectedCounts.get(relic.id) || 0;
+    const exploreOnly = relic.battle_effect === false;
     ui.pickList.append(
       el(
         "button",
         {
           type: "button",
-          className: `pick-item${count > 0 ? " is-selected" : ""}`,
+          className: `pick-item${count > 0 ? " is-selected" : ""}${
+            exploreOnly ? " is-exploration-only" : ""
+          }`,
           title: `${relic.name} (${relic.id})${relic.description ? `\n${relic.description}` : ""}`,
           onClick: () => {
             form.relics.push({ id: relic.id, layer: "" });
             onFormChange();
           },
         },
-        el("span", {
-          className: "pick-item-title",
-          text: count > 0 ? `+ ${relic.name}（已选 ×${count}）` : `+ ${relic.name}`,
-        }),
+        el(
+          "span",
+          { className: "pick-item-title" },
+          el("span", {
+            text: count > 0 ? `+ ${relic.name}（已选 ×${count}）` : `+ ${relic.name}`,
+          }),
+          exploreOnly
+            ? el("span", {
+                className: "badge badge-muted",
+                style: "margin-left:6px;",
+                text: "仅探索",
+              })
+            : null
+        ),
         relic.description
           ? el("span", { className: "pick-item-desc", text: relic.description })
           : null,
@@ -131,18 +149,22 @@ function renderSquadAndSelectedRelics(ui, ctx) {
         : `${counterDesc}（留空默认 1）`
       : "藏品层数（留空默认 1）";
     const tags = relicHintTags(meta);
+    const exploreOnly = meta?.battle_effect === false;
 
     ui.selectedChips.append(
       el(
         "div",
         {
-          className: "chip",
+          className: `chip${exploreOnly ? " is-exploration-only" : ""}`,
           dataset: { specPath: `/relics/${idx}` },
           title: meta?.description
             ? `${meta.name}：${meta.description}`
             : item.id,
         },
         el("span", { text: meta ? meta.name : item.id }),
+        exploreOnly
+          ? el("span", { className: "badge badge-muted", text: "仅探索" })
+          : null,
         tags.length
           ? el("span", { className: "badge badge-info", text: tags.join(" · ") })
           : null,
@@ -183,19 +205,41 @@ export function renderRelicsPanel(container, ctx) {
     const squadBox = el("div");
     const searchInput = el("input", {
       type: "search",
-      placeholder: "按名称或效果关键词搜索藏品，点击添加",
+      placeholder: "按名称或效果关键词搜索藏品，点击添加（战斗生效置顶）",
       "aria-label": "搜索藏品",
     });
+    const battleOnlyCheckbox = el("input", {
+      type: "checkbox",
+      checked: Boolean(ctx.battleOnly),
+    });
+    const battleOnlyLabel = el(
+      "label",
+      { className: "check-row filter-toggle-label" },
+      battleOnlyCheckbox,
+      el("span", { text: "仅看战斗生效" })
+    );
     const pickList = el("div", { className: "pick-list", style: "max-height:190px;" });
     const selectedChips = el("div", { className: "chip-list" });
 
-    ui = { squadBox, searchInput, pickList, selectedChips, latestCtx: ctx };
+    ui = { squadBox, searchInput, battleOnlyCheckbox, pickList, selectedChips, latestCtx: ctx };
     container._relicsUi = ui;
 
     const applyFilter = () => {
       ui.latestCtx.onFilterChange(searchInput.value);
-      renderRelicPickList(ui, { ...ui.latestCtx, filterText: searchInput.value });
+      renderRelicPickList(ui, {
+        ...ui.latestCtx,
+        filterText: searchInput.value,
+        battleOnly: battleOnlyCheckbox.checked,
+      });
     };
+    battleOnlyCheckbox.addEventListener("change", () => {
+      ui.latestCtx.onBattleOnlyChange?.(battleOnlyCheckbox.checked);
+      renderRelicPickList(ui, {
+        ...ui.latestCtx,
+        filterText: searchInput.value,
+        battleOnly: battleOnlyCheckbox.checked,
+      });
+    });
     searchInput.addEventListener("compositionstart", () => {
       composing = true;
     });
@@ -213,7 +257,7 @@ export function renderRelicsPanel(container, ctx) {
     clear(container);
     container.append(
       squadBox,
-      el("div", { className: "search-row" }, searchInput),
+      el("div", { className: "search-row filter-toggle-row" }, searchInput, battleOnlyLabel),
       pickList,
       selectedChips
     );
@@ -223,6 +267,7 @@ export function renderRelicsPanel(container, ctx) {
   if (document.activeElement !== ui.searchInput && ui.searchInput.value !== (ctx.filterText || "")) {
     ui.searchInput.value = ctx.filterText || "";
   }
+  ui.battleOnlyCheckbox.checked = Boolean(ctx.battleOnly);
   renderSquadAndSelectedRelics(ui, ctx);
   renderRelicPickList(ui, ctx);
 }
