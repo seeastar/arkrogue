@@ -15,7 +15,7 @@ ArkRogue runs single Arknights Integrated Strategies battles in a standalone Pla
 
 ArkRogue ships with a zero-dependency local browser UI for selecting stages, operator stats, squads, relics, and theme options with live validation and hot stage switching:
 
-1. **Prepare & extract**: Install the Microsoft Visual C++ x64 runtime, let your local Arknights PC client finish its hot update, and extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.3.0-rc.1).
+1. **Prepare & extract**: Install the Microsoft Visual C++ x64 runtime, let your local Arknights PC client finish its hot update, and extract the [Windows x64 portable package](https://github.com/seeastar/arkrogue/releases/tag/v0.4.0-rc.1).
 2. **First-time setup / hot-update sync**: Double-click `arkrogue-setup.cmd` (or run `./arkrogue.cmd setup` in PowerShell) to auto-detect official / Bilibili clients and fetch the verified standalone `unity-runtime-v1` archive; after an official game hot update or ArkRogue upgrade, close any resident window and re-run it once to refresh materials.
 3. **Launch & play**: Double-click `arkrogue-ui.cmd` (or run `./arkrogue.cmd ui`), click **Start resident window** at the top, configure your stage and squad, and start playing. When a battle ends, switch stages immediately in the same window.
 
