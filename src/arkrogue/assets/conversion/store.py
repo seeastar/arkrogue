@@ -5,7 +5,12 @@ from arkrogue.core.files import (
     atomic_output as atomic_output,
     check_space as check_space,
 )
-from arkrogue.core.layout import ResourceLayout, os_path
+from arkrogue.core.layout import (
+    ResourceLayout,
+    SafePathResolver,
+    os_path,
+    safe_path as default_safe_path,
+)
 import hashlib
 import json
 import os
@@ -412,9 +417,21 @@ def _prepare(
     if previous and previous["store_id"] != store_id:
         raise ValueError("共享资源库存身份不符")
     records = {r["path"]: r for r in previous["files"]} if previous else {}
+    use_fast_paths = converter.safe_path is default_safe_path
+    client_root = materials / "client"
+    resolve_client = (
+        SafePathResolver(client_root)
+        if use_fast_paths
+        else lambda relative: converter.safe_path(client_root, relative)
+    )
+    resolve_store = (
+        SafePathResolver(root)
+        if use_fast_paths
+        else lambda relative: converter.safe_path(root, relative)
+    )
     manifest_row = next(r for r in manifest["files"] if r["path"] == MUTABLE_MANIFEST)
     verify_file(
-        converter.safe_path(materials / "client", MUTABLE_MANIFEST),
+        resolve_client(MUTABLE_MANIFEST),
         manifest_row["size"],
         manifest_row["sha256"],
         verifier=verifier,
@@ -427,16 +444,45 @@ def _prepare(
             continue
         if relative not in official and not relative.endswith(".ab"):
             verify_file(
-                converter.safe_path(materials / "client", relative),
+                resolve_client(relative),
                 row["size"],
                 row["sha256"],
                 verifier=verifier,
             )
         cached = records.get(relative)
         if cached:
+            target = resolve_store(relative)
+            target_exists = os_path(target).is_file()
             if row["sha256"] is None:
+                descriptor = official[relative]
+                expected_md5 = (descriptor.expected_md5 or "").lower()
+                has_expected_md5 = bool(re.fullmatch(r"[0-9a-f]{32}", expected_md5))
+                cached_md5 = cached.get("source_md5")
+                cached_bytes = cached.get("source_bytes")
+                if (
+                    has_expected_md5
+                    and cached_md5 is not None
+                    and cached_bytes is not None
+                    and (cached_md5 != expected_md5 or cached_bytes != row["size"])
+                ):
+                    raise ValueError("共享库存中的同名资源来源改变：" + relative)
+                if (
+                    target_exists
+                    and has_expected_md5
+                    and cached_md5 == expected_md5
+                    and cached_bytes == row["size"]
+                    and not getattr(verifier, "force", False)
+                ):
+                    verify_file(
+                        target,
+                        cached["output_bytes"],
+                        cached["output_sha256"],
+                        verifier=verifier,
+                    )
+                    row["sha256"] = cached["source_sha256"]
+                    continue
                 verify_file(
-                    official[relative].path,
+                    descriptor.path,
                     row["size"],
                     cached["source_sha256"],
                     verifier=verifier,
@@ -444,15 +490,14 @@ def _prepare(
                 row["sha256"] = cached["source_sha256"]
             if relative not in official and relative.endswith(".ab"):
                 verify_file(
-                    converter.safe_path(materials / "client", relative),
+                    resolve_client(relative),
                     row["size"],
                     row["sha256"],
                     verifier=verifier,
                 )
             if cached["source_sha256"] != row["sha256"]:
                 raise ValueError("共享库存中的同名资源来源改变：" + relative)
-            target = converter.safe_path(root, relative)
-            if os_path(target).is_file():
+            if target_exists:
                 verify_file(
                     target,
                     cached["output_bytes"],
@@ -464,7 +509,7 @@ def _prepare(
         else:
             pending.append(row)
     if not pending and previous:
-        mutable = converter.safe_path(root, MUTABLE_MANIFEST)
+        mutable = resolve_store(MUTABLE_MANIFEST)
         io_mutable = os_path(mutable)
         stamp_changed = False
         if io_mutable.is_file():
@@ -515,7 +560,7 @@ def _prepare(
     for relative in auxiliary_paths:
         dependency = files[relative]
         verify_file(
-            converter.safe_path(materials / "client", relative),
+            resolve_client(relative),
             dependency["size"],
             dependency["sha256"],
             verifier=verifier,
@@ -677,7 +722,13 @@ def _prepare(
                 conversion_inputs=conversion_inputs,
             )
             if relative in official:
-                details["source_origin"] = official[relative].origin
+                descriptor = official[relative]
+                details["source_origin"] = descriptor.origin
+                details["source_bytes"] = row["size"]
+                if descriptor.expected_md5 and re.fullmatch(
+                    r"[0-9a-fA-F]{32}", descriptor.expected_md5
+                ):
+                    details["source_md5"] = descriptor.expected_md5.lower()
             else:
                 details["source_origin"] = "fixed"
             expected = records.get(relative)
@@ -695,16 +746,17 @@ def _prepare(
                     total=len(pending),
                 )
 
+        resolve_stage = (
+            SafePathResolver(stage)
+            if use_fast_paths
+            else lambda relative: converter.safe_path(stage, relative)
+        )
         for row in pending:
             checkpoint()
             relative = row["path"]
             descriptor = official.get(relative)
-            source = (
-                descriptor.path
-                if descriptor
-                else converter.safe_path(materials / "client", relative)
-            )
-            target = converter.safe_path(stage, relative)
+            source = descriptor.path if descriptor else resolve_client(relative)
+            target = resolve_stage(relative)
             os_path(target).parent.mkdir(parents=True, exist_ok=True)
             details = None
             if relative in candidates:
@@ -930,13 +982,13 @@ def _prepare(
             root / "transaction.json", {"staging": stage.name, "files": additions}
         )
         for row in additions:
-            io_target = os_path(converter.safe_path(root, row["path"]))
+            io_target = os_path(resolve_store(row["path"]))
             io_target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(os_path(converter.safe_path(stage, row["path"])), io_target)
+            os.replace(os_path(resolve_stage(row["path"])), io_target)
             records[row["path"]] = row
         all_records = sorted(records.values(), key=lambda r: r["path"])
         # This manifest is routing metadata, outside the immutable file inventory.
-        mutable = converter.safe_path(root, MUTABLE_MANIFEST)
+        mutable = resolve_store(MUTABLE_MANIFEST)
         mutable.parent.mkdir(parents=True, exist_ok=True)
         mutable_record = {
             "path": MUTABLE_MANIFEST,

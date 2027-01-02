@@ -50,6 +50,30 @@ def _validate(contract, value, code):
 
 
 @lru_cache(maxsize=1)
+def _plan_envelope_contract():
+    base = validator("assets/plan.schema.json")
+    properties = {**base.schema["properties"], "packages": {"type": "array"}}
+    return base.evolve(schema={**base.schema, "properties": properties})
+
+
+@lru_cache(maxsize=1)
+def _resolved_battle_envelope_contract():
+    base = validator("assets/resolved-battle.schema.json")
+    properties = {**base.schema["properties"], "resource_plan": {"type": "object"}}
+    return base.evolve(schema={**base.schema, "properties": properties})
+
+
+def validate_plan_envelope(value, *, code="content.plan_invalid"):
+    _validate(_plan_envelope_contract(), value, code)
+
+
+def validate_resolved_battle_envelope(
+    value, *, code="configuration.resolution_output_invalid"
+):
+    _validate(_resolved_battle_envelope_contract(), value, code)
+
+
+@lru_cache(maxsize=1)
 def _normal_contract():
     from arkrogue.core.wire_ids import NORMAL_BATTLE_INPUT_SCHEMA
 

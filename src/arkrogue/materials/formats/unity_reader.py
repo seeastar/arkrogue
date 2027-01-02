@@ -171,11 +171,18 @@ def _make_native_decompress(native_fn, fallback=None):
     return decompress_lz4ak_native
 
 
-def configure_reader(python_tools, codec_source: Path | None = None):
+def ensure_python_tools(python_tools: Path | None) -> None:
+    if python_tools is None:
+        return
     with _reader_configuration_lock:
         tools_path = str(python_tools.resolve())
         if python_tools.is_dir() and tools_path not in sys.path:
             sys.path.insert(0, tools_path)
+
+
+def configure_reader(python_tools, codec_source: Path | None = None):
+    ensure_python_tools(python_tools)
+    with _reader_configuration_lock:
         import UnityPy
         from UnityPy.enums.BundleFile import CompressionFlags
         from UnityPy.helpers import CompressionHelper

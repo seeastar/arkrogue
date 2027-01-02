@@ -1,13 +1,31 @@
 """Resource scope contracts shared by battle and environment preparation."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 import copy
 import hashlib
 import json
+from threading import Lock
 
 from arkrogue.core.errors import DomainError
 
 PLAN_SCHEMA = "arkrogue-resource-plan-v1"
+_VALIDATED_PLAN_IDS_LOCK = Lock()
+_VALIDATED_PLAN_IDS: OrderedDict[str, None] = OrderedDict()
+_VALIDATED_PLAN_IDS_LIMIT = 128
+
+
+def record_validated_plan_id(plan_id: str) -> None:
+    with _VALIDATED_PLAN_IDS_LOCK:
+        _VALIDATED_PLAN_IDS[plan_id] = None
+        _VALIDATED_PLAN_IDS.move_to_end(plan_id)
+        while len(_VALIDATED_PLAN_IDS) > _VALIDATED_PLAN_IDS_LIMIT:
+            _VALIDATED_PLAN_IDS.popitem(last=False)
+
+
+def is_validated_plan_id(plan_id: str) -> bool:
+    with _VALIDATED_PLAN_IDS_LOCK:
+        return plan_id in _VALIDATED_PLAN_IDS
 
 
 def battle_identity(snapshot):
@@ -77,14 +95,20 @@ def complete_plan(plan):
     )
 
 
-def bind_plan(plan, request):
-    result = copy.deepcopy(plan)
+def bind_plan(plan, request, *, copy_plan=True, trust_packages=False):
+    result = copy.deepcopy(plan) if copy_plan else plan
     result.update(schema=PLAN_SCHEMA, request=request.to_dict())
     result["complete"] = complete_plan(result)
     seal_plan(result)
-    from arkrogue.core.contracts import validate
+    if trust_packages:
+        from arkrogue.core.contracts import validate_plan_envelope
 
-    validate("assets/plan.schema.json", result, code="content.plan_invalid")
+        validate_plan_envelope(result, code="content.plan_invalid")
+    else:
+        from arkrogue.core.contracts import validate
+
+        validate("assets/plan.schema.json", result, code="content.plan_invalid")
+    record_validated_plan_id(result["plan_id"])
     return result
 
 

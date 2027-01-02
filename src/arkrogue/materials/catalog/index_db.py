@@ -518,7 +518,10 @@ class IndexedCatalogView(Mapping):
                 if not isinstance(payload, bytes):
                     return None
                 if payload.startswith(_PLANNER_PAYLOAD):
-                    return _decode_pairs(_unpack(payload[len(_PLANNER_PAYLOAD) :]))
+                    raw = zlib.decompress(payload[len(_PLANNER_PAYLOAD) :])
+                    if b'"$pairs"' not in raw:
+                        return json.loads(raw)
+                    return _decode_pairs(json.loads(raw))
                 return _unpack(payload)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zlib.error):
             pass

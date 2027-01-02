@@ -79,7 +79,9 @@ class ResourceIndex:
         )
         self.connection.row_factory = sqlite3.Row
         self._database_sha256 = database_sha256
+        self._cached_tables = cached_tables
         self._asset_cache = {}
+        self._in_degrees = None
         identity = (str(self.path), database_sha256)
         if (
             database_sha256 is not None
@@ -89,6 +91,7 @@ class ResourceIndex:
             self.source = cached_tables["source"]
             self.bundles = cached_tables["bundles"]
             self.dependencies = cached_tables["dependencies"]
+            self._in_degrees = cached_tables.get("in_degrees")
             return
         try:
             self.source = dict(
@@ -117,7 +120,26 @@ class ResourceIndex:
                 source=self.source,
                 bundles=self.bundles,
                 dependencies=self.dependencies,
+                in_degrees=None,
             )
+
+    @property
+    def bundle_in_degrees(self):
+        if self._in_degrees is None:
+            counts: dict[int, int] = {}
+            for deps in self.dependencies.values():
+                for dependency in deps:
+                    counts[dependency] = counts.get(dependency, 0) + 1
+            frozen = MappingProxyType(counts)
+            self._in_degrees = frozen
+            if (
+                self._cached_tables is not None
+                and self._database_sha256 is not None
+                and self._cached_tables.get("identity")
+                == (str(self.path), self._database_sha256)
+            ):
+                self._cached_tables["in_degrees"] = frozen
+        return self._in_degrees
 
     @property
     def database_sha256(self):
@@ -566,7 +588,9 @@ class ObjectReader:
         self.loaded_name = None
         self.loaded = None
         self._component_owners = None
+        self._container_index = None
         self._bundles = OrderedDict() if retain_bundles else None
+        self._bundle_containers = {} if retain_bundles else None
         self._bundle_bytes = 0
 
         self.scripts = scripts
@@ -611,6 +635,11 @@ class ObjectReader:
                 self._retain_bundle(name, loaded)
         self.loaded_name, self.loaded = name, loaded
         self._component_owners = None
+        self._container_index = (
+            self._bundle_containers.get(name)
+            if self._bundle_containers is not None
+            else None
+        )
 
     def _retain_bundle(self, name, loaded):
         # UnityPy retains a decoded reader for each file inside the bundle.
@@ -627,26 +656,50 @@ class ObjectReader:
             len(self._bundles) >= self.BUNDLE_CACHE_LIMIT
             or self._bundle_bytes + size > self.BUNDLE_CACHE_BYTES
         ):
-            _, (_, removed_size) = self._bundles.popitem(last=False)
+            removed_name, (_, removed_size) = self._bundles.popitem(last=False)
+            if self._bundle_containers is not None:
+                self._bundle_containers.pop(removed_name, None)
             self._bundle_bytes -= removed_size
         self._bundles[name] = loaded, size
         self._bundle_bytes += size
 
+    def _containers(self):
+        if self._container_index is None:
+            entries: dict[str, list] = {}
+            for obj in self.loaded.objects:
+                class_id = getattr(obj, "class_id", None)
+                if (
+                    class_id != 142
+                    if isinstance(class_id, int)
+                    else obj.type.name != "AssetBundle"
+                ):
+                    continue
+                data = obj.read_typetree()
+                for key, item in data["m_Container"]:
+                    pointer = item["asset"]
+                    entries.setdefault(key.lower(), []).append(
+                        (obj.assets_file, pointer["m_FileID"], pointer["m_PathID"])
+                    )
+            self._container_index = entries
+            if (
+                self._bundle_containers is not None
+                and self._bundles is not None
+                and self.loaded_name in self._bundles
+            ):
+                self._bundle_containers[self.loaded_name] = entries
+        return self._container_index
+
     def locate(self, asset: dict, *, expected_type=None):
         self.load(asset)
         matches = []
-        for obj in self.loaded.objects:
-            if obj.type.name != "AssetBundle":
-                continue
-            data = obj.read_typetree()
-            for key, item in data["m_Container"]:
-                if key.lower() == asset["original_path"].lower():
-                    pointer = item["asset"]
-                    if pointer["m_FileID"] != 0:
-                        raise ValueError("目录根不是当前包内对象")
-                    target = obj.assets_file.objects[pointer["m_PathID"]]
-                    if expected_type is None or target.type.name == expected_type:
-                        matches.append(target)
+        for assets_file, file_id, path_id in self._containers().get(
+            asset["original_path"].lower(), ()
+        ):
+            if file_id != 0:
+                raise ValueError("目录根不是当前包内对象")
+            target = assets_file.objects[path_id]
+            if expected_type is None or target.type.name == expected_type:
+                matches.append(target)
         if len(matches) != 1:
             raise ValueError(f"包内对象定位不唯一：{asset['logical_name']}")
         return matches[0]

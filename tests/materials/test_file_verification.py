@@ -37,3 +37,34 @@ class FileVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "身份不符"):
                     verifier.verify(second, 8, expected)
                 self.assertEqual(verifier.checked_bytes, 8)
+
+    def test_prefix_fast_path_rejects_sibling_directories_and_within_escapes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            controlled = root / "materials" / "a..b.ab"
+            sibling = root / "materials2" / "other.ab"
+            within = root / "cache" / "player-resources" / "store"
+            inside = within / "ok.ab"
+            within_sibling = root / "cache" / "player-resources" / "store2" / "bad.ab"
+            for path in (controlled, sibling, inside, within_sibling):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"original")
+            expected = hashlib.sha256(b"original").hexdigest()
+
+            with FileVerifier(root) as verifier:
+                verifier.verify(controlled, 8, expected)
+                verifier.verify(controlled, 8, expected)
+                self.assertEqual(verifier.cache_hits, 1)
+                self.assertEqual(verifier.checked_bytes, 8)
+
+                verifier.verify(sibling, 8, expected)
+                verifier.verify(sibling, 8, expected)
+                self.assertEqual(verifier.cache_hits, 1)
+                self.assertEqual(verifier.checked_bytes, 24)
+
+                verifier.verify(inside, 8, expected, within=within)
+                verifier.verify(inside, 8, expected, within=within)
+                self.assertEqual(verifier.cache_hits, 2)
+
+                with self.assertRaisesRegex(ValueError, "越界"):
+                    verifier.verify(within_sibling, 8, expected, within=within)

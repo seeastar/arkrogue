@@ -33,7 +33,7 @@ class ReferenceIndex:
             self.connection.commit()
             self.connection.execute("BEGIN")
 
-    def resolve(self, kind, key, load, *, complete=None):
+    def get(self, kind, key):
         key = json.dumps(key, separators=(",", ":"))
         args = (self.identity, kind, key)
         row = self.connection.execute(
@@ -46,19 +46,32 @@ class ReferenceIndex:
                 self.connection.execute(
                     "DELETE FROM facts WHERE identity=? AND kind=? AND key=?", args
                 )
+        return None
+
+    def put(self, kind, key, value):
+        key = json.dumps(key, separators=(",", ":"))
+        args = (self.identity, kind, key)
+        # The parsers return JSON data. A round trip guards against silently
+        # changing values such as a BSON binary field or integer map key.
+        try:
+            encoded = json.dumps(value, separators=(",", ":")).encode()
+        except TypeError:
+            return False
+        if json.loads(encoded) == value:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO facts VALUES(?,?,?,?)",
+                (*args, zlib.compress(encoded, level=1)),
+            )
+            return True
+        return False
+
+    def resolve(self, kind, key, load, *, complete=None):
+        cached = self.get(kind, key)
+        if cached is not None:
+            return cached
         value = load()
         if complete is None or complete(value):
-            # The parsers return JSON data. A round trip guards against silently
-            # changing values such as a BSON binary field or integer map key.
-            try:
-                encoded = json.dumps(value, separators=(",", ":")).encode()
-            except TypeError:
-                return value
-            if json.loads(encoded) == value:
-                self.connection.execute(
-                    "INSERT OR REPLACE INTO facts VALUES(?,?,?,?)",
-                    (*args, zlib.compress(encoded, level=1)),
-                )
+            self.put(kind, key, value)
         return value
 
     def build_result(self, subject, *, mode_id=None):

@@ -62,6 +62,24 @@ def catalog_ranges(catalog):
         return read_ranges(layout, version, reader)
 
 
+def read_ranges_by_digest(layout, version, expected_sha256):
+    if version is None or not expected_sha256:
+        return {}
+    path = layout.scene_pairs(version.directory)
+    try:
+        cached = json.loads(os_path(path).read_bytes())
+    except (FileNotFoundError, ValueError):
+        return {}
+    if (
+        not isinstance(cached, dict)
+        or cached.get("material_version") != version.material_version
+        or not cached.get("ranges")
+        or cached.get("range_table_sha256") != expected_sha256
+    ):
+        return {}
+    return normalize_ranges(cached["ranges"])
+
+
 def read_ranges(layout, version, reader):
     if version is None:
         return {}

@@ -32,7 +32,13 @@ def _planning_diagnostic(error):
 
 
 def resolve(snapshot, planning_session, *, rules_version="frozen-input", summary=None):
-    from arkrogue.core.contracts import validate
+    from arkrogue.assets.planning.request import (
+        battle_identity,
+        checksum,
+        complete_plan,
+        is_validated_plan_id,
+    )
+    from arkrogue.core.contracts import validate, validate_resolved_battle_envelope
     from arkrogue.core.battle_wire import encode_battle_input
 
     try:
@@ -43,10 +49,19 @@ def resolve(snapshot, planning_session, *, rules_version="frozen-input", summary
         )
     try:
         plan = planning_session(snapshot)
-        validate("assets/plan.schema.json", plan, code="content.plan_invalid")
+        plan_id = plan.get("plan_id") if isinstance(plan, dict) else None
+        actual_plan_id = None
+        if isinstance(plan_id, str) and is_validated_plan_id(plan_id):
+            try:
+                actual_plan_id = checksum(
+                    {key: item for key, item in plan.items() if key != "plan_id"}
+                )
+            except TypeError:
+                actual_plan_id = None
+        if actual_plan_id is None or plan_id != actual_plan_id:
+            validate("assets/plan.schema.json", plan, code="content.plan_invalid")
     except (OSError, ValueError) as error:
         return ResolutionResult("failed", (_planning_diagnostic(error),))
-    from arkrogue.assets.planning.request import complete_plan
 
     if not complete_plan(plan):
         problem = DomainError(
@@ -63,16 +78,11 @@ def resolve(snapshot, planning_session, *, rules_version="frozen-input", summary
         "summary": summary
         or {"stage": snapshot["stage"], "operator_count": len(snapshot["operators"])},
     }
-    from arkrogue.assets.planning.request import battle_identity, checksum
-
     value["resolution_id"] = checksum(value)
-    from arkrogue.core.contracts import validate
 
     try:
-        validate(
-            "assets/resolved-battle.schema.json",
-            value,
-            code="configuration.resolution_output_invalid",
+        validate_resolved_battle_envelope(
+            value, code="configuration.resolution_output_invalid"
         )
         request = plan["request"]
         if (
@@ -89,7 +99,13 @@ def resolve(snapshot, planning_session, *, rules_version="frozen-input", summary
             )
             or not plan["complete"]
             or plan["plan_id"]
-            != checksum({key: item for key, item in plan.items() if key != "plan_id"})
+            != (
+                actual_plan_id
+                if actual_plan_id is not None
+                else checksum(
+                    {key: item for key, item in plan.items() if key != "plan_id"}
+                )
+            )
         ):
             raise DomainError(
                 "资源计划与解析输入或计划身份不一致",

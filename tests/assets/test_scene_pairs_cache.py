@@ -211,3 +211,197 @@ class ScenePairsCacheTests(TestCase):
                     include_obsolete=False,
                 ),
             )
+
+    def test_needs_scene_pairs_uses_verified_digest_without_catalog_reader(self):
+        import sqlite3
+        from contextlib import contextmanager
+        from arkrogue.assets.manager import AssetManager
+        from arkrogue.core.client_version import (
+            LEGACY_BINARY_SHA256,
+            METADATA_PATH,
+            SUPPORTED_CLIENT,
+        )
+        from arkrogue.materials.catalog.store import PUBLIC_KEY_ASSET
+        from arkrogue.materials.inventory import files_digest
+
+        raw_range = sign(self.private_key, b"range table bytes")
+        materials_dir = self.layout.materials(self.version.directory)
+        catalog_dir = self.layout.catalog(self.version.directory)
+        client_dir = materials_dir / "client"
+        catalog_dir.mkdir(parents=True)
+
+        rows = []
+
+        def add_fixed(relative, payload):
+            target = client_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            rows.append({"path": relative, "size": len(payload), "sha256": digest})
+            return digest
+
+        add_fixed("GameAssembly.dll", b"bin")
+        add_fixed(METADATA_PATH, b"meta")
+        add_fixed(PUBLIC_KEY_ASSET, b"pubkey-asset")
+        idx_sha = add_fixed(
+            "Arknights_Data/PersistentData/Bundles/resource.idx", b"idx"
+        )
+        misc_rel = "Arknights_Data/StreamingAssets/AB/Windows/misc.ab"
+        misc_sha = add_fixed(misc_rel, b"misc-bundle")
+        range_rel = "Arknights_Data/StreamingAssets/AB/Windows/range.ab"
+        range_sha = add_fixed(range_rel, b"range-bundle")
+        rows.sort(key=lambda r: r["path"])
+        manifest = {
+            "hot_update_version": self.version.material_version,
+            "manifest_name": "resource.idx",
+            "binary_pe_sha256": SUPPORTED_CLIENT["binary_pe_sha256"],
+            "files": [
+                {
+                    **row,
+                    "sha256": LEGACY_BINARY_SHA256
+                    if row["path"] == "GameAssembly.dll"
+                    else (
+                        SUPPORTED_CLIENT["metadata_sha256"]
+                        if row["path"] == METADATA_PATH
+                        else row["sha256"]
+                    ),
+                }
+                if row["path"] == "GameAssembly.dll"
+                else row
+                for row in rows
+            ],
+        }
+        # 修正 metadata_sha256 与文件实际一致，确保 FileVerifier 校验通过
+        manifest["files_digest_sha256"] = files_digest(manifest["files"])
+        manifest_path = materials_dir / "manifest.json"
+        atomic_json(manifest_path, manifest)
+        manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+
+        res_db = catalog_dir / "resources.sqlite"
+        with sqlite3.connect(res_db) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE source(sha256 TEXT);
+                CREATE TABLE bundles(id INTEGER PRIMARY KEY, name TEXT);
+                CREATE TABLE assets(id INTEGER PRIMARY KEY, logical_name TEXT, bundle_id INTEGER, object_name TEXT, original_path TEXT);
+                """
+            )
+            conn.execute("INSERT INTO source VALUES (?)", (idx_sha,))
+            conn.execute("INSERT INTO bundles VALUES (1, 'misc.ab'), (2, 'range.ab')")
+            conn.execute(
+                "INSERT INTO assets VALUES (1, ?, 1, 'battle_misc_table', 'dyn/misc.bytes')",
+                (TABLE_NAME,),
+            )
+            conn.execute(
+                "INSERT INTO assets VALUES (2, 'gamedata/excel/range_table', 2, 'range_table', 'dyn/range.bytes')"
+            )
+        conn.close()
+
+        template = {"id": "r", "direction": 1, "grids": [{"row": 0, "col": 1}]}
+        self.export({"a": "map-a"}, ranges={"r": template})
+        publish_scene_pairs(
+            self.layout,
+            self.version,
+            {"relative_path": misc_rel, "bundle_sha256": misc_sha},
+            self.raw,
+            self.public_key,
+            self.exported,
+            range_table_sha256=hashlib.sha256(raw_range).hexdigest(),
+        )
+
+        version = SimpleNamespace(
+            directory=self.version.directory,
+            material_version=self.version.material_version,
+            manifest_sha256=manifest_sha,
+        )
+        manager = AssetManager(state=self.layout.state)
+        self.addCleanup(manager.close)
+        sig_sha = next(
+            r["sha256"] for r in manifest["files"] if r["path"] == PUBLIC_KEY_ASSET
+        )
+        misc_source = {
+            "logical_name": TABLE_NAME,
+            "original_path": "dyn/misc.bytes",
+            "bundle_id": 1,
+            "relative_path": misc_rel,
+            "bundle_sha256": misc_sha,
+            "path_id": 10,
+            "bytes": len(self.raw),
+            "sha256": hashlib.sha256(self.raw).hexdigest(),
+        }
+        range_source = {
+            "logical_name": "gamedata/excel/range_table",
+            "original_path": "dyn/range.bytes",
+            "bundle_id": 2,
+            "relative_path": range_rel,
+            "bundle_sha256": range_sha,
+            "path_id": 11,
+            "bytes": len(raw_range),
+            "sha256": hashlib.sha256(raw_range).hexdigest(),
+        }
+        fake_reader = SimpleNamespace(
+            public_key=self.public_key,
+            signature_source_sha256=sig_sha,
+            text_source=lambda stem: (
+                (
+                    {
+                        "logical_name": TABLE_NAME,
+                        "original_path": "dyn/misc.bytes",
+                        "object_name": "battle_misc_table",
+                    },
+                    misc_rel,
+                )
+                if stem == TABLE_NAME
+                else (
+                    {
+                        "logical_name": "gamedata/excel/range_table",
+                        "original_path": "dyn/range.bytes",
+                        "object_name": "range_table",
+                    },
+                    range_rel,
+                )
+            ),
+            extract_text=lambda stem: (
+                (self.raw, misc_source)
+                if stem == TABLE_NAME
+                else (raw_range, range_source)
+            ),
+        )
+        source_calls = []
+
+        @contextmanager
+        def fake_source(_version):
+            source_calls.append(1)
+            yield self.raw, misc_source, fake_reader
+
+        with patch.object(manager, "_scene_pairs_source", side_effect=fake_source):
+            # publish_scene_pairs 发布同时即记录已验签摘要，后续首次 needs_scene_pairs 即零打开 CatalogReader
+            manager.publish_scene_pairs(version, self.exported)
+            self.assertEqual(len(source_calls), 1)
+            self.assertFalse(manager.needs_scene_pairs(version, include_ranges=True))
+            self.assertEqual(len(source_calls), 1)
+            self.assertFalse(manager.needs_scene_pairs(version, include_ranges=True))
+            self.assertEqual(len(source_calls), 1)
+            # 缓存文件损坏时快路径直接判定需要重新导出，不打开 CatalogReader
+            self.layout.scene_pairs(self.version.directory).write_bytes(b"{")
+            self.assertTrue(manager.needs_scene_pairs(version, include_ranges=True))
+            self.assertEqual(len(source_calls), 1)
+
+            # 慢路径下 scene-pairs 缺失时应短路返回 True，不强行读取 range_table
+            self.layout.scene_pairs(self.version.directory).unlink()
+            self.layout.references.unlink()
+            range_reads = []
+            fake_reader.extract_text = lambda stem: (
+                (self.raw, misc_source)
+                if stem == TABLE_NAME
+                else (
+                    range_reads.append(stem)
+                    or (_ for _ in ()).throw(AssertionError("不应读取 range_table"))
+                )
+            )
+            self.assertTrue(manager.needs_scene_pairs(version, include_ranges=True))
+            self.assertEqual(range_reads, [])
+            self.assertEqual(len(source_calls), 2)
+            # 此时仅缓存了 TABLE_NAME 未缓存 range_table；再次查询应由快路径直接短路返回 True
+            self.assertTrue(manager.needs_scene_pairs(version, include_ranges=True))
+            self.assertEqual(len(source_calls), 2)

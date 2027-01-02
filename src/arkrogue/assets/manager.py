@@ -13,7 +13,7 @@ import uuid
 from arkrogue.assets.planning.mode_spec import NORMAL_MODE, battle_resource_mode
 from arkrogue.core.runtime_paths import STATE, PYTHON_TOOLS, CODEC_SOURCE
 from arkrogue.core.state_access import state_lease, file_lock
-from arkrogue.core.layout import ResourceLayout
+from arkrogue.core.layout import ResourceLayout, os_path
 from arkrogue.materials.context import material_directory, client_source
 from arkrogue.materials.catalog.data import Catalog, catalog_paths, only_topic
 from arkrogue.materials.verification import file_identity
@@ -213,6 +213,7 @@ class AssetManager:
         planning_cache=None,
         preparation_timings=None,
         conversion_session=None,
+        prepared_selection=None,
     ):
         from arkrogue.assets.conversion.selection import (
             bind_converted_sources,
@@ -230,11 +231,13 @@ class AssetManager:
                 planning_cache=planning_cache,
             )
             args.verifier = verifier
+            last_prepared = None
 
             def prepare_selected(plan):
+                nonlocal last_prepared
                 recover_material_additions(args.materials)
                 metrics = {}
-                prepared_plan, _, _, root = prepare_selection(
+                prepared_plan, paths, digest, root = prepare_selection(
                     plan,
                     args,
                     snapshot_sha256=plan["snapshot_sha256"],
@@ -245,14 +248,30 @@ class AssetManager:
                 )
                 receipt = json.loads((root / "prepared.json").read_bytes())
                 preparation_timings.update(metrics)
+                last_prepared = (paths, digest, root)
                 return bind_converted_sources(prepared_plan, receipt)
 
-            return BattlePlanningSession(
+            sealed = BattlePlanningSession(
                 args,
                 prepare_selected=prepare_selected
                 if preparation_timings is not None
                 else None,
             )(frozen_input)
+            if prepared_selection is not None and last_prepared is not None:
+                paths, digest, root = last_prepared
+                inv_path = os_path(args.materials / "resource-inventory.json")
+                prepared_selection.update(
+                    plan_id=sealed["plan_id"],
+                    selected_paths=paths,
+                    selection_digest=digest,
+                    store_root=root,
+                    store_stamp=file_identity(os_path(root / "prepared.json").stat()),
+                    manifest_sha256=sealed["source_manifest_sha256"],
+                    inventory_stamp=(
+                        file_identity(inv_path.stat()) if inv_path.exists() else None
+                    ),
+                )
+            return sealed
 
     def warm_planning(self, version, planning_cache, checkpoint):
         from arkrogue.materials.verification import FileVerifier
@@ -282,6 +301,7 @@ class AssetManager:
         loading_seconds=None,
         conversion_session=None,
         topic_id=None,
+        prepared_selection=None,
     ):
         from arkrogue.assets.conversion.battle_prep import _assemble as assemble
         from arkrogue.assets.conversion.public_service import prepare_public
@@ -342,6 +362,7 @@ class AssetManager:
             args.verify_all = verify_all
             args.checkpoint = checkpoint
             args.conversion_session = conversion_session
+            args.prepared_selection = prepared_selection
             args.resolved_battles = {hashlib.sha256(raw).hexdigest(): target}
             result = assemble(args, timings=loading_seconds)
             checkpoint()
@@ -660,29 +681,234 @@ class AssetManager:
             finally:
                 reader.close()
 
-    def needs_scene_pairs(self, version, *, include_ranges=False):
-        from arkrogue.assets.deploy.scene_pairs import has_valid_scene_pairs
-        from arkrogue.materials.catalog.range_templates import read_ranges
+    def _lookup_signed_table_meta(
+        self, materials, catalog, manifest_bytes, verifier, references, stems
+    ):
+        import re
+        import sqlite3
+        from arkrogue.assets.deploy.scene_pairs import (
+            SIGNED_TABLE_DIGEST_KIND,
+            signed_table_fact_key,
+        )
+        from arkrogue.core.client_version import METADATA_PATH
+        from arkrogue.core.layout import safe_path
+        from arkrogue.materials.catalog.store import PUBLIC_KEY_ASSET
+        from arkrogue.materials.inventory import merged_manifest, verify_file
 
-        with self._scene_pairs_source(version) as (raw, _, reader):
-            return not has_valid_scene_pairs(
+        manifest = merged_manifest(materials, manifest_bytes)
+        files = {row["path"]: row for row in manifest["files"]}
+        manifest_name = manifest.get("manifest_name")
+        if not manifest_name:
+            return None
+        original_index = "Arknights_Data/PersistentData/Bundles/" + manifest_name
+        for required in (METADATA_PATH, PUBLIC_KEY_ASSET, original_index):
+            row = files.get(required)
+            if row is None:
+                return None
+            verify_file(
+                safe_path(materials / "client", required),
+                row["size"],
+                row["sha256"],
+                verifier=verifier,
+            )
+        sig_sha = files[PUBLIC_KEY_ASSET]["sha256"]
+        original_index_sha = files[original_index]["sha256"]
+        res_path = (catalog / "resources.sqlite").resolve(strict=True)
+        with closing(sqlite3.connect(res_path.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            source = conn.execute("SELECT sha256 FROM source").fetchone()
+            if source is None or source["sha256"] != original_index_sha:
+                return None
+            resolved = {}
+            for stem in stems:
+                rows = conn.execute(
+                    "SELECT a.*, b.name AS bundle_name FROM assets a "
+                    "JOIN bundles b ON b.id=a.bundle_id "
+                    "WHERE a.logical_name >= ? AND a.logical_name < ? ORDER BY a.id",
+                    (stem, stem + "g"),
+                ).fetchall()
+                matches = [
+                    dict(r)
+                    for r in rows
+                    if r["logical_name"] == stem
+                    or re.fullmatch(re.escape(stem) + r"[0-9a-f]{6}", r["logical_name"])
+                ]
+                if len(matches) != 1:
+                    return None
+                asset = matches[0]
+                bundle = asset["bundle_name"]
+                relative = next(
+                    (
+                        prefix + bundle
+                        for prefix in (
+                            "Arknights_Data/PersistentData/Bundles/",
+                            "Arknights_Data/StreamingAssets/AB/Windows/",
+                        )
+                        if prefix + bundle in files
+                    ),
+                    None,
+                )
+                if relative is None:
+                    return None
+                bundle_row = files[relative]
+                verify_file(
+                    safe_path(materials / "client", relative),
+                    bundle_row["size"],
+                    bundle_row["sha256"],
+                    verifier=verifier,
+                )
+                fact_key = signed_table_fact_key(
+                    bundle_row["sha256"], relative, asset, sig_sha
+                )
+                meta = references.get(SIGNED_TABLE_DIGEST_KIND, fact_key)
+                if not (
+                    isinstance(meta, dict)
+                    and isinstance(meta.get("raw_sha256"), str)
+                    and isinstance(meta.get("bytes"), int)
+                ):
+                    return None
+                resolved[stem] = (relative, bundle_row["sha256"], meta)
+        return resolved
+
+    def _record_signed_table_digests(self, reference_key, reader, entries):
+        if reference_key is None or not entries:
+            return
+        from arkrogue.assets.deploy.scene_pairs import (
+            SIGNED_TABLE_DIGEST_KIND,
+            signed_table_fact_key,
+        )
+        from arkrogue.assets.planning.references import open_reference_index
+
+        to_record = []
+        sig_sha = reader.signature_source_sha256
+        for stem, source in entries:
+            asset, relative = reader.text_source(stem)
+            to_record.append(
+                (
+                    signed_table_fact_key(
+                        source["bundle_sha256"], relative, asset, sig_sha
+                    ),
+                    {
+                        "raw_sha256": source["sha256"],
+                        "bytes": source["bytes"],
+                        "path_id": source.get("path_id"),
+                    },
+                )
+            )
+        with open_reference_index(
+            self.layout.references, reference_key, batch_writes=True
+        ) as refs:
+            for fact_key, meta in to_record:
+                refs.put(SIGNED_TABLE_DIGEST_KIND, fact_key, meta)
+
+    def needs_scene_pairs(self, version, *, include_ranges=False):
+        from arkrogue.assets.deploy.scene_pairs import (
+            TABLE_NAME,
+            has_valid_scene_pairs,
+            has_valid_scene_pairs_by_digest,
+        )
+        from arkrogue.assets.planning.references import (
+            open_reference_index,
+            shared_reference_identity,
+        )
+        from arkrogue.materials.catalog.range_templates import read_ranges_by_digest
+        from arkrogue.materials.formats.signed_assets import verify_signature
+        from arkrogue.materials.verification import FileVerifier
+
+        materials, catalog = self.version_paths(version)
+        manifest_bytes = (materials / "manifest.json").read_bytes()
+        if hashlib.sha256(manifest_bytes).hexdigest() != version.manifest_sha256:
+            raise ValueError("场景复用映射的固定材料清单已变化")
+        reference_key = None
+        try:
+            reference_key = shared_reference_identity(
+                manifest_bytes, materials_dir=materials
+            )
+        except (KeyError, ValueError, FileNotFoundError):
+            reference_key = None
+        if reference_key is not None:
+            with (
+                self._cache_writing(),
+                FileVerifier(self.state) as verifier,
+                open_reference_index(self.layout.references, reference_key) as refs,
+            ):
+                table_cached = self._lookup_signed_table_meta(
+                    materials, catalog, manifest_bytes, verifier, refs, (TABLE_NAME,)
+                )
+                if table_cached is not None:
+                    table_rel, table_bundle_sha, table_meta = table_cached[TABLE_NAME]
+                    if not has_valid_scene_pairs_by_digest(
+                        self.layout,
+                        version,
+                        table_meta["raw_sha256"],
+                        table_bundle=table_rel,
+                        table_bundle_sha256=table_bundle_sha,
+                    ):
+                        return True
+                    if not include_ranges:
+                        return False
+                    range_cached = self._lookup_signed_table_meta(
+                        materials,
+                        catalog,
+                        manifest_bytes,
+                        verifier,
+                        refs,
+                        ("gamedata/excel/range_table",),
+                    )
+                    if range_cached is not None:
+                        _, _, range_meta = range_cached["gamedata/excel/range_table"]
+                        return not read_ranges_by_digest(
+                            self.layout, version, range_meta["raw_sha256"]
+                        )
+        with self._scene_pairs_source(version) as (raw, source, reader):
+            valid_pairs = has_valid_scene_pairs(
                 self.layout, version, raw, reader.public_key
-            ) or (include_ranges and not read_ranges(self.layout, version, reader))
+            )
+            recorded = [(TABLE_NAME, source)]
+            valid_ranges = True
+            if valid_pairs and include_ranges:
+                range_raw, range_source = reader.extract_text(
+                    "gamedata/excel/range_table"
+                )
+                verify_signature(range_raw, reader.public_key)
+                recorded.append(("gamedata/excel/range_table", range_source))
+                valid_ranges = bool(
+                    read_ranges_by_digest(self.layout, version, range_source["sha256"])
+                )
+            self._record_signed_table_digests(reference_key, reader, recorded)
+            return (not valid_pairs) or (include_ranges and not valid_ranges)
 
     def publish_scene_pairs(self, version, exported_path):
-        from arkrogue.assets.deploy.scene_pairs import publish_scene_pairs
-        from arkrogue.materials.catalog.range_templates import range_digest
+        from arkrogue.assets.deploy.scene_pairs import TABLE_NAME, publish_scene_pairs
+        from arkrogue.assets.planning.references import shared_reference_identity
+        from arkrogue.materials.formats.signed_assets import verify_signature
 
+        materials, _ = self.version_paths(version)
         with self._scene_pairs_source(version) as (raw, source, reader):
-            return publish_scene_pairs(
+            range_raw, range_source = reader.extract_text("gamedata/excel/range_table")
+            verify_signature(range_raw, reader.public_key)
+            published = publish_scene_pairs(
                 self.layout,
                 version,
                 source,
                 raw,
                 reader.public_key,
                 exported_path,
-                range_table_sha256=range_digest(reader),
+                range_table_sha256=range_source["sha256"],
             )
+            try:
+                reference_key = shared_reference_identity(
+                    (materials / "manifest.json").read_bytes(),
+                    materials_dir=materials,
+                )
+            except (KeyError, ValueError, FileNotFoundError):
+                reference_key = None
+            self._record_signed_table_digests(
+                reference_key,
+                reader,
+                [(TABLE_NAME, source), ("gamedata/excel/range_table", range_source)],
+            )
+            return published
 
     def deploy(
         self,

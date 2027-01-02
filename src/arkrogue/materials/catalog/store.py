@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import sqlite3
 import struct
@@ -255,11 +254,6 @@ class CatalogReader:
         self.manifest_bytes = manifest_path.read_bytes()
         self.manifest = merged_manifest(self.materials, self.manifest_bytes)
         records = self.manifest["files"]
-        encoded = json.dumps(
-            records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        ).encode()
-        if sha256(encoded) != self.manifest["files_digest_sha256"]:
-            raise ValueError("目录准备失败：固定材料清单摘要不符")
         self.files = {row["path"]: row for row in records}
         if len(self.files) != len(records):
             raise ValueError("目录准备失败：固定材料清单有重复路径")

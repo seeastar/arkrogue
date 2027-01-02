@@ -223,6 +223,120 @@ class AssetManagerTests(unittest.TestCase):
         self.assertEqual(third.catalog["marker"], 22)
         self.assertNotEqual(third.catalog_hash, first.catalog_hash)
 
+    def test_battle_planning_session_invalidates_tampered_cached_plan_id(self):
+        import hashlib
+        from arkrogue.assets.planning.mode_spec import SELECTION_VERSION
+        from arkrogue.assets.planning.request import (
+            ResourceRequest,
+            battle_identity,
+            bind_plan,
+        )
+        from arkrogue.assets.planning.requirements import requirements_identity
+        from arkrogue.assets.planning.session import BattlePlanningSession
+
+        _, root, catalog_dir = self.create_old_materials()
+        catalog_path = catalog_dir / "battle-catalog.json"
+        atomic_json(
+            catalog_path,
+            {"material_version": "v1", "operators": {}, "templates": {}, "modules": {}},
+        )
+        manifest_sha = hashlib.sha256((root / "manifest.json").read_bytes()).hexdigest()
+        catalog_sha = hashlib.sha256(catalog_path.read_bytes()).hexdigest()
+        frozen = {
+            "material_version": "v1",
+            "catalog_sha256": catalog_sha,
+            "source_manifest_sha256": manifest_sha,
+            "config_sha256": "1" * 64,
+            "operators": [],
+            "roguelike": {"topic_id": "rogue_6"},
+        }
+        identity = battle_identity(frozen)
+        req = requirements_identity(
+            frozen, {"operators": {}, "templates": {}, "modules": {}}
+        )
+        valid_plan = bind_plan(
+            {
+                "material_version": "v1",
+                "catalog_sha256": catalog_sha,
+                "source_manifest_sha256": manifest_sha,
+                "snapshot_sha256": identity,
+                "config_sha256": frozen["config_sha256"],
+                "selection_version": SELECTION_VERSION,
+                "requirements_sha256": req,
+                "roots": [],
+                "packages": [],
+                "issues": [],
+                "ready": True,
+            },
+            ResourceRequest("battle", catalog_sha, "rogue_6", battle_sha256=identity),
+        )
+        stored = ResourceLayout(self.state).plan(root.name, req)
+        atomic_json(stored, valid_plan)
+
+        replanned = []
+
+        def fake_planner(*_a, **_k):
+            replanned.append(True)
+            return valid_plan
+
+        args = SimpleNamespace(
+            catalog=catalog_path,
+            materials=root,
+            resources=catalog_dir / "resources.sqlite",
+            metadata=None,
+            python_tools=self.state,
+            codec_source=self.state,
+            client=None,
+            verifier=None,
+            planning_cache={},
+        )
+        session = BattlePlanningSession(args, planner=fake_planner)
+        reused = session(frozen)
+        self.assertEqual(replanned, [])
+        self.assertEqual(reused["plan_id"], valid_plan["plan_id"])
+
+        tampered = {**valid_plan, "roots": [{"tampered": True}]}
+        atomic_json(stored, tampered)
+        session(frozen)
+        self.assertEqual(replanned, [True])
+
+        # source_mtime_ns=None 与 sha256 尾随换行均违反 plan.schema.json，即使重算 plan_id 也必须拒绝缓存
+        from arkrogue.assets.planning.request import seal_plan
+
+        for bad_source in (
+            {
+                "path": str(root / "client/a.ab"),
+                "relative_path": "a.ab",
+                "bytes": 1,
+                "sha256": "a" * 64,
+                "fixed": True,
+                "source_mtime_ns": None,
+            },
+            {
+                "path": str(root / "client/a.ab"),
+                "relative_path": "a.ab",
+                "bytes": 1,
+                "sha256": "a" * 64 + "\n",
+                "fixed": True,
+            },
+        ):
+            bad_plan = seal_plan(
+                {
+                    **valid_plan,
+                    "packages": [
+                        {
+                            "name": "a.ab",
+                            "status": "verified_fixed_source",
+                            "source": bad_source,
+                        }
+                    ],
+                }
+            )
+            atomic_json(stored, bad_plan)
+            before = len(replanned)
+            session(frozen)
+            self.assertEqual(len(replanned), before + 1)
+
 
 if __name__ == "__main__":
     unittest.main()

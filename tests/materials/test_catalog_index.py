@@ -183,3 +183,20 @@ class CatalogIndexTests(unittest.TestCase):
         self.assertIsNone(
             reader.read_entry_by_key("Root", "entries", "key", "c", sorted_keys=True)
         )
+
+    def test_planner_row_skips_pair_decoding_when_marker_absent(self):
+        view, _ = self.open_index()
+        plain = {"entries": {"a": {"text": "普通字符串"}, "b": [1, 2, 3]}}
+        encoded_keys = {"nested": {1: {"$pairs": "字面值"}, "1": "字符串键"}}
+        view.save_planner_rows(
+            [
+                ("plain", ["digest", "plain"], plain),
+                ("pairs", ["digest", "pairs"], encoded_keys),
+            ]
+        )
+        with patch(
+            "arkrogue.materials.catalog.index_db._decode_pairs",
+            side_effect=AssertionError("unexpected recursive decode"),
+        ):
+            self.assertEqual(view.planner_row("plain", ["digest", "plain"]), plain)
+        self.assertEqual(view.planner_row("pairs", ["digest", "pairs"]), encoded_keys)

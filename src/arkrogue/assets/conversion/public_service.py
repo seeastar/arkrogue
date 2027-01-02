@@ -9,7 +9,7 @@ import time
 
 from arkrogue.core.runtime_paths import STATE
 from arkrogue.core.wire_ids import PREPARED_RESOURCES_SCHEMA
-from arkrogue.core.layout import ResourceLayout
+from arkrogue.core.layout import ResourceLayout, SafePathResolver
 from arkrogue.materials.context import material_directory
 from arkrogue.assets.planning.mode_spec import SELECTION_VERSION
 from arkrogue.assets.planning.request import ResourceRequest, bind_plan
@@ -65,7 +65,6 @@ def _reuse_services(directory, args, identity, progress, started, loading_second
     from arkrogue.assets.conversion.player_builder import (
         prepare as convert,
         selection_digest,
-        safe_path,
     )
     from arkrogue.assets.conversion.store import atomic_json, inventory_record
     from arkrogue.core.errors import DomainError
@@ -131,12 +130,13 @@ def _reuse_services(directory, args, identity, progress, started, loading_second
     ):
         return None
     progress("正在复用已准备资源")
+    resolve_store = SafePathResolver(resource.parent)
     missing = []
     for row in inventory["files"]:
         args.checkpoint()
         try:
             verify_file(
-                safe_path(resource.parent, row["path"]),
+                resolve_store(row["path"]),
                 row["bytes"],
                 row["sha256"],
                 verifier=args.verifier,
@@ -186,10 +186,11 @@ def _reuse_services(directory, args, identity, progress, started, loading_second
             )
             digest = _inventory_digest(inventory)
             data["store_id"] = inventory["store_id"]
+        resolve_converted = SafePathResolver(converted)
         for row in missing:
             args.checkpoint()
             verify_file(
-                safe_path(converted, row["path"]),
+                resolve_converted(row["path"]),
                 row["bytes"],
                 row["sha256"],
                 verifier=args.verifier,
@@ -285,6 +286,7 @@ def prepare_public(
                     (args.materials / "manifest.json").read_bytes(),
                     materials_dir=args.materials,
                 ),
+                batch_writes=True,
             )
         )
         make_planner = stack.enter_context(

@@ -379,6 +379,7 @@ def prepare_battle_input(
     frozen = ValidatedConfiguration.from_frozen(snapshot)
     plan_options = {} if planning_cache is None else {"planning_cache": planning_cache}
     loading_seconds = {}
+    prepared_selection = {}
     started = time.perf_counter()
     result = resolve(
         frozen.battle_input.read(),
@@ -388,6 +389,7 @@ def prepare_battle_input(
             progress=progress,
             preparation_timings=loading_seconds,
             conversion_session=conversion_session,
+            prepared_selection=prepared_selection,
             **plan_options,
         ),
     )
@@ -399,6 +401,8 @@ def prepare_battle_input(
     conversion_options = (
         {} if conversion_session is None else {"conversion_session": conversion_session}
     )
+    if prepared_selection:
+        conversion_options["prepared_selection"] = prepared_selection
     prepared = resources.prepare(
         version,
         result.battle,

@@ -15,6 +15,23 @@ TABLE_NAME = "gamedata/battle/battle_misc_table"
 EXPORT_SCHEMA = "arkrogue-runtime-scene-pairs-v1"
 CACHE_SCHEMA = "arkrogue-level-scene-pairs-v1"
 MISSING_CODE = "content.scene_pairs_missing"
+SIGNED_TABLE_DIGEST_KIND = "signed_table_raw_sha256"
+
+
+def signed_table_fact_key(
+    bundle_sha256: str,
+    relative_path: str,
+    asset: dict,
+    public_key_source_sha256: str,
+) -> list:
+    return [
+        bundle_sha256,
+        relative_path,
+        asset["logical_name"],
+        asset["original_path"],
+        asset.get("object_name"),
+        public_key_source_sha256,
+    ]
 
 
 def normalize_scene_pairs(raw_pairs) -> dict[str, str]:
@@ -111,17 +128,28 @@ def publish_scene_pairs(
     return path
 
 
-def load_scene_pairs(layout, version, raw_table, public_key) -> dict[str, str]:
-    verify_signature(raw_table, public_key)
+def load_scene_pairs_by_digest(
+    layout,
+    version,
+    table_raw_sha256: str,
+    *,
+    table_bundle: str | None = None,
+    table_bundle_sha256: str | None = None,
+) -> dict[str, str]:
+    identity = {
+        "schema": CACHE_SCHEMA,
+        "material_version": version.material_version,
+        "table_name": TABLE_NAME,
+        "table_raw_sha256": table_raw_sha256,
+    }
+    if table_bundle is not None:
+        identity["table_bundle"] = table_bundle
+    if table_bundle_sha256 is not None:
+        identity["table_bundle_sha256"] = table_bundle_sha256
     try:
         return _read_pairs(
             layout.scene_pairs(version.directory),
-            {
-                "schema": CACHE_SCHEMA,
-                "material_version": version.material_version,
-                "table_name": TABLE_NAME,
-                "table_raw_sha256": hashlib.sha256(raw_table).hexdigest(),
-            },
+            identity,
             cached=True,
         )
     except (FileNotFoundError, ValueError) as error:
@@ -131,6 +159,36 @@ def load_scene_pairs(layout, version, raw_table, public_key) -> dict[str, str]:
             phase="resource_planning",
             recovery="请先初始化当前版本的 Player 公共环境以导出场景复用映射",
         ) from error
+
+
+def load_scene_pairs(layout, version, raw_table, public_key) -> dict[str, str]:
+    verify_signature(raw_table, public_key)
+    return load_scene_pairs_by_digest(
+        layout, version, hashlib.sha256(raw_table).hexdigest()
+    )
+
+
+def has_valid_scene_pairs_by_digest(
+    layout,
+    version,
+    table_raw_sha256: str,
+    *,
+    table_bundle: str | None = None,
+    table_bundle_sha256: str | None = None,
+) -> bool:
+    try:
+        load_scene_pairs_by_digest(
+            layout,
+            version,
+            table_raw_sha256,
+            table_bundle=table_bundle,
+            table_bundle_sha256=table_bundle_sha256,
+        )
+    except DomainError as error:
+        if error.code != MISSING_CODE:
+            raise
+        return False
+    return True
 
 
 def has_valid_scene_pairs(layout, version, raw_table, public_key) -> bool:

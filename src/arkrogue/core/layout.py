@@ -3,15 +3,28 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
+import stat
 
 
 def os_path(path: Path | str) -> Path:
     """Attach the Win32 extended-length prefix when a Windows path nears MAX_PATH."""
-    candidate = Path(path)
+    candidate = path if isinstance(path, Path) else Path(path)
     if os.name != "nt":
         return candidate
     raw = os.fspath(candidate)
     if raw.startswith("\\\\?\\"):
+        return candidate
+    if (
+        3 <= len(raw) < 240
+        and raw[1] == ":"
+        and raw[2] == "\\"
+        and raw[0].isascii()
+        and raw[0].isalpha()
+        and "/" not in raw
+        and "\\." not in raw
+        and "\\\\" not in raw
+        and (len(raw) == 3 or not raw.endswith("\\"))
+    ):
         return candidate
     normalized = os.path.abspath(raw)
     if len(normalized) < 240:
@@ -29,7 +42,7 @@ def logical_path(path: Path | str) -> Path:
             return Path("\\\\" + raw[8:])
         if raw.startswith("\\\\?\\"):
             return Path(raw[4:])
-    return Path(raw)
+    return path if isinstance(path, Path) else Path(raw)
 
 
 def directory_name(value):
@@ -203,3 +216,49 @@ def safe_path(root: Path, relative: str) -> Path:
     if not target.is_relative_to(resolved_root):
         raise ValueError(f"材料路径越出指定目录：{relative}")
     return target
+
+
+class SafePathResolver:
+    """Resolve many paths under one fixed root without re-resolving shared parents."""
+
+    def __init__(self, root: Path):
+        self.root = logical_path(os_path(root).resolve())
+        self._parents: dict[tuple[str, ...], Path] = {(): self.root}
+
+    def __call__(self, relative: str) -> Path:
+        parts = PurePosixPath(relative)
+        if (
+            parts.is_absolute()
+            or ".." in parts.parts
+            or "\\" in relative
+            or ":" in relative
+        ):
+            raise ValueError(f"材料相对路径无效：{relative!r}")
+        if not parts.parts:
+            return self.root
+        parent_key = parts.parts[:-1]
+        parent = self._parents.get(parent_key)
+        if parent is None:
+            parent_io = os_path(self.root.joinpath(*parent_key))
+            parent = logical_path(parent_io.resolve())
+            if not parent.is_relative_to(self.root):
+                raise ValueError(f"材料路径越出指定目录：{relative}")
+            if os_path(parent).exists():
+                self._parents[parent_key] = parent
+        candidate = parent / parts.parts[-1]
+        try:
+            info = os.lstat(os_path(candidate))
+        except FileNotFoundError:
+            return candidate
+        except OSError:
+            pass
+        else:
+            if not stat.S_ISLNK(info.st_mode) and not (
+                getattr(info, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            ):
+                return candidate
+        target = logical_path(os_path(candidate).resolve())
+        if not target.is_relative_to(self.root):
+            raise ValueError(f"材料路径越出指定目录：{relative}")
+        return target

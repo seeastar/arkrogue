@@ -4921,6 +4921,570 @@ class ResourcePlanningTests(unittest.TestCase):
         self.assertIn(("effect", "vw0"), refs)
         self.assertNotIn(("effect", "vw_unused"), refs)
 
+    def test_script_resolver_prioritizes_in_degree_caches_and_persists(self):
+        from arkrogue.assets.planning.script_references import ScriptResolver
+
+        with temporary_directory() as temporary:
+            root = Path(temporary)
+            shared_file = root / "shared.bin"
+            local_file = root / "local.ab"
+            shared_file.write_bytes(b"shared")
+            local_file.write_bytes(b"local")
+
+            class FakeIndex:
+                def __init__(self):
+                    self.bundles = {
+                        1: {"name": "low_1.ab"},
+                        2: {"name": "low_2.ab"},
+                        100: {"name": "target.ab"},
+                        999: {"name": "shared_scripts.bin"},
+                    }
+                    self.dependencies = {
+                        100: [1, 2, 999],
+                        200: [999],
+                        201: [999],
+                        202: [999],
+                    }
+
+                def closure(self, roots):
+                    visited = set(roots)
+                    pending = list(roots)
+                    while pending:
+                        cur = pending.pop()
+                        for dep in self.dependencies.get(cur, ()):
+                            if dep not in visited:
+                                visited.add(dep)
+                                pending.append(dep)
+                    return sorted(visited)
+
+            bundle_calls = []
+
+            def lookup_bundle(name):
+                bundle_calls.append(name)
+                if name == "shared_scripts.bin":
+                    return {"path": str(shared_file), "sha256": "a" * 64}
+                if name == "target.ab":
+                    return {"path": str(local_file), "sha256": "b" * 64}
+                raise AssertionError(f"低入度无关包不应被读取：{name}")
+
+            unity_loads = []
+
+            def load_unity(raw):
+                unity_loads.append(raw)
+                if raw == b"shared":
+                    obj = SimpleNamespace(
+                        assets_file=SimpleNamespace(name="CAB-shared"),
+                        path_id=42,
+                        type=SimpleNamespace(name="MonoScript"),
+                        read_typetree=lambda: {
+                            "m_Namespace": "Torappu.Battle",
+                            "m_ClassName": "SimpleProjectile",
+                        },
+                    )
+                    return SimpleNamespace(objects=[obj])
+                local_obj = SimpleNamespace(
+                    assets_file=SimpleNamespace(name="CAB-local"),
+                    path_id=7,
+                    type=SimpleNamespace(name="MonoScript"),
+                    read_typetree=lambda: {
+                        "m_Namespace": "Local",
+                        "m_ClassName": "InlineScript",
+                    },
+                )
+                return SimpleNamespace(objects=[local_obj])
+
+            index = FakeIndex()
+            materials = SimpleNamespace(bundle=lookup_bundle)
+            unity = SimpleNamespace(load=load_unity)
+            owner = SimpleNamespace(
+                name="CAB-local",
+                externals=[SimpleNamespace(path="archive:/CAB-shared/CAB-shared")],
+            )
+            ref_path = root / "references.sqlite"
+            with open_reference_index(ref_path, "version") as references:
+                resolver = ScriptResolver(
+                    unity, index, materials, references=references
+                )
+                first = resolver.resolve(owner, {"m_FileID": 1, "m_PathID": 42}, 100)
+                second = resolver.resolve(owner, {"m_FileID": 1, "m_PathID": 42}, 100)
+                self.assertEqual(first, second)
+                self.assertEqual(
+                    first["resolved"]["data"]["m_ClassName"], "SimpleProjectile"
+                )
+                self.assertEqual(bundle_calls, ["shared_scripts.bin"])
+                self.assertEqual(unity_loads, [b"shared"])
+
+                inline = resolver.resolve(owner, {"m_FileID": 0, "m_PathID": 7}, 100)
+                self.assertEqual(
+                    inline["resolved"]["data"]["m_ClassName"], "InlineScript"
+                )
+                self.assertEqual(bundle_calls, ["shared_scripts.bin", "target.ab"])
+
+            with open_reference_index(ref_path, "version") as references:
+                failing_unity = SimpleNamespace(
+                    load=Mock(side_effect=AssertionError("应命中持久化脚本索引"))
+                )
+                reopened = ScriptResolver(
+                    failing_unity, index, materials, references=references
+                )
+                cached = reopened.resolve(owner, {"m_FileID": 1, "m_PathID": 42}, 100)
+                self.assertEqual(
+                    cached["resolved"]["data"]["m_ClassName"], "SimpleProjectile"
+                )
+
+    def test_asset_fact_reuses_official_md5_mapping_without_rehashing(self):
+        with temporary_directory() as temporary:
+            ref_path = Path(temporary) / "references.sqlite"
+            index = SimpleNamespace(bundles={1: {"name": "official.ab"}})
+            asset = {
+                "bundle_id": 1,
+                "logical_name": "battle/prefabs/effects/sample",
+                "original_path": "dyn/sample.prefab",
+            }
+            full_calls = []
+
+            class FakeMaterials:
+                official_client = Path(temporary)
+                manifest_sha256 = "m" * 64
+                fixed = False
+
+                def bundle(self, name, *, defer_official=False):
+                    if self.fixed:
+                        return {"sha256": "f" * 64, "fixed": True}
+                    if defer_official:
+                        return {
+                            "sha256": None,
+                            "fixed": False,
+                            "bytes": 128,
+                            "official_md5": "d" * 32,
+                        }
+                    full_calls.append(name)
+                    return {"sha256": "f" * 64, "fixed": False}
+
+            materials = FakeMaterials()
+            with open_reference_index(ref_path, "version") as references:
+                first = Planner(
+                    {}, {}, index, materials, None, None, "key", references=references
+                )
+                read = Mock(return_value={"objects": 1, "complete": True})
+                self.assertEqual(
+                    first.asset_fact("references", asset, read),
+                    {"objects": 1, "complete": True},
+                )
+                self.assertEqual(full_calls, ["official.ab"])
+                self.assertEqual(read.call_count, 1)
+
+            with open_reference_index(ref_path, "version") as references:
+                second = Planner(
+                    {}, {}, index, materials, None, None, "key", references=references
+                )
+                unexpected = Mock(side_effect=AssertionError("应直接命中引用缓存"))
+                self.assertEqual(
+                    second.asset_fact("references", asset, unexpected),
+                    {"objects": 1, "complete": True},
+                )
+                self.assertEqual(full_calls, ["official.ab"])
+
+                materials.fixed = True
+                third = Planner(
+                    {}, {}, index, materials, None, None, "key", references=references
+                )
+                self.assertEqual(
+                    third.asset_fact("references", asset, unexpected),
+                    {"objects": 1, "complete": True},
+                )
+
+    def test_level_scene_pairs_reuses_verified_digest_without_extracting_bundle(self):
+        from arkrogue.assets.deploy.scene_pairs import (
+            EXPORT_SCHEMA,
+            TABLE_NAME,
+            publish_scene_pairs,
+        )
+        from arkrogue.core.layout import ResourceLayout
+        from tests.materials.test_signed_assets import sign, signing_key
+
+        private_key, public_key = signing_key()
+        raw = sign(private_key, b"battle misc table")
+        with temporary_directory() as temporary:
+            state = Path(temporary)
+            layout = ResourceLayout(state)
+            version_dir = "26-12-23-16-38-06-15908684--" + "a" * 24
+            materials_dir = layout.materials(version_dir)
+            materials_dir.mkdir(parents=True)
+            exported = layout.staging / "scene-pairs.json"
+            atomic_json(
+                exported,
+                {
+                    "schema": EXPORT_SCHEMA,
+                    "material_version": "26-12-23-16-38-06-15908684",
+                    "pairs": {"level_a": "scene_a"},
+                },
+            )
+            table_source = {
+                "logical_name": TABLE_NAME,
+                "original_path": "dyn/battle_misc_table.bytes",
+                "bundle_id": 7,
+                "relative_path": "Arknights_Data/StreamingAssets/AB/Windows/misc.ab",
+                "bundle_sha256": "c" * 64,
+                "path_id": 99,
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+            publish_scene_pairs(
+                layout,
+                SimpleNamespace(
+                    directory=version_dir,
+                    material_version="26-12-23-16-38-06-15908684",
+                ),
+                table_source,
+                raw,
+                public_key,
+                exported,
+            )
+            asset = {
+                "logical_name": TABLE_NAME,
+                "original_path": table_source["original_path"],
+                "bundle_id": 7,
+                "object_name": "battle_misc_table",
+            }
+            materials = SimpleNamespace(
+                root=materials_dir,
+                manifest={"hot_update_version": "26-12-23-16-38-06-15908684"},
+                verify=lambda rel: {"sha256": table_source["bundle_sha256"]},
+            )
+            table_reader = SimpleNamespace(
+                signature_source_sha256="s" * 64,
+                text_source=lambda stem: (asset, table_source["relative_path"]),
+                extract_text=Mock(return_value=(raw, table_source)),
+            )
+            ref_path = layout.references
+            with open_reference_index(ref_path, "version") as references:
+                first = Planner(
+                    {},
+                    {},
+                    None,
+                    materials,
+                    None,
+                    None,
+                    public_key,
+                    table_reader=table_reader,
+                    references=references,
+                )
+                self.assertEqual(first.level_scene_pairs(), {"level_a": "scene_a"})
+                table_reader.extract_text.assert_called_once_with(TABLE_NAME)
+
+            table_reader_cached = SimpleNamespace(
+                signature_source_sha256="s" * 64,
+                text_source=lambda stem: (asset, table_source["relative_path"]),
+                extract_text=Mock(side_effect=AssertionError("不应触发 extract_text")),
+            )
+            with open_reference_index(ref_path, "version") as references:
+                second = Planner(
+                    {},
+                    {},
+                    None,
+                    materials,
+                    None,
+                    None,
+                    Mock(side_effect=AssertionError("不应读取公钥")),
+                    table_reader=table_reader_cached,
+                    references=references,
+                )
+                self.assertEqual(second.level_scene_pairs(), {"level_a": "scene_a"})
+                self.assertEqual(
+                    second.table_sources[-1]["sha256"], table_source["sha256"]
+                )
+
+    def test_scene_default_icon_reuses_reference_index_without_loading_scene(self):
+        with temporary_directory() as temporary:
+            ref_path = Path(temporary) / "references.sqlite"
+            scene_asset = {
+                "bundle_id": 1,
+                "logical_name": "scenes/test/test",
+                "original_path": "scenes/test/test.unity",
+            }
+            missing_asset = {
+                "bundle_id": 2,
+                "logical_name": "arts/[pack]common/missing",
+                "original_path": "arts/missing.png",
+            }
+            index = SimpleNamespace(
+                bundles={1: {"name": "scene.ab"}, 2: {"name": "common.ab"}},
+                asset=lambda name: (
+                    scene_asset if name == "scenes/test/test" else missing_asset
+                ),
+            )
+            materials = SimpleNamespace(
+                manifest_sha256="m" * 64,
+                bundle=lambda name: {
+                    "sha256": ("1" * 64 if name == "scene.ab" else "2" * 64)
+                },
+            )
+            icon_ref = {
+                "logical_name": "arts/[pack]common/missing",
+                "scene": "scenes/test/test",
+                "art_collection_path_id": 10,
+                "sprite_path_id": 20,
+                "texture_path_id": 30,
+            }
+            with open_reference_index(ref_path, "version") as references:
+                first_objects = SimpleNamespace(
+                    default_icon=Mock(return_value=icon_ref)
+                )
+                first = Planner(
+                    {},
+                    {},
+                    index,
+                    materials,
+                    first_objects,
+                    None,
+                    "key",
+                    references=references,
+                )
+                first.scene_name = "scenes/test/test"
+                first.scene_default_icon()
+                first_objects.default_icon.assert_called_once_with(scene_asset)
+
+            with open_reference_index(ref_path, "version") as references:
+                second_objects = SimpleNamespace(
+                    default_icon=Mock(side_effect=AssertionError("应命中默认图缓存"))
+                )
+                second = Planner(
+                    {},
+                    {},
+                    index,
+                    materials,
+                    second_objects,
+                    None,
+                    "key",
+                    references=references,
+                )
+                second.scene_name = "scenes/test/test"
+                second.scene_default_icon()
+                self.assertEqual(second.default_icon_reference, icon_ref)
+
+    def test_template_table_registers_python_tools_before_importing_bson(self):
+        import sys
+
+        with temporary_directory() as temporary:
+            tools_dir = Path(temporary) / "python-tools"
+            tools_dir.mkdir()
+            resolved_tools = str(tools_dir.resolve())
+            index = SimpleNamespace(
+                bundles={1: {"name": "templates.ab"}},
+                asset=lambda name: {"bundle_id": 1, "logical_name": name},
+            )
+            materials = SimpleNamespace(bundle=lambda name: {"sha256": "t" * 64})
+            objects = SimpleNamespace(text=lambda asset: b"raw-bson")
+            table_reader = SimpleNamespace(_unity_options=(tools_dir, None))
+            planner = Planner(
+                {},
+                {},
+                index,
+                materials,
+                objects,
+                None,
+                "key",
+                table_reader=table_reader,
+            )
+            fake_bson = SimpleNamespace(
+                BSON=lambda raw: SimpleNamespace(decode=lambda: {"tpl": {"raw": raw}})
+            )
+            original_path = list(sys.path)
+            try:
+                sys.path[:] = [p for p in sys.path if p != resolved_tools]
+                with patch.dict(sys.modules, {"bson": fake_bson}):
+                    data = planner.template_table()
+                self.assertIn(resolved_tools, sys.path)
+                self.assertEqual(data, {"tpl": {"raw": b"raw-bson"}})
+            finally:
+                sys.path[:] = original_path
+
+    def test_locate_caches_container_index_per_bundle(self):
+        first = SimpleNamespace(path_id=10, type=SimpleNamespace(name="GameObject"))
+        second = SimpleNamespace(path_id=20, type=SimpleNamespace(name="GameObject"))
+        assets_file = SimpleNamespace(objects={10: first, 20: second})
+        read_container = Mock(
+            return_value={
+                "m_Container": [
+                    ["dyn/first.prefab", {"asset": {"m_FileID": 0, "m_PathID": 10}}],
+                    ["dyn/second.prefab", {"asset": {"m_FileID": 0, "m_PathID": 20}}],
+                    ["dyn/external.prefab", {"asset": {"m_FileID": 1, "m_PathID": 30}}],
+                ]
+            }
+        )
+        bundle_obj = SimpleNamespace(
+            class_id=142,
+            type=SimpleNamespace(name="AssetBundle"),
+            assets_file=assets_file,
+            read_typetree=read_container,
+        )
+        other_obj = SimpleNamespace(
+            class_id=1,
+            type=SimpleNamespace(name="GameObject"),
+            assets_file=assets_file,
+            read_typetree=Mock(side_effect=AssertionError("非 AssetBundle 不应读取")),
+        )
+        loaded = SimpleNamespace(objects=[other_obj, bundle_obj])
+        index = SimpleNamespace(bundles={1: {"name": "pack.ab"}})
+        materials = SimpleNamespace(bundle=lambda _name: {"path": "pack.ab"})
+        reader = ObjectReader(
+            SimpleNamespace(load=lambda _raw: loaded),
+            index,
+            materials,
+        )
+        with patch.object(Path, "read_bytes", lambda _p: b"bytes"):
+            self.assertIs(
+                reader.locate(
+                    {
+                        "bundle_id": 1,
+                        "logical_name": "first",
+                        "original_path": "dyn/first.prefab",
+                    }
+                ),
+                first,
+            )
+            self.assertIs(
+                reader.locate(
+                    {
+                        "bundle_id": 1,
+                        "logical_name": "second",
+                        "original_path": "dyn/second.prefab",
+                    }
+                ),
+                second,
+            )
+            with self.assertRaisesRegex(ValueError, "不是当前包内对象"):
+                reader.locate(
+                    {
+                        "bundle_id": 1,
+                        "logical_name": "ext",
+                        "original_path": "dyn/external.prefab",
+                    }
+                )
+        read_container.assert_called_once()
+
+    def test_scan_groups_pending_assets_by_bundle_id(self):
+        scanned = []
+        objects = SimpleNamespace(
+            graph=lambda asset: (scanned.append(asset["logical_name"]), iter(()))[1]
+        )
+        planner = Planner({}, {}, None, None, objects, Path("unused"), "unused")
+        for name, bundle_id in (("a1", 1), ("b1", 2), ("a2", 1), ("b2", 2)):
+            planner.roots[name] = {
+                "logical_name": name,
+                "original_path": f"{name}.prefab",
+                "bundle_id": bundle_id,
+            }
+            planner.pending.append(name)
+        planner.scan()
+        self.assertEqual(scanned, ["a1", "a2", "b1", "b2"])
+
+    def test_planning_environment_rebinds_and_clears_cached_reader_verifier(self):
+        from arkrogue.assets.planning.planner import (
+            close_planning_cache,
+            planning_environment,
+        )
+
+        with temporary_directory() as temporary:
+            root = Path(temporary)
+            materials_dir = root / "materials" / "v1"
+            client = materials_dir / "client"
+            for rel in (
+                "Arknights_Data/il2cpp_data/Metadata/global-metadata.dat",
+                "Arknights_Data/sharedassets0.assets",
+                "Arknights_Data/PersistentData/Bundles/res.idx",
+            ):
+                p = client / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"x")
+            manifest = materials_dir / "manifest.json"
+            manifest.write_text(
+                json.dumps({"manifest_name": "res.idx"}), encoding="utf-8"
+            )
+            resources = root / "resources.sqlite"
+            resources.write_bytes(b"db")
+            catalog_path = root / "battle-catalog.json"
+            catalog_path.write_text("{}", encoding="utf-8")
+
+            fake_materials = SimpleNamespace(
+                manifest_path=manifest,
+                client=client,
+                manifest={"manifest_name": "res.idx"},
+            )
+            created_tables = []
+
+            class FakeCatalogReader:
+                def __init__(self, *_a, verifier=None, **_k):
+                    self._verifier = verifier
+                    self.sources = {"resource_index": {"sha256": "r" * 64}}
+                    self.public_key = "pk"
+                    self.unity = None
+                    created_tables.append(self)
+
+                def release_bundles(self):
+                    pass
+
+                def close(self):
+                    pass
+
+            class FakeResourceIndex:
+                def __init__(self, *_a, **_k):
+                    self.connection = SimpleNamespace(close=lambda: None)
+
+            reuse = {}
+            v1 = SimpleNamespace(name="v1")
+            v2 = SimpleNamespace(name="v2")
+            try:
+                with (
+                    patch(
+                        "arkrogue.assets.planning.planner.Materials",
+                        return_value=fake_materials,
+                    ),
+                    patch(
+                        "arkrogue.materials.catalog.store.CatalogReader",
+                        FakeCatalogReader,
+                    ),
+                    patch(
+                        "arkrogue.assets.planning.planner.ResourceIndex",
+                        FakeResourceIndex,
+                    ),
+                ):
+                    with planning_environment(
+                        resources,
+                        materials_dir,
+                        None,
+                        root,
+                        root,
+                        None,
+                        reuse,
+                        None,
+                        v1,
+                        keep_readers=True,
+                        catalog_path=catalog_path,
+                    ):
+                        self.assertIs(created_tables[0]._verifier, v1)
+                    self.assertIsNone(created_tables[0]._verifier)
+
+                    with planning_environment(
+                        resources,
+                        materials_dir,
+                        None,
+                        root,
+                        root,
+                        None,
+                        reuse,
+                        None,
+                        v2,
+                        keep_readers=True,
+                        catalog_path=catalog_path,
+                    ):
+                        self.assertEqual(len(created_tables), 1)
+                        self.assertIs(created_tables[0]._verifier, v2)
+                    self.assertIsNone(created_tables[0]._verifier)
+            finally:
+                close_planning_cache(reuse)
+
 
 if __name__ == "__main__":
     unittest.main()

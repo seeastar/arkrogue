@@ -1,6 +1,7 @@
 """Plan the resources of an already frozen battle, reusing valid selections."""
 
 import json
+import re
 from pathlib import Path
 from arkrogue.core.layout import ResourceLayout
 from arkrogue.core.layout import os_path
@@ -10,8 +11,9 @@ from arkrogue.assets.planning.request import (
     PLAN_SCHEMA,
     ResourceRequest,
     bind_plan,
+    checksum,
     complete_plan,
-    seal_plan,
+    is_validated_plan_id,
     battle_identity,
 )
 from arkrogue.assets.conversion.store import atomic_json
@@ -21,6 +23,38 @@ from arkrogue.assets.planning.planner import (
     plan_snapshot,
     sha256,
 )
+
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _valid_cached_package(row):
+    if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+        return False
+    if row.get("status") not in ("verified_fixed_source", "available_not_fixed"):
+        return False
+    source = row.get("source")
+    if not isinstance(source, dict):
+        return False
+    path = source.get("path")
+    relative = source.get("relative_path")
+    size = source.get("bytes")
+    digest = source.get("sha256")
+    fixed = source.get("fixed")
+    has_mtime = "source_mtime_ns" in source
+    mtime = source.get("source_mtime_ns")
+    return (
+        isinstance(path, str)
+        and bool(path)
+        and isinstance(relative, str)
+        and bool(relative)
+        and type(size) is int
+        and size >= 0
+        and isinstance(digest, str)
+        and _HEX64.fullmatch(digest) is not None
+        and type(fixed) is bool
+        and (not has_mtime or (type(mtime) is int and mtime >= 0))
+    )
 
 
 class BattlePlanningSession:
@@ -60,11 +94,18 @@ class BattlePlanningSession:
         if stored.exists():
             cached = json.loads(stored.read_bytes())
             if (
-                cached.get("schema") == PLAN_SCHEMA
+                isinstance(cached, dict)
+                and cached.get("schema") == PLAN_SCHEMA
                 and cached.get("selection_version") == SELECTION_VERSION
                 and cached.get("requirements_sha256") == requirement
                 and cached.get("catalog_sha256") == catalog_hash
                 and cached.get("source_manifest_sha256") == manifest_hash
+                and isinstance(cached.get("plan_id"), str)
+                and cached["plan_id"]
+                == checksum(
+                    {key: value for key, value in cached.items() if key != "plan_id"}
+                )
+                and isinstance(cached.get("packages"), list)
                 and complete_plan(cached)
             ):
                 fixed = []
@@ -73,6 +114,9 @@ class BattlePlanningSession:
                 if official_root is not None and not official_root.is_dir():
                     official_root = None
                 for row in cached["packages"]:
+                    if not _valid_cached_package(row):
+                        valid = False
+                        break
                     source = row["source"]
                     path = Path(source["path"])
                     if source["fixed"]:
@@ -111,6 +155,8 @@ class BattlePlanningSession:
                             battle_resource_mode(frozen),
                             battle_sha256=identity,
                         ),
+                        copy_plan=False,
+                        trust_packages=True,
                     )
         plan = self.plan_snapshot(
             frozen,
@@ -133,19 +179,47 @@ class BattlePlanningSession:
                 else {}
             ),
         )
+        plan_id = plan.get("plan_id") if isinstance(plan, dict) else None
+        already_validated = False
+        if isinstance(plan_id, str) and is_validated_plan_id(plan_id):
+            try:
+                already_validated = plan_id == checksum(
+                    {key: value for key, value in plan.items() if key != "plan_id"}
+                )
+            except TypeError:
+                already_validated = False
         plan = bind_plan(
-            plan,
+            {
+                **plan,
+                "selection_version": SELECTION_VERSION,
+                "requirements_sha256": requirement,
+            }
+            if already_validated
+            else plan,
             ResourceRequest(
                 "battle",
                 catalog_hash,
                 battle_resource_mode(frozen),
                 battle_sha256=identity,
             ),
+            copy_plan=not already_validated,
+            trust_packages=already_validated,
         )
-        plan.update(
-            selection_version=SELECTION_VERSION, requirements_sha256=requirement
-        )
-        seal_plan(plan)
+        if not already_validated:
+            plan.update(
+                selection_version=SELECTION_VERSION, requirements_sha256=requirement
+            )
+            plan = bind_plan(
+                plan,
+                ResourceRequest(
+                    "battle",
+                    catalog_hash,
+                    battle_resource_mode(frozen),
+                    battle_sha256=identity,
+                ),
+                copy_plan=False,
+                trust_packages=True,
+            )
         if plan["complete"]:
             atomic_json(stored, plan)
         return plan

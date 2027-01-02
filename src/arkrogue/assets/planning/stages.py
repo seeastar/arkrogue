@@ -485,6 +485,7 @@ class StagesPlanningMixin:
         if assets_many is not None:
             assets_many(root["logical_name"] for root in roots)
         lookup_bundle = self.materials.bundle
+        defer_official = getattr(self.materials, "official_client", None) is not None
         checked_bundles: dict[int, bool] = {}
         missing_packages: set[str] = set()
         for root in roots:
@@ -500,7 +501,10 @@ class StagesPlanningMixin:
                 package = self.index.bundles[bundle_id]["name"]
                 if bundle_id not in checked_bundles:
                     try:
-                        lookup_bundle(package)
+                        if defer_official:
+                            lookup_bundle(package, defer_official=True)
+                        else:
+                            lookup_bundle(package)
                     except FileNotFoundError:
                         missing_packages.add(package)
                         checked_bundles[bundle_id] = False

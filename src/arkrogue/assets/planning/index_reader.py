@@ -166,13 +166,20 @@ def walk_strings(value, path="", *, skip_db_buffs=False):
 
 class ObjectReader(MaterialObjectReader):
     def __init__(self, reader, index, materials, cache=None, **options):
+        references = options.pop("references", None)
+        script_cache = options.pop("script_cache", None)
         super().__init__(
             reader,
             index,
             materials,
             cache,
             scripts=ScriptResolver(
-                reader, index, materials, reader_factory=options.get("reader_factory")
+                reader,
+                index,
+                materials,
+                reader_factory=options.get("reader_factory"),
+                references=references,
+                script_cache=script_cache,
             ),
             **options,
         )

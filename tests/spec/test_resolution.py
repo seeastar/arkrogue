@@ -83,6 +83,31 @@ class ResolutionTests(unittest.TestCase):
         self.assertEqual(result.diagnostics[0].code, "content.plan_identity_mismatch")
         self.assertIsNone(result.battle)
 
+    def test_validated_plan_id_skips_duplicate_plan_validation_but_rejects_tampering(
+        self,
+    ):
+        snapshot, _ = compile_configuration(self.raw_document, self.catalog)
+        plan = self.plan(snapshot)
+        with patch(
+            "arkrogue.core.contracts.validate",
+            side_effect=AssertionError(
+                "已校验 plan_id 不应重复走完整 plan.schema.json"
+            ),
+        ):
+            result = resolve(snapshot, lambda _: plan)
+        self.assertEqual(result.status, "ready")
+
+        tampered = self.plan(snapshot)
+        tampered["packages"].append({"bad": True})
+        rejected = resolve(snapshot, lambda _: tampered)
+        self.assertEqual(rejected.status, "failed")
+        self.assertEqual(rejected.diagnostics[0].code, "content.plan_invalid")
+
+        non_json = {**self.plan(snapshot), "packages": [{1, 2}]}
+        non_json_result = resolve(snapshot, lambda _: non_json)
+        self.assertEqual(non_json_result.status, "failed")
+        self.assertEqual(non_json_result.diagnostics[0].code, "content.plan_invalid")
+
 
 class DiagnosticTests(unittest.TestCase):
     def test_shared_factory_keeps_fallback_guidance_independent_of_business_phase(self):

@@ -33,7 +33,13 @@ from arkrogue.assets.planning.consumers import (
 )
 from arkrogue.assets.planning.request import checksum
 from arkrogue.assets.planning.rune_blackboard import read_blackboard
-from arkrogue.assets.deploy.scene_pairs import TABLE_NAME, load_scene_pairs
+from arkrogue.assets.deploy.scene_pairs import (
+    SIGNED_TABLE_DIGEST_KIND,
+    TABLE_NAME,
+    load_scene_pairs,
+    load_scene_pairs_by_digest,
+    signed_table_fact_key,
+)
 
 import hashlib
 import json
@@ -124,6 +130,7 @@ class Planner(
         self.metadata, self._public_key = metadata, public_key
         self.keyed_readers = {}
         self.pending_facts = {}
+        self._bundle_fact_digests: dict[int, str] = {}
         self.table_reader = table_reader
         self.references = references
         self.progress = progress or (lambda _: None)
@@ -176,12 +183,35 @@ class Planner(
     def service_table(self, stem, reason):
         self.add(self.index.table_name(stem), reason)
 
+    def _asset_fact_digest(self, asset):
+        bundle_id = asset["bundle_id"]
+        cached = self._bundle_fact_digests.get(bundle_id)
+        if cached is not None:
+            return cached
+        bundle = self.index.bundles[bundle_id]["name"]
+        if getattr(self.materials, "official_client", None) is not None:
+            source = self.materials.bundle(bundle, defer_official=True)
+            digest = source["sha256"]
+            if digest is None:
+                declared = (source.get("official_md5") or "").lower()
+                if len(declared) == 32 and self.references is not None:
+                    digest = self.references.resolve(
+                        "official_bundle_sha256",
+                        [declared, source["bytes"]],
+                        lambda: self.materials.bundle(bundle)["sha256"],
+                    )
+                else:
+                    digest = self.materials.bundle(bundle)["sha256"]
+        else:
+            digest = self.materials.bundle(bundle)["sha256"]
+        self._bundle_fact_digests[bundle_id] = digest
+        return digest
+
     def asset_fact(self, kind, asset, read, *, complete=None):
         if self.references is None:
             return read()
-        bundle = self.index.bundles[asset["bundle_id"]]["name"]
-        source = self.materials.bundle(bundle)
-        key = [source["sha256"], asset["logical_name"], asset["original_path"]]
+        digest = self._asset_fact_digest(asset)
+        key = [digest, asset["logical_name"], asset["original_path"]]
         if kind == "references":
             # Dynamic scans resolve external scripts through this version's index.
             key.extend((self.materials.manifest_sha256, SELECTION_VERSION))
@@ -431,25 +461,77 @@ class Planner(
         stem = TABLE_NAME
         if stem not in self.tables:
             if stem not in self.scene_table_cache:
-                raw, source = self.table_reader.extract_text(stem)
                 version = SimpleNamespace(
                     directory=self.materials.root.name,
                     material_version=self.materials.manifest["hot_update_version"],
                 )
-                pairs = load_scene_pairs(
-                    ResourceLayout(self.materials.root.parents[1]),
-                    version,
-                    raw,
-                    self.public_key,
-                )
-                self.scene_table_cache[stem] = (
-                    pairs,
-                    {
-                        **source,
-                        "signature_verified": True,
-                        "encoding": "runtime-cache/RSA-MD5",
-                    },
-                )
+                layout = ResourceLayout(self.materials.root.parents[1])
+                fact_key = None
+                asset = None
+                relative = None
+                source_file = None
+                if self.references is not None and hasattr(
+                    self.table_reader, "text_source"
+                ):
+                    asset, relative = self.table_reader.text_source(stem)
+                    source_file = self.materials.verify(relative)
+                    fact_key = signed_table_fact_key(
+                        source_file["sha256"],
+                        relative,
+                        asset,
+                        self.table_reader.signature_source_sha256,
+                    )
+                    cached_meta = self.references.get(
+                        SIGNED_TABLE_DIGEST_KIND, fact_key
+                    )
+                    if (
+                        isinstance(cached_meta, dict)
+                        and isinstance(cached_meta.get("raw_sha256"), str)
+                        and isinstance(cached_meta.get("bytes"), int)
+                    ):
+                        pairs = load_scene_pairs_by_digest(
+                            layout,
+                            version,
+                            cached_meta["raw_sha256"],
+                            table_bundle=relative,
+                            table_bundle_sha256=source_file["sha256"],
+                        )
+                        self.scene_table_cache[stem] = (
+                            pairs,
+                            {
+                                "logical_name": asset["logical_name"],
+                                "original_path": asset["original_path"],
+                                "bundle_id": asset["bundle_id"],
+                                "relative_path": relative,
+                                "bundle_sha256": source_file["sha256"],
+                                "path_id": cached_meta.get("path_id"),
+                                "bytes": cached_meta["bytes"],
+                                "sha256": cached_meta["raw_sha256"],
+                                "signature_verified": True,
+                                "encoding": "runtime-cache/RSA-MD5",
+                            },
+                        )
+                if stem not in self.scene_table_cache:
+                    raw, source = self.table_reader.extract_text(stem)
+                    pairs = load_scene_pairs(layout, version, raw, self.public_key)
+                    if fact_key is not None:
+                        self.references.put(
+                            SIGNED_TABLE_DIGEST_KIND,
+                            fact_key,
+                            {
+                                "raw_sha256": source["sha256"],
+                                "bytes": source["bytes"],
+                                "path_id": source.get("path_id"),
+                            },
+                        )
+                    self.scene_table_cache[stem] = (
+                        pairs,
+                        {
+                            **source,
+                            "signature_verified": True,
+                            "encoding": "runtime-cache/RSA-MD5",
+                        },
+                    )
             value, source = self.scene_table_cache[stem]
             self.tables[stem] = value
             self.table_sources.append(source)
@@ -459,6 +541,11 @@ class Planner(
         if self.templates is None:
             # Converter8 is unsigned BSON. Only decode data, never instantiate
             # its $type declarations or select unrelated templates.
+            unity_options = getattr(self.table_reader, "_unity_options", None)
+            if unity_options:
+                from arkrogue.materials.formats.unity_reader import ensure_python_tools
+
+                ensure_python_tools(unity_options[0])
             from bson import BSON
 
             name = "gamedata/battle/buff_template_data"
@@ -666,9 +753,24 @@ class Planner(
         if self.scene_name is None:
             raise ValueError("缺少当前场景，不能核对原版默认图")
         if self.default_icon_reference is None:
-            self.default_icon_reference = self.objects.default_icon(
-                self.index.asset(self.scene_name)
-            )
+            scene_asset = self.index.asset(self.scene_name)
+            if self.references is not None and self.materials is not None:
+                scene_digest = self._asset_fact_digest(scene_asset)
+                missing_asset = self.index.asset("arts/[pack]common/missing")
+                missing_digest = self._asset_fact_digest(missing_asset)
+                self.default_icon_reference = self.fact(
+                    "scene_default_icon_v1",
+                    [
+                        scene_digest,
+                        missing_digest,
+                        scene_asset["logical_name"],
+                        scene_asset["original_path"],
+                        self.materials.manifest_sha256,
+                    ],
+                    lambda: self.objects.default_icon(scene_asset),
+                )
+            else:
+                self.default_icon_reference = self.objects.default_icon(scene_asset)
         self.add(
             self.default_icon_reference["logical_name"],
             "ArtCollection._defaultIcon original fallback",
@@ -691,11 +793,22 @@ class Planner(
             raise ValueError("Hub键值长度或唯一性不符")
         return dict(zip(keys, values))
 
+    def _pop_pending(self, preferred_bundle_id):
+        if preferred_bundle_id is not None and len(self.pending) > 1:
+            for index, candidate in enumerate(self.pending):
+                if self.roots[candidate].get("bundle_id") == preferred_bundle_id:
+                    if index == 0:
+                        return self.pending.popleft()
+                    del self.pending[index]
+                    return candidate
+        return self.pending.popleft()
+
     def scan(self, checkpoint=None):
+        last_bundle_id = None
         while self.pending:
             if checkpoint is not None:
                 checkpoint()
-            name = self.pending.popleft()
+            name = self._pop_pending(last_bundle_id)
             asset = self.roots[name]
             scene = name.startswith("scenes/")
             if not scene and not asset["original_path"].lower().endswith(
@@ -708,6 +821,7 @@ class Planner(
                 "hub" in name or name.endswith("template_holder")
             ):
                 continue
+            last_bundle_id = asset.get("bundle_id")
             try:
                 facts = self.asset_fact(
                     "references",
@@ -1277,10 +1391,11 @@ def planning_environment(
         cached = reuse.get("_readers") if keep_readers else None
         if cached is not None and cached[0] == stamp:
             _, tables, index, _ = cached
+            tables._verifier = verifier
         else:
             if cached is not None:
                 close_planning_cache(reuse)
-                for key in ("tables", "hubs", "graphs"):
+                for key in ("tables", "hubs", "graphs", "scripts"):
                     reuse.pop(key, None)
             with ExitStack() as readers:
                 tables = CatalogReader(
@@ -1315,6 +1430,8 @@ def planning_environment(
             reuse.setdefault("graphs", OrderedDict()),
             retain_bundles=True,
             reader_factory=lambda: tables.unity,
+            references=references,
+            script_cache=reuse.setdefault("scripts", {}),
         )
 
         scene_table_cache = {}
@@ -1344,12 +1461,13 @@ def planning_environment(
             yield planner
             if keep_readers and reader_stamp() != stamp:
                 close_planning_cache(reuse)
-                for key in ("tables", "hubs", "graphs"):
+                for key in ("tables", "hubs", "graphs", "scripts"):
                     reuse.pop(key, None)
                 raise ValueError("规划期间材料或目录发生变化")
         finally:
             # Plans recheck selected sources before using parsed tables. Release
             # UnityPy bundle buffers after each operation.
+            tables._verifier = None
             tables.release_bundles()
 
 
@@ -1515,7 +1633,13 @@ def plan_snapshot(
             if cached is None or cached[1] != index_digests:
                 if cached is not None:
                     close_planning_cache(reuse)
-                    for key in ("_index_tables_entry", "graphs", "tables", "hubs"):
+                    for key in (
+                        "_index_tables_entry",
+                        "graphs",
+                        "tables",
+                        "hubs",
+                        "scripts",
+                    ):
                         reuse.pop(key, None)
             reuse["_index_digests_entry"] = (stamps, index_digests)
 
@@ -1529,6 +1653,7 @@ def plan_snapshot(
                     open_reference_index(
                         ResourceLayout(materials_path.resolve().parents[1]).references,
                         reference_key,
+                        batch_writes=True,
                     )
                 )
             progress("正在加载目录与数据表")
@@ -1568,6 +1693,7 @@ def plan_snapshot(
                     "graphs",
                     "tables",
                     "hubs",
+                    "scripts",
                 ):
                     reuse.pop(key, None)
                 raise ValueError("规划期间资源规划索引发生变化")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from arkrogue.core.state_access import preparation_lease
 from arkrogue.assets.conversion.store import atomic_json, inventory_record
-from arkrogue.core.layout import ResourceLayout
+from arkrogue.core.layout import ResourceLayout, os_path
 from arkrogue.core.battle_wire import check_input_file_size
 
 import datetime
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from arkrogue.assets.planning.planner import plan_snapshot, sha256
-from arkrogue.materials.verification import FileVerifier
+from arkrogue.materials.verification import FileVerifier, file_identity
 
 
 from arkrogue.core.errors import DomainError, RemoteError
@@ -142,11 +142,11 @@ def _prepare(args, *, timings=None) -> dict:
     def selected_plan(snapshot):
         nonlocal planning
         frozen = json.loads(snapshot.read_bytes())
-        from arkrogue.core.contracts import validate_battle_input
-
-        validate_battle_input(frozen)
         prepared = supplied.get(sha256(snapshot))
         if prepared is None:
+            from arkrogue.core.contracts import validate_battle_input
+
+            validate_battle_input(frozen)
             if planning is None:
                 planning = BattlePlanningSession(args, planner=plan_snapshot)
             result = resolve(frozen, planning)
@@ -170,15 +170,56 @@ def _prepare(args, *, timings=None) -> dict:
     ]
     plan = in_phase("merge_selected_resources", lambda: merge_plans(plans))
 
+    def _same_json(path, value):
+        if not path.is_file():
+            return False
+        try:
+            return json.loads(path.read_bytes()) == value
+        except (OSError, ValueError):
+            return False
+
+    def _same_requirements_plan(path, value):
+        if not path.is_file():
+            return False
+        try:
+            existing = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            return False
+        if not isinstance(existing, dict):
+            return False
+        from arkrogue.assets.planning.request import checksum
+
+        return (
+            existing.get("schema") == value.get("schema")
+            and existing.get("material_version") == value.get("material_version")
+            and existing.get("complete") is True
+            and existing.get("ready") == value.get("ready")
+            and existing.get("selection_version") == value.get("selection_version")
+            and existing.get("requirements_sha256") == value.get("requirements_sha256")
+            and existing.get("catalog_sha256") == value.get("catalog_sha256")
+            and existing.get("source_manifest_sha256")
+            == value.get("source_manifest_sha256")
+            and existing.get("packages") == value.get("packages")
+            and existing.get("roots") == value.get("roots")
+            and existing.get("issues") == value.get("issues")
+            and isinstance(existing.get("plan_id"), str)
+            and existing["plan_id"]
+            == checksum(
+                {key: item for key, item in existing.items() if key != "plan_id"}
+            )
+        )
+
     def save_plans():
         for identity, own_plan in zip(identities, plans):
             own_path = args.cache_root / args.materials.name / identity / "plan.json"
-            atomic_json(own_path, own_plan)
+            if not _same_json(own_path, own_plan):
+                atomic_json(own_path, own_plan)
             if own_plan.get("requirements_sha256") and own_plan.get("complete"):
                 stored = ResourceLayout(args.materials.resolve().parents[1]).plan(
                     args.materials.name, own_plan["requirements_sha256"]
                 )
-                atomic_json(stored, own_plan)
+                if not _same_requirements_plan(stored, own_plan):
+                    atomic_json(stored, own_plan)
 
     save_plans()
     result = {
@@ -195,18 +236,53 @@ def _prepare(args, *, timings=None) -> dict:
         "prepared_record": str((output / "prepared.json").resolve()),
     }
     conversion_metrics = {}
-    assembled_plan, selected_paths, selection_digest, prepared = measure(
-        "conversion",
-        "prepare_shared_resources",
-        lambda: prepare_selection(
-            plan,
-            args,
-            snapshot_sha256=snapshot_sha256,
-            staging=ResourceLayout(args.materials.resolve().parents[1]).staging,
-            preparation_metrics=conversion_metrics,
-            conversion_session=getattr(args, "conversion_session", None),
-        ),
-    )
+    reused_selection = None
+    if (
+        not getattr(args, "verify_all", False)
+        and not getattr(args, "no_convert", False)
+        and len(plans) == 1
+    ):
+        pre = getattr(args, "prepared_selection", None)
+        if (
+            isinstance(pre, dict)
+            and pre.get("plan_id") == plan.get("plan_id")
+            and pre.get("manifest_sha256") == sha256(args.materials / "manifest.json")
+        ):
+            inv_path = os_path(args.materials / "resource-inventory.json")
+            inv_stamp = file_identity(inv_path.stat()) if inv_path.exists() else None
+            store_root = pre.get("store_root")
+            stamp_path = (
+                os_path(Path(store_root) / "prepared.json")
+                if store_root is not None
+                else None
+            )
+            if (
+                inv_stamp == pre.get("inventory_stamp")
+                and stamp_path is not None
+                and stamp_path.is_file()
+                and file_identity(stamp_path.stat()) == pre.get("store_stamp")
+            ):
+                reused_selection = (
+                    plan,
+                    pre["selected_paths"],
+                    pre["selection_digest"],
+                    Path(store_root),
+                )
+    if reused_selection is not None:
+        assembled_plan, selected_paths, selection_digest, prepared = reused_selection
+    else:
+        assembled_plan, selected_paths, selection_digest, prepared = measure(
+            "conversion",
+            "prepare_shared_resources",
+            lambda: prepare_selection(
+                plan,
+                args,
+                snapshot_sha256=snapshot_sha256,
+                staging=ResourceLayout(args.materials.resolve().parents[1]).staging,
+                preparation_metrics=conversion_metrics,
+                conversion_session=getattr(args, "conversion_session", None),
+            ),
+        )
     if assembled_plan is not plan:
         plans[:] = (
             [assembled_plan]
@@ -218,10 +294,11 @@ def _prepare(args, *, timings=None) -> dict:
         result.update(status="materials_ready_not_converted", loading_seconds=timings)
         return result
     converted_record = json.loads((prepared / "prepared.json").read_bytes())
-    for key, value in (
-        conversion_metrics or converted_record["last_preparation"]
-    ).items():
-        timings[key] = timings.get(key, 0) + value
+    if reused_selection is None:
+        for key, value in (
+            conversion_metrics or converted_record["last_preparation"]
+        ).items():
+            timings[key] = timings.get(key, 0) + value
     battles = []
     for snapshot, identity, own_plan in zip(snapshots, identities, plans):
         own_paths, own_digest = (

@@ -26,8 +26,16 @@ def _start(
     from arkrogue.assets.planning.mode_spec import battle_resource_mode
     from arkrogue.core.battle_wire import encode_battle_input
 
+    prevalidated_frozen = caches.pop("prevalidated_frozen", None)
     idle = host.require_idle()
-    frozen = self._frozen(request)
+    if (
+        prevalidated_frozen is not None
+        and request is not None
+        and request.get("value") is prevalidated_frozen
+    ):
+        frozen = prevalidated_frozen
+    else:
+        frozen = self._frozen(request)
     if battle_resource_mode(frozen) != topic_id:
         raise DomainError(
             f"常驻 Player 使用主题 {topic_id}，请启动对应主题的会话",
@@ -292,8 +300,10 @@ def _run(
         acquire_runtime_slot(self.state) as slot,
     ):
         version = self._version()
+        initial_frozen = None
         if request is not None:
             frozen = self._frozen(request)
+            initial_frozen = frozen
             actual_topic = battle_resource_mode(frozen)
             if topic_id is not None and topic_id != actual_topic:
                 raise ValueError("指定主题与战斗输入的主题不一致")
@@ -328,7 +338,7 @@ def _run(
 
                 captures = {} if not flags.get("headless") and batch is None else None
 
-                def start(value):
+                def start(value, *, prevalidated_frozen=None):
                     return self._start(
                         host,
                         resources,
@@ -337,12 +347,21 @@ def _run(
                         topic_id,
                         axis=axis,
                         captures=captures,
+                        **(
+                            {"prevalidated_frozen": prevalidated_frozen}
+                            if prevalidated_frozen is not None
+                            else {}
+                        ),
                         **caches,
                     )
 
                 if batch is not None:
                     return batch(start, host.refresh)
-                accepted = start(request) if request is not None else None
+                accepted = (
+                    start(request, prevalidated_frozen=initial_frozen)
+                    if request is not None
+                    else None
+                )
                 if accepted is not None and on_started is not None:
                     on_started(accepted)
                 pid = host.snapshot()["pid"]

@@ -29,6 +29,12 @@ class FileVerifier:
             self.layout.runtime_root,
             self.layout.unity_runtime_root,
         )
+        self._root_norms = tuple(os.path.normcase(str(root)) for root in self._roots)
+        self._root_prefixes = tuple(
+            norm if norm.endswith(os.sep) else norm + os.sep
+            for norm in self._root_norms
+        )
+        self._within_cache: tuple[object, str, str] | None = None
         self.force = force
         self.checked_bytes = 0
         self.cache_hits = 0
@@ -62,6 +68,41 @@ class FileVerifier:
         self._verified.clear()
         self._cached.clear()
 
+    def _is_controlled(self, path_str: str) -> bool:
+        norm = os.path.normcase(path_str)
+        return norm.startswith(self._root_prefixes) or norm in self._root_norms
+
+    def _is_within(self, path: Path, path_str: str, within) -> bool:
+        if ".." in path_str and ".." in path.parts:
+            return False
+        cached = self._within_cache
+        if cached is not None and cached[0] is within:
+            within_norm, within_prefix = cached[1], cached[2]
+        else:
+            within_str = str(logical_path(within))
+            if ".." in within_str:
+                return path.is_relative_to(within)
+            within_norm = os.path.normcase(within_str)
+            within_prefix = (
+                within_norm if within_norm.endswith(os.sep) else within_norm + os.sep
+            )
+            self._within_cache = (within, within_norm, within_prefix)
+        norm = os.path.normcase(path_str)
+        if norm == within_norm or norm.startswith(within_prefix):
+            return True
+        return path.is_relative_to(within)
+
+    def _cached_identity(self, key):
+        persisted = self._cached.get(key)
+        if persisted is None or isinstance(persisted, tuple):
+            return persisted
+        try:
+            parsed = tuple(json.loads(persisted))
+        except (TypeError, ValueError):
+            return None
+        self._cached[key] = parsed
+        return parsed
+
     def verify(
         self,
         path,
@@ -74,18 +115,17 @@ class FileVerifier:
     ):
         io_path = os_path(path)
         path = logical_path(io_path)
-        if within is not None and (
-            ".." in path.parts or not path.is_relative_to(within)
-        ):
+        path_str = str(path)
+        if within is not None and not self._is_within(path, path_str, within):
             raise ValueError("共享资源路径越界")
-        key = (str(path), algorithm, expected)
+        key = (path_str, algorithm, expected)
         if (
             not force
-            and ".." not in path.parts
-            and any(path.is_relative_to(root) for root in self._roots)
+            and not (".." in path_str and ".." in path.parts)
+            and self._is_controlled(path_str)
         ):
             known = self._verified.get(key)
-            persisted = self._cached.get(key)
+            persisted = self._cached_identity(key) if known is None else None
             if known is not None or persisted is not None:
                 info = os.stat(io_path, follow_symlinks=False)
                 identity = file_identity(info)
@@ -96,26 +136,26 @@ class FileVerifier:
                     & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     and info.st_ino
                     and (size is None or info.st_size == size)
-                    and (known == identity or persisted == json.dumps(identity))
+                    and (known == identity or persisted == identity)
                 ):
                     self._verified[key] = identity
                     self.cache_hits += 1
                     return
         io_path = io_path.resolve(strict=True)
         path = logical_path(io_path)
-        if within is not None and not path.is_relative_to(within):
+        path_str = str(path)
+        if within is not None and not self._is_within(path, path_str, within):
             raise ValueError("共享资源路径越界")
-        controlled = any(path.is_relative_to(root) for root in self._roots)
+        controlled = self._is_controlled(path_str)
         before = io_path.stat()
         if size is not None and before.st_size != size:
-            raise ValueError("本地材料或缓存尺寸不符：" + str(path))
+            raise ValueError("本地材料或缓存尺寸不符：" + path_str)
         identity = file_identity(before)
-        key = (str(path), algorithm, expected)
+        key = (path_str, algorithm, expected)
         if controlled and not force and self._verified.get(key) == identity:
             self.cache_hits += 1
             return
-        encoded = json.dumps(identity)
-        if controlled and not force and self._cached.get(key) == encoded:
+        if controlled and not force and self._cached_identity(key) == identity:
             self._verified[key] = identity
             self.cache_hits += 1
             return
@@ -125,16 +165,17 @@ class FileVerifier:
         if file_identity(io_path.stat()) != identity or actual != expected:
             for cache in (self._verified, self._cached):
                 for cached_key in tuple(cache):
-                    if cached_key[0] == str(path):
+                    if cached_key[0] == path_str:
                         del cache[cached_key]
-            self.connection.execute("DELETE FROM verified WHERE path=?", (str(path),))
-            raise ValueError("本地材料或缓存身份不符：" + str(path))
+            self.connection.execute("DELETE FROM verified WHERE path=?", (path_str,))
+            raise ValueError("本地材料或缓存身份不符：" + path_str)
         if controlled:
+            encoded = json.dumps(identity)
             self.connection.execute(
                 "INSERT OR REPLACE INTO verified VALUES(?,?,?,?)", (*key, encoded)
             )
             self._verified[key] = identity
-            self._cached[key] = encoded
+            self._cached[key] = identity
 
     def verify_many(self, items):
         """Verify each path using the persisted identities loaded on session entry."""
