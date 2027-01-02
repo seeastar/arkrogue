@@ -7,6 +7,7 @@
 - [客户端与材料兼容](guide/client-compatibility.md)：官服 / B 服路径探测、适配基线、热更后的材料复用。
 - [命令手册](guide/cli.md)包含参数、退出码和故障定位。
 - [战斗规格](guide/battle-spec.md)解释关卡、编队和入场字段，附[六个主题的规则与示例](guide/battle-spec.md#主题规则与示例)。
+- [运行优化配置与性能实测](guide/runtime-config.md)说明时钟模式、无头加速选项及完整性能实测数据。
 
 ## 集成者
 

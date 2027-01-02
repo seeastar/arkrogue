@@ -21,7 +21,11 @@ ArkRogue ships with a zero-dependency local browser UI for selecting stages, ope
 
 See [Browser Web UI](docs/guide/web-ui.md) for details.
 
-![ArkRogue Browser Web UI](docs/assets/web-ui.jpg)
+| Stage picker, variant diff & box preview | Operators & stat tuning |
+| :---: | :---: |
+| ![Stage picker, emergency/DLC1 diff, and map box preview](docs/assets/web-ui-stage.png) | ![Operators and stat tuning](docs/assets/web-ui-operators.png) |
+| **Squads, relics & advanced options** | **Action replay (save, share & reproduce)** |
+| ![Squads, relics, and advanced options](docs/assets/web-ui-relics.png) | ![Action replay dialog](docs/assets/web-ui-replay.jpg) |
 
 ## Key features
 
@@ -29,45 +33,18 @@ See [Browser Web UI](docs/guide/web-ui.md) for details.
 - **Interactive map preview & variant diff**: Inspect full map tiles, devices, and box positions right in the stage picker, with clear diffs across map variants and high-grade replacements.
 - **Fine-grained RNG control**: Hand-pick per-fragment random spawns (`random_spawns`), special enemy events, box layouts, random-target relic recipients, and fixed seeds for reproducible testing.
 - **Per-operator stat tuning & live effect estimates**: Customize elite, level, potential, trust, skill mastery, and module level with live base-stat preview; the pre-battle panel automatically estimates dynamic bonuses (such as Chalice, Voucher, and layer/resource-scaled coppers).
+- **Save, share & reproduce IS stages and actions**: Automatically keeps recent manual runs with permanent pinning; inspect or export Markdown action timelines, load any run's full pre-battle setup back into the UI, or export/import a single `.replay.json` bundle to share and replay exact setups and actions across machines after compatibility checks (shared between Web UI and CLI; see [action replays](docs/guide/web-ui.md#操作回放)).
 - **Resident stage switching & JSON presets**: Reuse one standalone battle window across successive stages, save local browser presets, and import/export standard `arkrogue-spec-v1` JSON.
 - **CLI, headless acceleration & AI integration**: Full CLI workflow, multi-instance headless execution, embedded Lua 5.4 tactic replay/verification, strategy tasks, and AI Skill authoring.
 
-## Performance benchmark
+## Headless acceleration & performance summary
 
-Measured on AMD Ryzen 7 8845H (8C/16T, 32 GB RAM, Windows 11). The default **`client` mode** runs the full Unity client loop, and single-instance `1×` headed, `1×` headless, and unlocked headless runs match in both outcome and exact logical frame count; explicit **`--deterministic` mode** enables the game's built-in deterministic branch for high-throughput grid sweeps (final clears should be verified under default `client`). Format is **effective speedup (frames/ms)** at the 30 FPS logical tick rate (`1×` real-time = `0.030 f/ms`); multi-instance rows report aggregate throughput; CPU (percentage of all 16 logical threads) and peak memory reflect the resident `ArkRoguePlayer.exe` process group.
+ArkRogue supports high-fidelity headless culling, unlocked frame pacing, resident stage switching, and multi-instance concurrency (all independently configurable via [runtime configuration](docs/guide/runtime-config.md)). Measured on AMD Ryzen 7 8845H (8C/16T, 32 GB RAM, Windows 11) against the `1×` real-time baseline of `30 frames/s`:
 
-**Idle run**: `ro6_n_1_2` (`hp=999`, empty Lua script to natural finish; `client` 4,061 frames / `deterministic` 4,062 frames ≈ 135.4 s)
+- **Default `client` mode (full Unity client loop, exact frame-for-frame parity)**: Battle-only throughput reaches `107–525 frames/s` on a single headless instance (Grade-16 combat / idle run, `3.6×–17.5×`), and `507–2,345 frames/s` across 8 instances (`16.9×–78.2×`).
+- **Explicit `--deterministic` mode (sliced ticking for large sweeps)**: Reaches `286–1,584 frames/s` (`9.6×–52.8×`) on a single instance and `1,588–11,187 frames/s` (`52.9×–372.9×`) across 8 instances; final clears should still be verified under default `client` mode.
 
-| Mode | Battle only | Cold start (load + battle + exit) | Cross-stage switch (resident) | CPU (avg / peak) | Peak RAM |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Single `1×` headed (`client`) | `1.00× (0.030 f/ms)` | `0.85× (0.025 f/ms)` | `0.92× (0.028 f/ms)` | `2.5% / 17.3%` | `1.28 GiB` |
-| Single `1×` headless (`client`) | `1.00× (0.030 f/ms)` | `0.85× (0.026 f/ms)` | `0.93× (0.028 f/ms)` | `1.3% / 17.0%` | `1.27 GiB` |
-| Single unlocked headless (`client` default) | `17.49× (0.525 f/ms)` | `4.68× (0.140 f/ms)` | `9.42× (0.283 f/ms)` | `7.1% / 18.6%` | `1.38 GiB` |
-| 4× unlocked headless (`client` default) | `54.64× (1.639 f/ms)` | `13.23× (0.397 f/ms)` | `29.99× (0.900 f/ms)` | `27.0% / 50.0%` | `5.56 GiB` |
-| 8× unlocked headless (`client` default) | `78.18× (2.345 f/ms)` | `21.38× (0.641 f/ms)` | `42.10× (1.263 f/ms)` | `46.2% / 83.3%` | `11.11 GiB` |
-| Single `100×` headless (`deterministic`) | `52.81× (1.584 f/ms)` | `5.17× (0.155 f/ms)` | `12.17× (0.365 f/ms)` | `3.6% / 12.5%` | `1.60 GiB` |
-| 4× `100×` headless (`deterministic`) | `210.01× (6.300 f/ms)` | `16.29× (0.489 f/ms)` | `43.19× (1.296 f/ms)` | `15.4% / 53.7%` | `6.35 GiB` |
-| 8× `100×` headless (`deterministic`) | `372.90× (11.187 f/ms)` | `26.02× (0.781 f/ms)` | `72.86× (2.186 f/ms)` | `29.8% / 88.3%` | `12.62 GiB` |
-
-**Grade-16 combat**: `ro6_e_3_7` (4-operator clear; `client` 5,449 frames ≈ 181.6 s / `deterministic` 5,608 frames ≈ 186.9 s, 40 Lua actions)
-
-| Mode | Battle only | Cold start (load + battle + exit) | Cross-stage switch (resident) | CPU (avg / peak) | Peak RAM |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Single `1×` headed (`client`) | `0.99× (0.030 f/ms)` | `0.87× (0.026 f/ms)` | `0.93× (0.028 f/ms)` | `7.3% / 18.4%` | `1.54 GiB` |
-| Single `1×` headless (`client`) | `1.00× (0.030 f/ms)` | `0.88× (0.026 f/ms)` | `0.94× (0.028 f/ms)` | `3.1% / 14.1%` | `1.46 GiB` |
-| Single unlocked headless (`client` default) | `3.58× (0.107 f/ms)` | `2.48× (0.074 f/ms)` | `3.02× (0.090 f/ms)` | `8.4% / 17.5%` | `1.57 GiB` |
-| 4× unlocked headless (`client` default) | `11.13× (0.334 f/ms)` | `7.65× (0.229 f/ms)` | `9.95× (0.299 f/ms)` | `34.8% / 77.7%` | `6.15 GiB` |
-| 8× unlocked headless (`client` default) | `16.92× (0.507 f/ms)` | `11.76× (0.353 f/ms)` | `15.07× (0.452 f/ms)` | `62.5% / 100.0%` | `12.37 GiB` |
-| Single `100×` headless (`deterministic`) | `9.55× (0.286 f/ms)` | `4.08× (0.122 f/ms)` | `6.85× (0.206 f/ms)` | `7.4% / 15.2%` | `1.75 GiB` |
-| 4× `100×` headless (`deterministic`) | `32.11× (0.963 f/ms)` | `13.29× (0.399 f/ms)` | `22.34× (0.670 f/ms)` | `31.6% / 50.8%` | `6.97 GiB` |
-| 8× `100×` headless (`deterministic`) | `52.94× (1.588 f/ms)` | `20.82× (0.625 f/ms)` | `37.21× (1.116 f/ms)` | `62.0% / 95.4%` | `13.87 GiB` |
-
-**Key optimizations behind the speedup** (each toggleable via [runtime configuration](docs/guide/runtime-config.md)):
-
-- **High-fidelity headless culling & unlocked FPS (default `client` mode)**: Runs in a hidden window with all cameras disabled, skips audio middleware plus Spine mesh and pure-visual timelines (preserving all bone geometry and events; cutting average `1×` combat CPU from `7.3%` to `3.1%`), and unlocks frame rate pacing over the full fixed-step 60 Hz Unity loop.
-- **Deterministic sliced ticking & battle-time GC suppression (explicit `--deterministic`)**: Advances logical ticks directly in native slices without render-frame pacing while suppressing managed GC pauses during active battles for maximum sweep throughput.
-- **Native direct calls & batched state reads**: Embedded Lua 5.4 invokes battle state/action primitives directly in native code, merging operator/enemy event capture and reusing per-frame queries.
-- **Resident stage switching & multi-instance pool**: Reuses initialized Unity processes across stages to amortize cold-start overhead, isolates pools by runtime-option fingerprint, and scales aggregate throughput across CPU cores.
+For the full benchmark tables (cold start, cross-stage switching, CPU/RAM usage) and optimization details, see [Runtime configuration · Performance benchmarks](docs/guide/runtime-config.md#性能实测参考).
 
 ## CLI quick reference
 
